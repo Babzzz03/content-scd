@@ -38,8 +38,9 @@ WAHA in 1GB, and `Dockerfile.backend` does not even install browsers.
 | Google Maps scraping | no | yes |
 | Serving the API | yes | yes |
 
-`ENABLE_BROWSER_JOBS=false` is what enforces it. A browser job reaching that
-instance throws, and Agenda re-queues it for an instance that has a browser.
+`ENABLE_BROWSER_JOBS=false` is what enforces it. That instance never registers
+the browser jobs, so Agenda leaves them in the shared queue until an instance
+that has a browser is running.
 
 ## Files
 

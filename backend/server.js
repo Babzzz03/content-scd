@@ -8,7 +8,7 @@ const { connect: connectDB } = require('./src/config/database')
 const logger = require('./src/utils/logger')
 const { ok, error: apiError } = require('./src/utils/apiResponse')
 const routes = require('./src/routes')
-const { initAgenda } = require('./src/jobs/agenda')
+const { initAgenda, browserJobsEnabled } = require('./src/jobs/agenda')
 const { recoverStuckPosts, recoverStuckCampaigns } = require('./src/jobs/postScheduler.job')
 
 // ─── App ──────────────────────────────────────────────────────────────────────
@@ -82,8 +82,13 @@ const PORT = parseInt(process.env.PORT || '5000', 10)
     if (process.env.ENABLE_JOBS === 'false') {
       logger.info('Job processing disabled (ENABLE_JOBS=false). Serving HTTP only.')
     } else {
-      await recoverStuckPosts()
-      await recoverStuckCampaigns()
+      // Only the instance that runs browser jobs may reset interrupted ones.
+      // Any other instance would be resetting work that is still in progress
+      // elsewhere, and a reset post gets published a second time.
+      if (browserJobsEnabled()) {
+        await recoverStuckPosts()
+        await recoverStuckCampaigns()
+      }
       await initAgenda()
     }
     app.listen(PORT, () => {

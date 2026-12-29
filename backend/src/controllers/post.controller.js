@@ -150,9 +150,6 @@ const engageNow = async (req, res) => {
   }
   if (!cookie) return badRequest(res, 'No session cookie found — reconnect your account in Settings')
 
-  const path = require('path')
-  const sessionsDir = path.resolve(process.env.SESSIONS_DIR || './automation/sessions')
-
   const BrandVoice = require('../models/BrandVoice')
   const brandVoiceDoc = await BrandVoice.findOne({ user: req.user._id }).lean()
   const niche = brandVoiceDoc?.industry || brandVoiceDoc?.targetAudience || topic
@@ -160,9 +157,9 @@ const engageNow = async (req, res) => {
   const { getAgenda } = require('../jobs/agenda')
   await getAgenda().now('engage', {
     platform,
-    cookie,
-    username: account.username,
-    sessionFile: account.sessionFile ? path.resolve(sessionsDir, account.sessionFile) : null,
+    // Only the id. The queue lives in MongoDB, so a cookie here would sit there
+    // in plain text until an instance with a browser runs the job.
+    platformAccountId: String(account._id),
     postType: 'engage',
     targetType: targetType || 'topic',
     topic,

@@ -1,3 +1,4 @@
+const path = require('path')
 const Agenda = require('agenda')
 const logger = require('../utils/logger')
 
@@ -9,9 +10,12 @@ const logger = require('../utils/logger')
  * around the clock, which is what makes WhatsApp sending and follow-up drafting
  * work while your laptop is closed. It must never run the browser jobs, or it
  * gets OOM killed mid-scrape.
+ *
+ * Agenda only claims jobs it has a definition for, so an instance without a
+ * browser simply never defines these. They stay in the shared queue until an
+ * instance that has a browser picks them up. Claiming the job and throwing does
+ * not work: Agenda never re-queues a failed job, so the work is lost.
  */
-const BROWSER_JOBS = ['engage', 'publish-post', 'discover-leads', 'send-lead-dm', 'check-lead-replies']
-
 const browserJobsEnabled = () => process.env.ENABLE_BROWSER_JOBS !== 'false'
 
 let agenda = null
@@ -29,8 +33,18 @@ const initAgenda = async () => {
     defaultConcurrency: 1,
   })
 
+  const defineBrowserJob = (name, options, handler) => {
+    if (browserJobsEnabled()) agenda.define(name, options, handler)
+  }
+
+  /** Jobs of this name that are waiting to run or running right now. */
+  const pendingJobs = (name) => agenda.jobs({
+    name,
+    $or: [{ nextRunAt: { $ne: null } }, { lockedAt: { $ne: null } }],
+  })
+
   // ── Publish a scheduled/draft post ───────────────────────────────────────
-  agenda.define('publish-post', { concurrency: 1 }, async (job) => {
+  defineBrowserJob('publish-post', { concurrency: 1 }, async (job) => {
     const { publishPost } = require('../services/posting.service')
     const { postId, attempt = 0 } = job.attrs.data
     try {
@@ -43,17 +57,36 @@ const initAgenda = async () => {
         logger.info('publish-post: retry scheduled', { postId, attempt: attempt + 1 })
       } else {
         logger.error('publish-post: max retries reached or retry disabled', { postId, retryDisabled })
+        // A failed attempt leaves the post "scheduled". With no retry coming,
+        // the minute sweep would pick it straight back up, so close it out.
+        const Post = require('../models/Post')
+        await Post.updateOne(
+          { _id: postId, status: 'scheduled' },
+          { status: 'failed', automationError: err.message }
+        )
       }
       throw err
     }
   })
 
   // ── Engagement automation (reply to top tweets) ───────────────────────────
-  agenda.define('engage', { concurrency: 2 }, async (job) => {
+  defineBrowserJob('engage', { concurrency: 2 }, async (job) => {
     const AutomationHub = require('../../automation')
     const { attempt = 0, ...payload } = job.attrs.data
     try {
-      await AutomationHub.publish(payload)
+      const PlatformAccount = require('../models/PlatformAccount')
+      const { decryptObject } = require('../services/encryption.service')
+      const account = await PlatformAccount.findOne({ _id: payload.platformAccountId, isActive: true })
+        .select('+encryptedCredentials')
+      if (!account) throw new Error('No active platform account found for this engagement')
+
+      const sessionsDir = path.resolve(process.env.SESSIONS_DIR || './automation/sessions')
+      await AutomationHub.publish({
+        ...payload,
+        cookie: decryptObject(account.encryptedCredentials),
+        username: account.username,
+        sessionFile: account.sessionFile ? path.resolve(sessionsDir, account.sessionFile) : null,
+      })
     } catch (err) {
       const retryDisabled = process.env.DISABLE_AUTO_RETRY === 'true'
       if (!retryDisabled && attempt < 2) {
@@ -66,10 +99,14 @@ const initAgenda = async () => {
   })
 
   // ── Check and queue due scheduled posts ──────────────────────────────────
-  agenda.define('check-scheduled-posts', { concurrency: 1 }, async () => {
+  defineBrowserJob('check-scheduled-posts', { concurrency: 1 }, async () => {
     const Post = require('../models/Post')
     const { SCHEDULER_BATCH_SIZE } = require('../config/constants')
+    // A post waiting its turn, or waiting out a retry delay, is still
+    // "scheduled". Queueing it again would publish early or skip the backoff.
+    const queued = (await pendingJobs('publish-post')).map((job) => job.attrs.data.postId)
     const duePosts = await Post.find({
+      _id: { $nin: queued },
       status: 'scheduled',
       scheduledAt: { $lte: new Date() },
     })
@@ -87,18 +124,8 @@ const initAgenda = async () => {
     }
   })
 
-  /**
-   * Hand a browser job back to the queue if this instance cannot run it.
-   * Agenda re-queues on throw, so an instance with a browser picks it up.
-   */
-  const requiresBrowser = (name) => {
-    if (browserJobsEnabled()) return
-    throw new Error(`${name} needs a browser and ENABLE_BROWSER_JOBS=false on this instance`)
-  }
-
   // ── Lead discovery for one campaign ──────────────────────────────────────
-  agenda.define('discover-leads', { concurrency: 1 }, async (job) => {
-    requiresBrowser('discover-leads')
+  defineBrowserJob('discover-leads', { concurrency: 1 }, async (job) => {
     const { campaignId } = job.attrs.data
     const LeadCampaignModel = require('../models/LeadCampaign')
     const c = await LeadCampaignModel.findById(campaignId).select('source').lean()
@@ -230,8 +257,7 @@ const initAgenda = async () => {
   })
 
   // ── Send one approved DM ─────────────────────────────────────────────────
-  agenda.define('send-lead-dm', { concurrency: 1 }, async (job) => {
-    requiresBrowser('send-lead-dm')
+  defineBrowserJob('send-lead-dm', { concurrency: 1 }, async (job) => {
     const { sendLeadDm } = require('../services/leadGen.service')
     const { leadId, attempt = 0 } = job.attrs.data
     try {
@@ -251,13 +277,14 @@ const initAgenda = async () => {
   })
 
   // ── Drip dispatcher: release approved DMs inside each campaign's window ──
-  agenda.define('dispatch-dm-queue', { concurrency: 1 }, async () => {
+  defineBrowserJob('dispatch-dm-queue', { concurrency: 1 }, async () => {
     const LeadCampaign = require('../models/LeadCampaign')
     const Lead = require('../models/Lead')
     const { OUTREACH } = require('../config/constants')
     const { canSendNow, resetDailyCounterIfNeeded } = require('../services/leadGen.service')
 
     const active = await LeadCampaign.find({ status: { $in: ['ready', 'sending'] } })
+    const queuedLeads = (await pendingJobs('send-lead-dm')).map((job) => job.attrs.data.leadId)
 
     for (const campaign of active) {
       await resetDailyCounterIfNeeded(campaign)
@@ -273,6 +300,11 @@ const initAgenda = async () => {
 
       const budget = gate.capToday - campaign.sentToday
       if (budget <= 0) continue
+
+      // This sweep runs every 10 minutes but one batch can take hours. Let it
+      // drain first, or each sweep queues the same leads again and overlapping
+      // batches destroy the gaps between sends.
+      if (await Lead.exists({ campaign: campaign._id, _id: { $in: queuedLeads } })) continue
 
       const queue = await Lead.find({
         campaign: campaign._id,
@@ -312,7 +344,7 @@ const initAgenda = async () => {
   })
 
   // ── Poll the inbox for replies and opt-outs ──────────────────────────────
-  agenda.define('check-lead-replies', { concurrency: 1 }, async () => {
+  defineBrowserJob('check-lead-replies', { concurrency: 1 }, async () => {
     const LeadCampaign = require('../models/LeadCampaign')
     const { syncReplies } = require('../services/leadGen.service')
 
@@ -363,14 +395,18 @@ const initAgenda = async () => {
     logger.info('Daily post counts reset')
   })
 
-  // ── Delete completed jobs immediately to keep MongoDB clean ───────────────
+  // ── Delete finished one-off jobs to keep MongoDB clean ────────────────────
+  // "complete" also fires after every run of a repeating job, successful or not.
+  // Removing those would end the schedule after its first run.
   agenda.on('complete', (job) => {
-    job.remove().catch(() => {})
+    if (job.attrs.repeatInterval || job.attrs.nextRunAt) return
+    job.remove().catch((err) => {
+      logger.warn('Could not remove finished job', { name: job.attrs.name, code: err.code, err: err.message })
+    })
   })
 
   agenda.on('fail', (err, job) => {
     logger.error(`Job failed: ${job.attrs.name}`, { err: err.message, jobId: job.attrs._id })
-    job.remove().catch(() => {})
   })
 
   await agenda.start()
@@ -392,4 +428,4 @@ const initAgenda = async () => {
   return agenda
 }
 
-module.exports = { getAgenda, initAgenda }
+module.exports = { getAgenda, initAgenda, browserJobsEnabled }

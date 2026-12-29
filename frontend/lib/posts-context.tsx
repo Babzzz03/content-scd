@@ -105,9 +105,12 @@ export function PostsProvider({ children }: { children: React.ReactNode }) {
   }
 
   const reschedulePost = async (id: string, newDate: Date) => {
-    await postsApi.update(id, { scheduledAt: newDate.toISOString(), status: "scheduled" })
+    // Moving a draft on the calendar must not quietly turn it into a live post
+    const isDraft = scheduledPosts.find((p) => p.id === id)?.status === "draft"
+    const status = isDraft ? "draft" : "scheduled"
+    await postsApi.update(id, { scheduledAt: newDate.toISOString(), status })
     setScheduledPosts((prev) =>
-      prev.map((p) => (p.id === id ? { ...p, scheduledAt: newDate, status: "scheduled" } : p))
+      prev.map((p) => (p.id === id ? { ...p, scheduledAt: newDate, status } : p))
     )
   }
 

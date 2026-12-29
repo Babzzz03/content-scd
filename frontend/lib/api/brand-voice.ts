@@ -1,8 +1,9 @@
-import { get, put } from "./client"
+import { get, post, put } from "./client"
 import type { BrandVoice, ContentTone } from "@/lib/types"
 
 interface ApiBrandVoice {
   _id: string
+  websiteUrl?: string
   brandName?: string
   industry?: string
   tagline?: string
@@ -35,6 +36,12 @@ interface ApiBrandVoice {
   }
   createdAt?: string
   updatedAt?: string
+}
+
+/** Unsaved suggestions read from a website. `inferred` names the AI's guesses. */
+export interface WebsiteBrandDraft {
+  brand: Partial<BrandVoice>
+  inferred: (keyof BrandVoice)[]
 }
 
 const VALID_TONES: ContentTone[] = [
@@ -79,6 +86,7 @@ function mapApiBrandVoice(doc: ApiBrandVoice | null): BrandVoice {
 
   return {
     id: doc._id,
+    websiteUrl: doc.websiteUrl ?? "",
     brandName: doc.brandName ?? "",
     industry: doc.industry ?? "",
     tagline: doc.tagline ?? doc.voiceProfile?.taglineSuggestion ?? "",
@@ -98,6 +106,7 @@ function mapApiBrandVoice(doc: ApiBrandVoice | null): BrandVoice {
     personalityAdjectives: doc.voiceProfile?.personalityAdjectives ?? [],
     languageToUse: doc.voiceProfile?.languageToUse ?? [],
     languageToAvoid: doc.voiceProfile?.languageToAvoid ?? [],
+    contentPillars: doc.voiceProfile?.contentPillars ?? [],
     emojiGuideline: doc.voiceProfile?.emojiGuideline ?? "",
     hashtagStrategy: doc.voiceProfile?.hashtagStrategy ?? "",
     platformNotes: doc.voiceProfile?.platformNotes ?? {},
@@ -110,6 +119,7 @@ function mapApiBrandVoice(doc: ApiBrandVoice | null): BrandVoice {
 
 function toApiPayload(brand: Partial<BrandVoice>) {
   return {
+    websiteUrl: brand.websiteUrl ?? "",
     brandName: brand.brandName ?? "",
     industry: brand.industry ?? "",
     tagline: brand.tagline ?? "",
@@ -119,6 +129,15 @@ function toApiPayload(brand: Partial<BrandVoice>) {
     competitorBrands: brand.competitors ?? [],
     sampleContent: brand.description ?? "",
     styleNotes: brand.styleNotes ?? "",
+    voiceProfile: {
+      personalityAdjectives: brand.personalityAdjectives ?? [],
+      languageToUse: brand.languageToUse ?? [],
+      languageToAvoid: brand.languageToAvoid ?? [],
+      contentPillars: brand.contentPillars ?? [],
+      emojiGuideline: brand.emojiGuideline ?? "",
+      hashtagStrategy: brand.hashtagStrategy ?? "",
+      platformNotes: brand.platformNotes ?? {},
+    },
   }
 }
 
@@ -134,5 +153,14 @@ export const brandVoiceApi = {
       toApiPayload(brand)
     )
     return mapApiBrandVoice(res.data.brandVoice)
+  },
+
+  /** Draft a brand voice from a website. Nothing is saved until save() is called. */
+  fromWebsite: async (url: string): Promise<WebsiteBrandDraft> => {
+    const res = await post<{
+      data: { url: string; brand: Partial<BrandVoice> & { inferred?: (keyof BrandVoice)[] } }
+    }>("/generate/brand-voice/website", { url })
+    const { inferred = [], ...brand } = res.data.brand
+    return { brand: { ...brand, websiteUrl: res.data.url }, inferred }
   },
 }

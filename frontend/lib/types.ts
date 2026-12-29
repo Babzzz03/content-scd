@@ -71,6 +71,7 @@ export interface PostWizardState {
   aiInput: {
     topic: string
     tone: ContentTone
+    tonePicked?: boolean // false until the user chooses, so a brand's own tone is not overridden
     useBrandVoice: boolean
     additionalContext: string
     brandVoiceId?: string
@@ -121,6 +122,8 @@ export interface GeneratedPostContent {
   imageSuggestion: string
   hashtags: string[]
   threadPosts?: string[]
+  /** Marketing strategy this variation follows */
+  strategy?: { id: string; label: string; goal: string }
   carouselSlides?: { text: string; subtext: string }[]
   /** All AI-generated variations (index 0 = the currently active one) */
   variations?: Omit<GeneratedPostContent, "variations">[]
@@ -180,6 +183,7 @@ export interface ContentIdeasInput {
 // ─── Brand Voice ─────────────────────────────────────────────────────────────
 export interface BrandVoice {
   id: string
+  websiteUrl?: string
   brandName: string
   industry: string
   tagline?: string
@@ -192,6 +196,7 @@ export interface BrandVoice {
   personalityAdjectives?: string[]
   languageToUse?: string[]
   languageToAvoid?: string[]
+  contentPillars?: string[] // topics the AI picks from when no topic is given
   emojiGuideline?: string
   hashtagStrategy?: string
   platformNotes?: Partial<Record<Platform, string>>

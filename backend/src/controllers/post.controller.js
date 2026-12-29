@@ -1,8 +1,30 @@
 const Post = require('../models/Post')
 const { publishPost } = require('../services/posting.service')
-const { ok, created, notFound, badRequest } = require('../utils/apiResponse')
+const { ok, created, notFound, badRequest, forbidden } = require('../utils/apiResponse')
+const { hasFeature } = require('../middleware/plan.middleware')
+const PlatformAccount = require('../models/PlatformAccount')
 const { isValidPlatform } = require('../utils/helpers')
 const { cloudinary } = require('../middleware/upload.middleware')
+
+// ── Publishing checks ─────────────────────────────────────────────────────────
+
+const PLATFORM_LABELS = { x: 'X', linkedin: 'LinkedIn', instagram: 'Instagram' }
+
+/**
+ * The account a post will be published from. Drafts may not have one yet, so
+ * fall back to the user's account on that platform when there is no doubt which.
+ */
+const resolveAccountId = async (userId, platform, accountId) => {
+  const filter = { user: userId, platform, isActive: true }
+  if (accountId) filter._id = accountId
+  const accounts = await PlatformAccount.find(filter).select('_id').limit(2).lean()
+  return accounts.length === 1 ? accounts[0]._id : null
+}
+
+const noAccountMessage = (platform) =>
+  `Connect your ${PLATFORM_LABELS[platform]} account in Settings before scheduling or publishing.`
+
+const NO_SCHEDULING = 'Scheduling is not included in your plan. Upgrade to schedule posts, or save this as a draft.'
 
 // ── List posts ────────────────────────────────────────────────────────────────
 
@@ -50,10 +72,24 @@ const createPost = async (req, res) => {
     ? explicitStatus
     : (scheduledAt ? 'scheduled' : 'draft')
 
+  // Refuse now rather than say "scheduled" and fail silently when the time comes
+  let accountId = platformAccountId
+  if (status === 'scheduled') {
+    const canSchedule = !scheduledAt || hasFeature(req.user, 'scheduling')
+    accountId = canSchedule && await resolveAccountId(req.user._id, platform, platformAccountId)
+    if (!accountId) {
+      // The upload has already reached Cloudinary by this point
+      for (const f of req.files || []) {
+        cloudinary.uploader.destroy(f.filename, { resource_type: f.mimetype.startsWith('video/') ? 'video' : 'image' }).catch(() => {})
+      }
+      return canSchedule ? badRequest(res, noAccountMessage(platform)) : forbidden(res, NO_SCHEDULING)
+    }
+  }
+
   const post = await Post.create({
     user: req.user._id,
     platform,
-    platformAccountId,
+    platformAccountId: accountId || undefined,
     content: content.trim(),
     hashtags,
     mediaUrls,
@@ -94,6 +130,12 @@ const updatePost = async (req, res) => {
   })
   if (req.body.scheduledAt) post.scheduledAt = new Date(req.body.scheduledAt)
 
+  if (post.status === 'scheduled') {
+    if (post.scheduledAt && !hasFeature(req.user, 'scheduling')) return forbidden(res, NO_SCHEDULING)
+    post.platformAccountId = await resolveAccountId(req.user._id, post.platform, post.platformAccountId)
+    if (!post.platformAccountId) return badRequest(res, noAccountMessage(post.platform))
+  }
+
   await post.save()
   ok(res, { post }, 'Post updated')
 }
@@ -126,6 +168,13 @@ const publishNow = async (req, res) => {
   if (!post) return notFound(res, 'Post not found')
   if (post.status === 'published') return badRequest(res, 'Post is already published')
 
+  const accountId = await resolveAccountId(req.user._id, post.platform, post.platformAccountId)
+  if (!accountId) return badRequest(res, noAccountMessage(post.platform))
+  if (String(post.platformAccountId) !== String(accountId)) {
+    post.platformAccountId = accountId
+    await post.save()
+  }
+
   const { getAgenda } = require('../jobs/agenda')
   await getAgenda().now('publish-post', { postId: post._id })
   ok(res, { message: 'Publishing queued' }, 'Publishing in progress')
@@ -137,7 +186,6 @@ const engageNow = async (req, res) => {
   const { platform, platformAccountId, topic, replyText, repeatCount = 1, tone, delayBetween, targetType } = req.body
   if (!platform || !topic || !replyText) return badRequest(res, 'platform, topic and replyText are required')
 
-  const PlatformAccount = require('../models/PlatformAccount')
   const account = await PlatformAccount.findOne({ _id: platformAccountId, user: req.user._id }).select('+encryptedCredentials')
   if (!account) return notFound(res, 'Platform account not found')
 

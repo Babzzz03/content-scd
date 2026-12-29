@@ -1,4 +1,5 @@
 const deepseek = require('../services/deepseek.service')
+const { readWebsite, WebsiteError } = require('../services/brandWebsite.service')
 const BrandVoice = require('../models/BrandVoice')
 const { ok, badRequest } = require('../utils/apiResponse')
 const { isValidPlatform } = require('../utils/helpers')
@@ -9,34 +10,38 @@ const getBrandVoice = async (userId) => BrandVoice.findOne({ user: userId })
 // ─── Generate post content ────────────────────────────────────────────────────
 
 const generatePost = async (req, res) => {
-  const { platform, topic, postType, count = 3, format, useBrandVoice = true } = req.body
+  const { platform, postType, count = 3, format, tone, tonePicked = true, additionalContext, useBrandVoice = true } = req.body
 
   if (!isValidPlatform(platform)) return badRequest(res, 'Invalid platform')
 
   const brandVoice = useBrandVoice ? await getBrandVoice(req.user._id) : null
-  const resolvedTopic = topic?.trim() || brandVoice?.brandName || brandVoice?.industry
+  const topic = req.body.topic?.trim() || ''
 
-  if (!resolvedTopic) return badRequest(res, 'Topic is required when brand voice is off')
+  if (!topic && !brandVoice?.brandName && !brandVoice?.industry) {
+    return badRequest(res, 'Add a topic, or set up your Brand Voice first')
+  }
+
+  // A tone the form merely preselected must not override the brand's own tone
+  const shared = { topic, count, brandVoice, tone: tonePicked || !brandVoice ? tone : undefined, additionalContext }
 
   let posts
   if (platform === 'x') {
-    posts = await deepseek.generateXPosts({ topic: resolvedTopic, postType, count, brandVoice, format })
+    posts = await deepseek.generateXPosts({ ...shared, postType, format })
   } else if (platform === 'linkedin') {
     posts = await deepseek.generateLinkedInPost({
-      topic: resolvedTopic, count,
-      authorRole: brandVoice?.brandName,
+      ...shared, format,
+      authorRole: brandVoice?.brandName && `Speaking for ${brandVoice.brandName}`,
       industry: brandVoice?.industry,
-      brandVoice, format,
     })
   } else {
     posts = await deepseek.generateInstagramCaption({
-      topic: resolvedTopic, count, brandVoice,
+      ...shared,
       mediaDescription: req.body.mediaDescription,
       aesthetic: req.body.aesthetic,
     })
   }
 
-  ok(res, { posts, platform, topic: resolvedTopic })
+  ok(res, { posts, platform, topic })
 }
 
 // ─── Generate content ideas ───────────────────────────────────────────────────
@@ -116,6 +121,23 @@ const generateBrandVoice = async (req, res) => {
   ok(res, { brandVoice: doc }, 'Brand voice profile generated')
 }
 
+// ─── Brand voice from a website ───────────────────────────────────────────────
+
+/**
+ * Returns a draft only. Nothing is saved until the user has checked it, because
+ * a wrong guess here would shape every post written afterwards.
+ */
+const generateBrandVoiceFromWebsite = async (req, res) => {
+  try {
+    const site = await readWebsite(req.body.url)
+    const brand = await deepseek.generateBrandFromWebsite(site)
+    ok(res, { brand, url: site.url, pagesRead: site.pages }, 'Brand voice drafted from website')
+  } catch (err) {
+    if (err instanceof WebsiteError) return badRequest(res, err.message)
+    throw err
+  }
+}
+
 // ─── Generate marketing strategy ─────────────────────────────────────────────
 
 const generateStrategy = async (req, res) => {
@@ -162,4 +184,4 @@ const generateEngagements = async (req, res) => {
   ok(res, { engagements })
 }
 
-module.exports = { generatePost, generateIdeas, generatePostIdeas, generateBrandVoice, generateStrategy, generateReply, generateEngagements }
+module.exports = { generatePost, generateIdeas, generatePostIdeas, generateBrandVoice, generateBrandVoiceFromWebsite, generateStrategy, generateReply, generateEngagements }

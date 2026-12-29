@@ -44,6 +44,8 @@ interface StepAIInputProps {
 
 export function StepAIInput({ platform, postType, aiInput, hasBrandVoice, brandVoice, onChange }: StepAIInputProps) {
   const usingBrandVoice = aiInput.useBrandVoice && hasBrandVoice
+  const usesBrandTone = usingBrandVoice && !aiInput.tonePicked
+  const isSelected = (tone: ContentTone) => !usesBrandTone && aiInput.tone === tone
   const generationHintKey = postType ? `${platform}/${postType}` : platform
   const generationHint = PLATFORM_GENERATION_HINTS[generationHintKey]
     ?? "Platform-optimised caption, flyer text, hashtags, and an image suggestion"
@@ -158,13 +160,18 @@ export function StepAIInput({ platform, postType, aiInput, hasBrandVoice, brandV
       {/* Tone */}
       <div className="space-y-2">
         <Label>Tone of voice</Label>
+        {usesBrandTone && (
+          <p className="text-xs text-muted-foreground">
+            Using your brand&apos;s own tone. Pick one to change it for this post only.
+          </p>
+        )}
         <div className="flex flex-wrap gap-2">
           {TONES.map((tone) => (
             <button
               key={tone.value}
-              onClick={() => onChange({ tone: tone.value })}
+              onClick={() => onChange(isSelected(tone.value) && hasBrandVoice ? { tonePicked: false } : { tone: tone.value, tonePicked: true })}
               className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium transition-colors ${
-                aiInput.tone === tone.value
+                isSelected(tone.value)
                   ? "border-primary bg-primary text-primary-foreground"
                   : "border-border bg-background hover:bg-accent"
               }`}

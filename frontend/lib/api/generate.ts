@@ -8,6 +8,9 @@ export const generateApi = {
     postType?: string
     count?: number
     format?: string
+    tone?: string
+    tonePicked?: boolean
+    additionalContext?: string
     mediaDescription?: string
     useBrandVoice?: boolean
   }) => post<{ data: { posts: unknown[] } }>('/generate/post', params),

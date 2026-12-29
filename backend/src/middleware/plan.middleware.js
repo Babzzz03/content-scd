@@ -14,6 +14,10 @@ const requireFeature = (feature) => (req, res, next) => {
   next()
 }
 
+/** Whether this user's plan includes a feature, for checks that depend on the request body. */
+const hasFeature = (user, feature) =>
+  process.env.DISABLE_PLAN_CHECKS === 'true' || Boolean(PLANS[user.plan]?.[feature])
+
 /**
  * Factory: returns middleware that enforces a minimum plan tier.
  * Usage: requirePlan('pro')
@@ -57,4 +61,4 @@ const checkPostQuota = async (req, res, next) => {
   next()
 }
 
-module.exports = { requireFeature, requirePlan, checkAiQuota, checkPostQuota }
+module.exports = { requireFeature, hasFeature, requirePlan, checkAiQuota, checkPostQuota }

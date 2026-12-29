@@ -179,10 +179,12 @@ export default function ContentIdeasPage() {
         content: scheduleTarget.title,
         caption: scheduleTarget.suggestedCaption ?? scheduleTarget.description,
         scheduledAt: date,
+        // A plan for a video, not a finished post, so it must never publish itself
+        status: "draft",
         source: "content-idea",
         ideaData: scheduleTarget,
       })
-      toast.success("Video idea scheduled!", {
+      toast.success("Video idea added to your calendar", {
         description: date.toLocaleString("en-US", {
           weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit",
         }),

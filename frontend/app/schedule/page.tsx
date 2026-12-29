@@ -376,10 +376,15 @@ function ScheduleContent() {
     setRescheduleTarget(post)
   }
 
-  const handleRescheduleConfirm = (newDate: Date) => {
+  const handleRescheduleConfirm = async (newDate: Date) => {
     if (!rescheduleTarget) return
-    reschedulePost(rescheduleTarget.id, newDate)
-    toast.success("Post rescheduled!", {
+    try {
+      await reschedulePost(rescheduleTarget.id, newDate)
+    } catch (err: unknown) {
+      toast.error(err instanceof Error ? err.message : "Failed to reschedule")
+      return
+    }
+    toast.success(rescheduleTarget.status === "draft" ? "Draft moved" : "Post rescheduled!", {
       description: newDate.toLocaleString("en-US", {
         weekday: "short",
         month: "short",

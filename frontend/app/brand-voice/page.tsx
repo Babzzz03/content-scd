@@ -26,7 +26,9 @@ import { Badge } from "@/components/ui/badge"
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { analyzeBrandVoice } from "@/lib/ai-mock"
-import { brandVoiceApi, createEmptyBrandVoice } from "@/lib/api/brand-voice"
+import { TagListEditor } from "@/components/brand-voice/tag-list-editor"
+import { WebsiteAutofill } from "@/components/brand-voice/website-autofill"
+import { brandVoiceApi, createEmptyBrandVoice, type WebsiteBrandDraft } from "@/lib/api/brand-voice"
 import type { BrandVoice, ContentTone } from "@/lib/types"
 import { cn } from "@/lib/utils"
 import { toast } from "sonner"
@@ -42,6 +44,38 @@ const TONES: { value: ContentTone; label: string; description: string }[] = [
   { value: "empathetic", label: "Empathetic", description: "Warm and understanding" },
 ]
 
+const FIELD_LABELS: Partial<Record<keyof BrandVoice, string>> = {
+  brandName: "Brand name",
+  industry: "Industry",
+  tagline: "Tagline",
+  description: "Brand description",
+  targetAudience: "Target audience",
+  tone: "Tone of voice",
+  keyMessages: "Key messages",
+  competitors: "Competitors",
+  styleNotes: "Style notes",
+  personalityAdjectives: "Personality",
+  languageToUse: "Language to use",
+  languageToAvoid: "Language to avoid",
+  contentPillars: "Topics to post about",
+  emojiGuideline: "Emoji guideline",
+  hashtagStrategy: "Hashtag strategy",
+  platformNotes: "Platform notes",
+}
+
+// These share one card header, so "Revert" alone would not say what it reverts
+const PROFILE_FIELDS: (keyof BrandVoice)[] = [
+  "contentPillars", "personalityAdjectives", "languageToUse", "languageToAvoid",
+  "emojiGuideline", "hashtagStrategy", "platformNotes",
+]
+
+// Style is always the AI's opinion. A wrong guess about these would mislead customers.
+const FACT_FIELDS: (keyof BrandVoice)[] = [
+  "brandName", "industry", "tagline", "description", "targetAudience", "keyMessages", "competitors",
+]
+
+const PLATFORM_NOTE_LABELS = { x: "X", linkedin: "LinkedIn", instagram: "Instagram" } as const
+
 export default function BrandVoicePage() {
   const [brand, setBrand] = useState<Partial<BrandVoice>>(createEmptyBrandVoice())
   const [savedBrand, setSavedBrand] = useState<Partial<BrandVoice>>(createEmptyBrandVoice())
@@ -52,6 +86,7 @@ export default function BrandVoicePage() {
   const [isSaving, setIsSaving] = useState(false)
   const [newKeyMessage, setNewKeyMessage] = useState("")
   const [newCompetitor, setNewCompetitor] = useState("")
+  const [fieldsToCheck, setFieldsToCheck] = useState<(keyof BrandVoice)[]>([])
 
   useEffect(() => {
     const loadBrandVoice = async () => {
@@ -124,6 +159,26 @@ export default function BrandVoicePage() {
     updateBrand({ competitors: brand.competitors?.filter((x) => x !== c) })
   }
 
+  /** Fill in AI suggestions, keeping each old value so the user can revert it. */
+  const applySuggestions = (suggestions: Partial<BrandVoice>) => {
+    const isEmpty = (value: unknown) =>
+      value === undefined || value === "" || (Array.isArray(value) && value.length === 0)
+    const fields = (Object.keys(suggestions) as (keyof BrandVoice)[]).filter(
+      (field) => !isEmpty(suggestions[field]) && JSON.stringify(brand[field]) !== JSON.stringify(suggestions[field])
+    )
+    setFieldBackups((prev) => ({ ...prev, ...Object.fromEntries(fields.map((f) => [f, brand[f]])) }))
+    updateBrand(Object.fromEntries(fields.map((f) => [f, suggestions[f]])))
+  }
+
+  const handleWebsiteFilled = ({ brand: draft, inferred }: WebsiteBrandDraft) => {
+    applySuggestions(draft)
+    setFieldsToCheck(inferred.filter((field) => FACT_FIELDS.includes(field)))
+    setIsEditing(true)
+    toast.success("Your brand voice is filled in", {
+      description: "Check the details, change anything you like, then save.",
+    })
+  }
+
   const handleAnalyze = async () => {
     if (!brand.brandName || !brand.targetAudience) {
       toast.error("Add your brand name and target audience first")
@@ -144,36 +199,23 @@ export default function BrandVoicePage() {
         styleNotes: brand.styleNotes,
       })
 
-      const nextBackups: Partial<Record<keyof BrandVoice, unknown>> = {}
-      const nextUpdates: Partial<BrandVoice> = {}
-
-      const setGeneratedField = <K extends keyof BrandVoice>(field: K, value: BrandVoice[K] | undefined) => {
-        if (value === undefined) return
-        if (Array.isArray(value) && value.length === 0) return
-        if (typeof value === "string" && value.trim().length === 0) return
-        const current = brand[field]
-        if (JSON.stringify(current) === JSON.stringify(value)) return
-        nextBackups[field] = current
-        nextUpdates[field] = value
-      }
-
-      setGeneratedField("brandName", result.brandName)
-      setGeneratedField("industry", result.industry)
-      setGeneratedField("tagline", result.tagline)
-      setGeneratedField("description", result.description)
-      setGeneratedField("targetAudience", result.targetAudience)
-      setGeneratedField("tone", normalizeSuggestedTones(result.suggestedTones))
-      setGeneratedField("keyMessages", result.suggestedMessages)
-      setGeneratedField("styleNotes", result.styleNotes)
-      setGeneratedField("personalityAdjectives", result.personalityAdjectives)
-      setGeneratedField("languageToUse", result.languageToUse)
-      setGeneratedField("languageToAvoid", result.languageToAvoid)
-      setGeneratedField("emojiGuideline", result.emojiGuideline)
-      setGeneratedField("hashtagStrategy", result.hashtagStrategy)
-      setGeneratedField("platformNotes", result.platformNotes as Partial<Record<"x" | "linkedin" | "instagram", string>>)
-
-      setFieldBackups((prev) => ({ ...prev, ...nextBackups }))
-      updateBrand(nextUpdates)
+      applySuggestions({
+        brandName: result.brandName,
+        industry: result.industry,
+        tagline: result.tagline,
+        description: result.description,
+        targetAudience: result.targetAudience,
+        tone: normalizeSuggestedTones(result.suggestedTones),
+        keyMessages: result.suggestedMessages,
+        styleNotes: result.styleNotes,
+        personalityAdjectives: result.personalityAdjectives,
+        languageToUse: result.languageToUse,
+        languageToAvoid: result.languageToAvoid,
+        contentPillars: result.contentPillars,
+        emojiGuideline: result.emojiGuideline,
+        hashtagStrategy: result.hashtagStrategy,
+        platformNotes: result.platformNotes as BrandVoice["platformNotes"],
+      })
 
       toast.success("AI analysis complete!", {
         description: "Generated suggestions have been applied. Use Revert on any field if needed.",
@@ -188,6 +230,7 @@ export default function BrandVoicePage() {
   const handleCancel = () => {
     setBrand(savedBrand)
     setFieldBackups({})
+    setFieldsToCheck([])
     setIsEditing(false)
   }
 
@@ -198,6 +241,7 @@ export default function BrandVoicePage() {
       setBrand(saved)
       setSavedBrand(saved)
       setFieldBackups({})
+      setFieldsToCheck([])
       setIsEditing(false)
       toast.success("Brand Voice saved!", {
         description: "Your brand profile has been updated",
@@ -222,9 +266,15 @@ export default function BrandVoicePage() {
 
   const RevertButton = ({ field }: { field: keyof BrandVoice }) =>
     isEditing && hasFieldBackup(field) ? (
-      <Button variant="ghost" size="sm" className="h-6 px-2 text-[10px]" onClick={() => revertField(field)}>
+      <Button
+        variant="ghost"
+        size="sm"
+        className="h-6 px-2 text-[10px]"
+        aria-label={`Revert ${FIELD_LABELS[field] ?? field}`}
+        onClick={() => revertField(field)}
+      >
         <RotateCcw className="size-3" />
-        Revert
+        {PROFILE_FIELDS.includes(field) ? FIELD_LABELS[field] : "Revert"}
       </Button>
     ) : null
 
@@ -264,6 +314,21 @@ export default function BrandVoicePage() {
       </div>
 
       <div className="p-4 sm:p-6 max-w-7xl">
+        <WebsiteAutofill initialUrl={savedBrand.websiteUrl} disabled={isSaving || isAnalyzing} onFilled={handleWebsiteFilled} />
+
+        {fieldsToCheck.length > 0 && (
+          <Alert className="mb-6">
+            <Sparkles />
+            <AlertDescription>
+              Your website did not say everything, so AI made its best guess for:{" "}
+              <span className="font-medium text-foreground">
+                {fieldsToCheck.map((field) => FIELD_LABELS[field]).join(", ")}
+              </span>
+              . Please check these before you save.
+            </AlertDescription>
+          </Alert>
+        )}
+
         {/* Status alert — full width */}
         {brand.brandName && !isEditing && (
           <Alert className="border-emerald-200 bg-emerald-50 dark:bg-emerald-950/20 mb-6">
@@ -562,7 +627,8 @@ export default function BrandVoicePage() {
                     <Sparkles className="size-4 text-primary" />
                     <CardTitle className="text-sm">AI Voice Profile</CardTitle>
                   </div>
-                  <div className="flex gap-1">
+                  <div className="flex flex-wrap justify-end gap-1">
+                    <RevertButton field="contentPillars" />
                     <RevertButton field="personalityAdjectives" />
                     <RevertButton field="languageToUse" />
                     <RevertButton field="languageToAvoid" />
@@ -572,81 +638,84 @@ export default function BrandVoicePage() {
                   </div>
                 </div>
                 <CardDescription className="text-xs">
-                  Additional generated guidance from the AI brand analysis
+                  How the AI writes for you, and the topics it picks from
                 </CardDescription>
               </CardHeader>
               <CardContent className="space-y-4">
-                {(brand.personalityAdjectives ?? []).length > 0 && (
-                  <div className="space-y-2">
-                    <Label>Personality Adjectives</Label>
-                    <div className="flex flex-wrap gap-1.5">
-                      {(brand.personalityAdjectives ?? []).map((item) => (
-                        <Badge key={item} variant="secondary" className="text-xs">
-                          {item}
-                        </Badge>
-                      ))}
-                    </div>
-                  </div>
-                )}
+                <TagListEditor
+                  id="content-pillars"
+                  label="Topics to post about"
+                  items={brand.contentPillars ?? []}
+                  placeholder="Add a topic..."
+                  isEditing={isEditing}
+                  variant="secondary"
+                  onChange={(contentPillars) => updateBrand({ contentPillars })}
+                />
+                <TagListEditor
+                  id="personality"
+                  label="Personality"
+                  items={brand.personalityAdjectives ?? []}
+                  placeholder="Add a word, like playful..."
+                  isEditing={isEditing}
+                  variant="secondary"
+                  onChange={(personalityAdjectives) => updateBrand({ personalityAdjectives })}
+                />
+                <TagListEditor
+                  id="language-to-use"
+                  label="Language to use"
+                  items={brand.languageToUse ?? []}
+                  placeholder="Add a word or phrase..."
+                  isEditing={isEditing}
+                  onChange={(languageToUse) => updateBrand({ languageToUse })}
+                />
+                <TagListEditor
+                  id="language-to-avoid"
+                  label="Language to avoid"
+                  items={brand.languageToAvoid ?? []}
+                  placeholder="Add a word or phrase..."
+                  isEditing={isEditing}
+                  onChange={(languageToAvoid) => updateBrand({ languageToAvoid })}
+                />
 
-                {(brand.languageToUse ?? []).length > 0 && (
-                  <div className="space-y-2">
-                    <Label>Language To Use</Label>
-                    <div className="flex flex-wrap gap-1.5">
-                      {(brand.languageToUse ?? []).map((item) => (
-                        <Badge key={item} variant="outline" className="text-xs">
-                          {item}
-                        </Badge>
-                      ))}
-                    </div>
-                  </div>
-                )}
-
-                {(brand.languageToAvoid ?? []).length > 0 && (
-                  <div className="space-y-2">
-                    <Label>Language To Avoid</Label>
-                    <div className="flex flex-wrap gap-1.5">
-                      {(brand.languageToAvoid ?? []).map((item) => (
-                        <Badge key={item} variant="outline" className="text-xs">
-                          {item}
-                        </Badge>
-                      ))}
-                    </div>
-                  </div>
-                )}
-
-                {brand.emojiGuideline && (
-                  <div className="space-y-2">
-                    <Label>Emoji Guideline</Label>
-                    <p className="text-sm text-muted-foreground leading-relaxed">{brand.emojiGuideline}</p>
-                  </div>
-                )}
-
-                {brand.hashtagStrategy && (
-                  <div className="space-y-2">
-                    <Label>Hashtag Strategy</Label>
-                    <p className="text-sm text-muted-foreground leading-relaxed">{brand.hashtagStrategy}</p>
-                  </div>
-                )}
-
-                {brand.platformNotes && Object.values(brand.platformNotes).some(Boolean) && (
-                  <div className="space-y-2">
-                    <Label>Platform Notes</Label>
-                    <div className="space-y-2">
-                      {(["x", "linkedin", "instagram"] as const).map((platform) =>
-                        brand.platformNotes?.[platform] ? (
-                          <div key={platform} className="rounded-lg border bg-muted/40 px-3 py-2">
-                            <p className="text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
-                              {platform}
-                            </p>
-                            <p className="mt-1 text-sm text-muted-foreground leading-relaxed">
-                              {brand.platformNotes[platform]}
-                            </p>
-                          </div>
-                        ) : null
+                {([
+                  { field: "emojiGuideline", label: "Emoji guideline" },
+                  { field: "hashtagStrategy", label: "Hashtag strategy" },
+                ] as const).map(({ field, label }) =>
+                  isEditing || brand[field] ? (
+                    <div key={field} className="flex flex-col gap-2">
+                      <Label htmlFor={field}>{label}</Label>
+                      {isEditing ? (
+                        <Textarea
+                          id={field}
+                          rows={2}
+                          value={brand[field] ?? ""}
+                          onChange={(e) => updateBrand({ [field]: e.target.value })}
+                        />
+                      ) : (
+                        <p className="text-sm text-muted-foreground leading-relaxed">{brand[field]}</p>
                       )}
                     </div>
-                  </div>
+                  ) : null
+                )}
+
+                {(["x", "linkedin", "instagram"] as const).map((platform) =>
+                  isEditing || brand.platformNotes?.[platform] ? (
+                    <div key={platform} className="flex flex-col gap-2">
+                      <Label htmlFor={`notes-${platform}`}>How to write on {PLATFORM_NOTE_LABELS[platform]}</Label>
+                      {isEditing ? (
+                        <Textarea
+                          id={`notes-${platform}`}
+                          rows={2}
+                          value={brand.platformNotes?.[platform] ?? ""}
+                          onChange={(e) =>
+                            updateBrand({ platformNotes: { ...brand.platformNotes, [platform]: e.target.value } })
+                          }
+                        />
+                      ) : (
+                        <p className="text-sm text-muted-foreground leading-relaxed">{brand.platformNotes?.[platform]}</p>
+                      )}
+                    </div>
+                  ) : null
                 )}
               </CardContent>
             </Card>

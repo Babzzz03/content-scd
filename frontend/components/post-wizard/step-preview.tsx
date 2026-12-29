@@ -38,6 +38,7 @@ import {
 import { cn } from "@/lib/utils"
 import type { Platform, PostWizardState, GeneratedPostContent, FlyerContent, FlyerTemplate } from "@/lib/types"
 import { PLATFORM_CONFIG } from "@/lib/types"
+import { addHashtags, hasHashtag, removeHashtag } from "@/lib/hashtags"
 import { FLYER_FONTS } from "@/lib/flyer-fonts"
 import { defaultHeadlineColor } from "@/lib/flyer-color"
 
@@ -165,6 +166,22 @@ export function StepPreview({
     } finally {
       setIsDownloading(false)
     }
+  }
+
+  // Hashtags go in the text that gets published: the caption, or a thread's last post
+  const lastThreadIdx = (content.threadPosts?.length ?? 0) - 1
+  const isThread = state.postType === "thread" && lastThreadIdx >= 0
+  const hashtagText = isThread ? content.threadPosts![lastThreadIdx] : content.caption
+  const toggleHashtag = (tag: string) => {
+    const next = hasHashtag(hashtagText, tag)
+      ? removeHashtag(hashtagText, tag)
+      : addHashtags(hashtagText, [tag], cfg.charLimit)
+    if (next === hashtagText) {
+      toast.error("No room for that hashtag", { description: "Shorten your text first" })
+      return
+    }
+    if (isThread) onUpdateThreadPost(lastThreadIdx, next)
+    else onUpdateCaption(next)
   }
 
   const captionLength = content.caption.length
@@ -828,12 +845,13 @@ export function StepPreview({
           <div className="flex items-center gap-2">
             <RefreshCw className="size-3.5 text-muted-foreground" />
             <span className="text-[10px] font-semibold text-muted-foreground uppercase tracking-wide">
-              AI Variations · {content.variations.length} options
+              Pick a strategy · {content.variations.length} options
             </span>
           </div>
           <div className="flex gap-2 flex-wrap">
             {content.variations.map((v, i) => {
-              const isActive = content.caption === v.caption
+              // Compare strategies, not text, so the choice stays marked after editing
+              const isActive = v.strategy ? content.strategy?.id === v.strategy.id : content.caption === v.caption
               return (
                 <button
                   key={i}
@@ -849,8 +867,11 @@ export function StepPreview({
                     "text-[10px] font-semibold mb-1",
                     isActive ? "text-primary" : "text-muted-foreground"
                   )}>
-                    Option {i + 1}{isActive && " · Active"}
+                    {v.strategy?.label ?? `Option ${i + 1}`}{isActive && " · Active"}
                   </p>
+                  {v.strategy && (
+                    <Badge variant="secondary" className="mb-1.5">{v.strategy.goal}</Badge>
+                  )}
                   <p className="text-[11px] leading-snug line-clamp-2 text-foreground/80">
                     {v.caption.slice(0, 80)}{v.caption.length > 80 ? "…" : ""}
                   </p>
@@ -908,14 +929,18 @@ export function StepPreview({
         <div className="space-y-2">
           <Label className="text-xs text-muted-foreground">
             <Hash className="size-3 inline mr-1" />
-            Suggested hashtags
+            Hashtags
             <span className="ml-1 text-muted-foreground/60">
               ({cfg.hashtagRange[0]}–{cfg.hashtagRange[1]} recommended for {PLATFORM_LABELS[state.platform]})
             </span>
           </Label>
           <div className="flex flex-wrap gap-1.5">
             {content.hashtags.map((tag) => (
-              <Badge key={tag} variant="secondary" className="text-xs cursor-pointer">{tag}</Badge>
+              <Badge key={tag} asChild variant={hasHashtag(hashtagText, tag) ? "default" : "outline"}>
+                <button type="button" aria-pressed={hasHashtag(hashtagText, tag)} onClick={() => toggleHashtag(tag)}>
+                  #{tag.replace(/^#+/, "")}
+                </button>
+              </Badge>
             ))}
           </div>
         </div>

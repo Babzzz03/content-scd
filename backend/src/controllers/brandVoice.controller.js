@@ -7,10 +7,15 @@ const getBrandVoice = async (req, res) => {
 }
 
 const saveBrandVoice = async (req, res) => {
-  const fields = ['brandName', 'industry', 'tagline', 'targetAudience', 'brandValues', 'toneKeywords', 'competitorBrands', 'sampleContent', 'styleNotes']
+  const fields = ['websiteUrl', 'brandName', 'industry', 'tagline', 'targetAudience', 'brandValues', 'toneKeywords', 'competitorBrands', 'sampleContent', 'styleNotes']
   const update = {}
   fields.forEach((f) => { if (req.body[f] !== undefined) update[f] = req.body[f] })
-  update.isGenerated = false  // mark as stale until AI regenerates
+  // The AI profile is editable too. Set each part separately so saving one does
+  // not wipe the others.
+  const profileFields = ['personalityAdjectives', 'languageToUse', 'languageToAvoid', 'contentPillars', 'emojiGuideline', 'hashtagStrategy', 'platformNotes']
+  profileFields.forEach((f) => {
+    if (req.body.voiceProfile?.[f] !== undefined) update[`voiceProfile.${f}`] = req.body.voiceProfile[f]
+  })
 
   const doc = await BrandVoice.findOneAndUpdate(
     { user: req.user._id },

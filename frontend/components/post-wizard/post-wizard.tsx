@@ -118,6 +118,7 @@ export function PostWizard({ platform, open, onClose, prefill }: PostWizardProps
       aiInput: {
         topic: prefill.topic,
         tone: prefill.tone,
+        tonePicked: true,
         useBrandVoice: true,
         additionalContext: prefill.caption, // idea caption becomes additional context
       },
@@ -300,6 +301,12 @@ export function PostWizard({ platform, open, onClose, prefill }: PostWizardProps
   const handleDateConfirmed = async (date: Date) => {
     const content = state.generatedContent
     const account = getAccount(state.platform)
+    if (!account.connected || !account.accountId) {
+      toast.error("Account not connected", {
+        description: "Go to Settings → Platform Connections to connect your account first",
+      })
+      return
+    }
 
     try {
       await addScheduledPost({
@@ -309,14 +316,13 @@ export function PostWizard({ platform, open, onClose, prefill }: PostWizardProps
         caption: content?.caption,
         hashtags: [],
         threadParts: content?.threadPosts ?? undefined,
+        platformAccountId: account.accountId,
         scheduledAt: date,
         mediaFiles: await captureMedia(),
       })
       setShowDatePicker(false)
       toast.success("Post scheduled!", {
-        description: account.connected
-          ? date.toLocaleString("en-US", { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })
-          : "Connect your account in Settings to enable real posting",
+        description: date.toLocaleString("en-US", { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }),
       })
       handleClose()
     } catch (err: unknown) {
@@ -333,6 +339,7 @@ export function PostWizard({ platform, open, onClose, prefill }: PostWizardProps
         content: content?.caption ?? state.aiInput.topic,
         caption: content?.caption,
         hashtags: [],
+        threadParts: content?.threadPosts ?? undefined,
         status: "draft",
         mediaFiles: await captureMedia(),
       })
@@ -372,6 +379,7 @@ export function PostWizard({ platform, open, onClose, prefill }: PostWizardProps
         content: content?.caption ?? state.aiInput.topic,
         caption: content?.caption,
         hashtags: [],
+        threadParts: content?.threadPosts ?? undefined,
         status: "draft",
         mediaFiles: await captureMedia(),
       })

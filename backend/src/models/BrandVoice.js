@@ -5,6 +5,7 @@ const brandVoiceSchema = new mongoose.Schema(
     user: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true, unique: true },
 
     // Raw inputs from the user
+    websiteUrl: { type: String, trim: true },
     brandName: { type: String, trim: true },
     industry: { type: String, trim: true },
     tagline: { type: String, trim: true },

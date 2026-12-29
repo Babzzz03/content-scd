@@ -5,6 +5,8 @@
 
 import { generateApi } from "@/lib/api/generate"
 import { ApiError } from "@/lib/api/client"
+import { addHashtags } from "@/lib/hashtags"
+import { PLATFORM_CONFIG } from "@/lib/types"
 import type {
   PostWizardState,
   GeneratedPostContent,
@@ -99,9 +101,10 @@ export async function generatePostContent(
       postType: state.postType ?? "single",
       format: state.postType ?? undefined,
       useBrandVoice: state.aiInput.useBrandVoice,
-      mediaDescription: state.aiInput.additionalContext || (state.imageFile
-        ? `User has uploaded a custom image for this post`
-        : undefined),
+      tone: state.aiInput.tone,
+      tonePicked: state.aiInput.tonePicked ?? false,
+      additionalContext: state.aiInput.additionalContext || undefined,
+      mediaDescription: state.imageFile ? "The user has uploaded their own image for this post" : undefined,
     })
 
     // The API client returns the full envelope: { success, message, data: { posts } }
@@ -109,20 +112,24 @@ export async function generatePostContent(
     const innerData = rawData?.data as AnyObj | undefined
     const postsArray = arr(innerData?.posts ?? rawData?.posts)
 
+    const charLimit = PLATFORM_CONFIG[state.platform].charLimit
+
     // Build a GeneratedPostContent from a single raw post object
-    const buildVariation = (raw: AnyObj, idx: number): Omit<GeneratedPostContent, "variations"> => {
+    const buildContent = (raw: AnyObj, idx: number): Omit<GeneratedPostContent, "variations"> => {
       // Casing is a design decision, so each flyer template applies its own.
       const flyerHeadline = str(raw.flyerHeadline, state.aiInput.topic)
       const flyerSubtext  = str(raw.flyerSubtext, "")
 
       if (state.platform === "x" && state.postType === "thread") {
-        const threadParts = strArr(raw.threadParts)
+        const threadPosts = [str(raw.content), ...strArr(raw.threadParts)]
+        const last = threadPosts.length - 1
+        threadPosts[last] = addHashtags(threadPosts[last], strArr(raw.hashtags), charLimit)
         return {
           caption: str(raw.content, state.aiInput.topic),
           flyers: [{ id: `f${idx}-1`, text: flyerHeadline, subtext: flyerSubtext || "Thread — tap to read all posts" }],
           imageSuggestion: str(raw.suggestedMediaAlt, `Upload an image that represents ${state.aiInput.topic}`),
           hashtags: strArr(raw.hashtags),
-          threadPosts: threadParts.length > 0 ? [str(raw.content), ...threadParts] : [str(raw.content)],
+          threadPosts,
         }
       }
       if (state.platform === "instagram") {
@@ -141,7 +148,7 @@ export async function generatePostContent(
               { id: `f${idx}-2`, text: "SAVE THIS ↓", subtext: caption.slice(0, 60) },
             ]
         return {
-          caption,
+          caption: addHashtags(caption, strArr(raw.hashtags), charLimit),
           flyers,
           imageSuggestion: `Upload a warm, authentic image connecting to "${state.aiInput.topic}"`,
           hashtags: strArr(raw.hashtags),
@@ -150,7 +157,7 @@ export async function generatePostContent(
       if (state.platform === "linkedin") {
         const content = str(raw.content, state.aiInput.topic)
         return {
-          caption: content,
+          caption: addHashtags(content, strArr(raw.hashtags), charLimit),
           flyers: [{ id: `f${idx}-1`, text: flyerHeadline, subtext: flyerSubtext || str(raw.callToAction, "Read the full post") }],
           imageSuggestion: `Upload a professional image that supports the "${state.aiInput.topic}" narrative`,
           hashtags: strArr(raw.hashtags),
@@ -158,12 +165,17 @@ export async function generatePostContent(
       }
       // X single (fallback)
       return {
-        caption: str(raw.content, state.aiInput.topic),
+        caption: addHashtags(str(raw.content, state.aiInput.topic), strArr(raw.hashtags), charLimit),
         flyers: [{ id: `f${idx}-1`, text: flyerHeadline, subtext: flyerSubtext || "Read more below" }],
         imageSuggestion: `Upload an image related to "${state.aiInput.topic}"`,
         hashtags: strArr(raw.hashtags),
       }
     }
+
+    const buildVariation = (raw: AnyObj, idx: number) => ({
+      ...buildContent(raw, idx),
+      strategy: raw.strategy as GeneratedPostContent["strategy"],
+    })
 
     const variations = postsArray.map((p, i) => buildVariation((p ?? {}) as AnyObj, i))
     const result: GeneratedPostContent = {
@@ -522,13 +534,6 @@ export async function analyzeBrandVoice(
   const personalityAdjectives = strArr(profile.personalityAdjectives)
   const languageToUse = strArr(profile.languageToUse)
   const languageToAvoid = strArr(profile.languageToAvoid)
-  const styleBlocks = [
-    str(brandVoice.styleNotes ?? profile.styleNotes ?? profile.toneGuidelines),
-    languageToUse.length ? `Use: ${languageToUse.join(", ")}` : "",
-    languageToAvoid.length ? `Avoid: ${languageToAvoid.join(", ")}` : "",
-    str(profile.emojiGuideline) ? `Emoji usage: ${str(profile.emojiGuideline)}` : "",
-    str(profile.hashtagStrategy) ? `Hashtag strategy: ${str(profile.hashtagStrategy)}` : "",
-  ].filter(Boolean)
 
   return {
     brandName: str(brandVoice.brandName ?? input.brandName),
@@ -538,10 +543,11 @@ export async function analyzeBrandVoice(
     description: str(brandVoice.sampleContent ?? profile.aboutBrandSummary ?? input.description),
     suggestedTones: strArr(brandVoice.toneKeywords).length > 0 ? strArr(brandVoice.toneKeywords) : strArr(profile.recommendedToneKeywords ?? profile.personalityAdjectives),
     suggestedMessages: strArr(profile.keyMessages).length > 0 ? strArr(profile.keyMessages) : (signaturePhrases.length > 0 ? signaturePhrases : contentPillars),
-    styleNotes: styleBlocks.join("\n\n") || "Speak authentically and with purpose.",
+    styleNotes: str(brandVoice.styleNotes ?? profile.styleNotes ?? profile.toneGuidelines),
     personalityAdjectives,
     languageToUse,
     languageToAvoid,
+    contentPillars,
     emojiGuideline: str(profile.emojiGuideline),
     hashtagStrategy: str(profile.hashtagStrategy),
     platformNotes: (profile.platformNotes ?? {}) as Record<string, string>,

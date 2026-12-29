@@ -111,7 +111,8 @@ export async function generatePostContent(
 
     // Build a GeneratedPostContent from a single raw post object
     const buildVariation = (raw: AnyObj, idx: number): Omit<GeneratedPostContent, "variations"> => {
-      const flyerHeadline = str(raw.flyerHeadline, state.aiInput.topic).toUpperCase()
+      // Casing is a design decision, so each flyer template applies its own.
+      const flyerHeadline = str(raw.flyerHeadline, state.aiInput.topic)
       const flyerSubtext  = str(raw.flyerSubtext, "")
 
       if (state.platform === "x" && state.postType === "thread") {

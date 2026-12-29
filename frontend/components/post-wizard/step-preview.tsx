@@ -37,7 +37,9 @@ import {
 } from "@/components/ui/dialog"
 import { cn } from "@/lib/utils"
 import type { Platform, PostWizardState, GeneratedPostContent, FlyerContent, FlyerTemplate } from "@/lib/types"
-import { FLYER_FONTS, PLATFORM_CONFIG } from "@/lib/types"
+import { PLATFORM_CONFIG } from "@/lib/types"
+import { FLYER_FONTS } from "@/lib/flyer-fonts"
+import { defaultHeadlineColor } from "@/lib/flyer-color"
 
 // Ideal aspect ratio per platform + post type for final exported images
 const PLATFORM_ASPECT: Partial<Record<Platform, Partial<Record<string, FlyerTemplate["aspectRatio"]>>>> = {
@@ -130,6 +132,10 @@ export function StepPreview({
   // Clamp active index
   const safeIdx     = Math.min(activeFlyerIdx, Math.max(0, content.flyers.length - 1))
   const activeFlyer = content.flyers[safeIdx]
+
+  const headlineSwatch = activeFlyer?.headlineColor ?? (state.selectedFlyer
+    ? defaultHeadlineColor(state.selectedFlyer.layout, activeFlyer?.accentColor ?? state.selectedFlyer.accentColor)
+    : "#ffffff")
 
   const handleCopyCaption = () => {
     navigator.clipboard.writeText(content.caption)
@@ -269,7 +275,7 @@ export function StepPreview({
           {activeFlyer && (
             <>
               <div className="relative">
-                <div className="mx-auto w-full max-w-[200px] rounded-xl overflow-hidden border border-border/50 shadow-md">
+                <div className="mx-auto w-full max-w-[280px] rounded-xl overflow-hidden border border-border/50 shadow-md">
                   {activeFlyer.customImageUrl ? (
                     /* Plain uploaded image — renders as-is */
                     <img
@@ -297,7 +303,7 @@ export function StepPreview({
                 </div>
                 <button
                   onClick={() => setShowFullView(true)}
-                  className="absolute top-2 right-[calc(50%-100px+8px)] flex items-center gap-1 rounded-md bg-black/60 backdrop-blur-sm px-2 py-1 text-[10px] font-medium text-white hover:bg-black/80 transition-colors"
+                  className="absolute top-2 right-[calc(50%-140px+8px)] flex items-center gap-1 rounded-md bg-black/60 backdrop-blur-sm px-2 py-1 text-[10px] font-medium text-white hover:bg-black/80 transition-colors"
                 >
                   <Maximize2 className="size-3" />Full view
                 </button>
@@ -435,7 +441,7 @@ export function StepPreview({
                       <input
                         value={activeFlyer.categoryLabel ?? ""}
                         onChange={(e) => onUpdateFlyer(safeIdx, { categoryLabel: e.target.value || undefined })}
-                        placeholder={`Default: "${state.selectedFlyer.categoryLabel ?? "BREAKING"}" — type to override`}
+                        placeholder={`Default: "${state.selectedFlyer.categoryLabel ?? "BREAKING"}". Type to override`}
                         className="w-full rounded-md border bg-background px-2.5 py-1.5 text-sm focus:outline-none focus:ring-1 focus:ring-primary placeholder:text-muted-foreground/40"
                       />
                     </div>
@@ -505,14 +511,14 @@ export function StepPreview({
                           <div className="relative">
                             <input
                               type="color"
-                              value={activeFlyer.headlineColor ?? "#ffffff"}
+                              value={headlineSwatch}
                               onChange={(e) => onUpdateFlyer(safeIdx, { headlineColor: e.target.value })}
                               className="absolute inset-0 opacity-0 cursor-pointer w-full h-full"
                               title="Headline color"
                             />
                             <div
                               className="w-7 h-7 rounded-md border-2 border-border group-hover:border-primary/60 transition-colors shadow-sm"
-                              style={{ background: activeFlyer.headlineColor ?? "#ffffff" }}
+                              style={{ background: headlineSwatch }}
                             />
                           </div>
                           <span className="text-xs text-muted-foreground">Headline</span>

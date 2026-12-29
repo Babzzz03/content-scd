@@ -81,7 +81,7 @@ export function StepFlyerSelect({
           onClick={onSkip}
           className="text-xs text-muted-foreground underline hover:text-foreground transition-colors shrink-0"
         >
-          Skip — text only
+          Skip, text only
         </button>
       </div>
 
@@ -116,7 +116,7 @@ export function StepFlyerSelect({
             <div className="absolute bottom-0 left-0 right-0 bg-linear-to-t from-black/50 to-transparent px-3 py-2">
               <p className="text-[11px] text-white font-medium flex items-center gap-1.5">
                 <ImageIcon className="size-3" />
-                Custom flyer — will be used as-is in the post
+                Custom flyer, will be used as-is in the post
               </p>
             </div>
           </div>
@@ -139,7 +139,7 @@ export function StepFlyerSelect({
                 <span className="text-primary">browse files</span>
               </p>
               <p className="text-xs text-muted-foreground mt-0.5">
-                PNG, JPG, WebP — any aspect ratio
+                PNG, JPG, WebP, any aspect ratio
               </p>
             </div>
             <input
@@ -160,7 +160,7 @@ export function StepFlyerSelect({
         <div className="flex-1 h-px bg-border" />
       </div>
 
-      {/* ── Premade templates — Canva-style full-preview grid ─────────────────── */}
+      {/* ── Premade templates — full-preview grid with sample photos ─── */}
       <div className="grid grid-cols-2 gap-3">
         {FLYER_TEMPLATES.map((template) => {
           const effective = applyAspect(template)
@@ -211,7 +211,7 @@ export function StepFlyerSelect({
               <div className="px-2.5 py-2 bg-card flex items-center justify-between gap-1">
                 <p className="text-xs font-semibold truncate leading-none">{template.name}</p>
                 <Badge variant="secondary" className="text-[9px] py-0 h-4 shrink-0 font-medium">
-                  {effective.aspectRatio}
+                  {template.hasImageSlot ? effective.aspectRatio : "No photo needed"}
                 </Badge>
               </div>
             </div>

@@ -57,9 +57,10 @@ export interface FlyerTemplate {
   // Visual canvas fields
   layout: FlyerLayout
   accentColor: string       // CSS color for highlights
-  tintColor?: string        // colour-grade overlay for "dramatic" layout
   categoryLabel?: string    // preset tag shown on the flyer
   demoText?: string         // example headline shown in picker preview
+  demoSubtext?: string      // example description shown in picker preview
+  demoImage?: string        // sample photo shown in picker preview, never published
   previewAnchor?: "top" | "center" | "bottom" // which part to show when clipping
 }
 
@@ -94,16 +95,6 @@ export type WizardStep =
   | "flyer-select"
   | "image-upload"
   | "preview"
-
-// ─── Flyer fonts ─────────────────────────────────────────────────────────────
-export const FLYER_FONTS = [
-  { id: "default",   name: "Default",   css: "system-ui,-apple-system,sans-serif" },
-  { id: "impact",    name: "Impact",    css: "Impact,'Arial Black',sans-serif" },
-  { id: "georgia",   name: "Georgia",   css: "Georgia,'Times New Roman',serif" },
-  { id: "trebuchet", name: "Trebuchet", css: "'Trebuchet MS',Helvetica,sans-serif" },
-  { id: "verdana",   name: "Verdana",   css: "Verdana,Geneva,sans-serif" },
-  { id: "mono",      name: "Mono",      css: "'Courier New',Courier,monospace" },
-] as const
 
 // ─── Per-flyer content ────────────────────────────────────────────────────────
 export interface FlyerContent {

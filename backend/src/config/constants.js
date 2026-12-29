@@ -19,7 +19,7 @@ const PLANS = {
   },
   starter: {
     label: 'Starter',
-    priceMonthly: 9,
+    priceMonthly: 5000,
     postsPerMonth: 60,
     aiGenerationsPerMonth: 150,
     platforms: 2,
@@ -33,7 +33,7 @@ const PLANS = {
   },
   pro: {
     label: 'Pro',
-    priceMonthly: 29,
+    priceMonthly: 15000,
     postsPerMonth: -1,       // unlimited
     aiGenerationsPerMonth: -1,
     platforms: 3,
@@ -47,7 +47,7 @@ const PLANS = {
   },
   agency: {
     label: 'Agency',
-    priceMonthly: 99,
+    priceMonthly: 40000,
     postsPerMonth: -1,
     aiGenerationsPerMonth: -1,
     platforms: 10,

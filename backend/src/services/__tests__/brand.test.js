@@ -5,7 +5,7 @@ process.env.DEEPSEEK_API_KEY = process.env.DEEPSEEK_API_KEY || 'test'
 
 const { asList } = require('../../utils/helpers')
 const { ANGLES, pickAngles, attachStrategies } = require('../marketingAngles')
-const { buildVoiceContext, normalizeBrandProfile, tweetLength } = require('../deepseek.service')
+const { buildVoiceContext, normalizeBrandProfile, safeFlyerTag, tweetLength } = require('../deepseek.service')
 const { parseWebsiteUrl, extractPage, findKeyPages, isPublicIp } = require('../brandWebsite.service')
 
 // ─── AI output shapes ─────────────────────────────────────────────────────────
@@ -23,6 +23,12 @@ test('asList rejects unusable output', () => {
 test('tweet length counts emoji as two, as X does', () => {
   assert.equal(tweetLength('hello'), 5)
   assert.equal(tweetLength('₦500 🎂'), 8)
+})
+
+test('a picture label never calls a true claim a myth', () => {
+  for (const bad of ['Myth', 'MYTH', 'Money myths', 'Common Myth ']) assert.equal(safeFlyerTag(bad), 'Myth busted')
+  for (const fine of ['Myth busted', 'Myth or fact', 'Cake tips', '']) assert.equal(safeFlyerTag(fine), fine)
+  assert.equal(safeFlyerTag(undefined), '')
 })
 
 // ─── Marketing angles ─────────────────────────────────────────────────────────

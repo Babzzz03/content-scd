@@ -117,10 +117,19 @@ HONESTY:
 - Facts about the BRAND come only from the topic or brand profile.
 - General knowledge about the field is welcome when it is common, practical and widely accepted. If in doubt, leave it out.
 - Never give medical, legal or financial advice as fact, and never claim something is safe or healthy.
+- Never say what the law does or does not require, for example that ID checks are optional or "not a law".
 - Never invent statistics, prices, discounts, awards, customer quotes, results, or personal stories presented as real.
+- Every percentage, amount of money, fee and count of people or customers must be in the topic or brand profile. If it is not there, make the point without a number: "a small cut each time", never "2-3% of your pay". This includes rival options and examples.
+- Never claim experience nobody gave you, such as "I've seen", "I've watched", "I see this every week" or "most of our customers". State the point directly instead.
+- When a mistake can cost the reader money or health, say what to check. Do not state what will happen, such as "the payment bounces back", unless it is always true.
 - Never promise what the brand profile does not promise: no same-day or "today" delivery, guarantees, opening hours or availability.
 - Never describe how the team works, checks or makes things unless the profile says so.
 `.trim()
+
+// Stock photos of screens show some other company's app, often a rival's
+const PHOTO_QUERY_RULE = '1-3 plain English words to find a fitting stock photo of a person, place or object, e.g. "birthday cake" or "woman laptop cafe". Never a screen, app, website, document or logo. No brand names'
+
+const FLYER_TAG_RULE = '1-2 word label printed on EVERY picture of this post, so it must be true beside each headline, e.g. "Cake tips" or "Myth busted". Never "Myth" alone'
 
 /** What to write about. With no topic, the brand profile supplies the subject. */
 const describeTopic = (topic, extra = {}) => [
@@ -134,7 +143,14 @@ const describeTopic = (topic, extra = {}) => [
 const toPosts = (raw, count, angles, label) => {
   const list = asList(extractJson(raw))
   if (!list) throw new Error(`Unexpected format for ${label}`)
-  return attachStrategies(cleanTextFields(list.slice(0, count)), angles)
+  const posts = list.slice(0, count).map((post) => ({ ...post, flyerTag: safeFlyerTag(post.flyerTag) }))
+  return attachStrategies(cleanTextFields(posts), angles)
+}
+
+/** "Myth" printed above a true claim tells people the claim is false. */
+const safeFlyerTag = (tag) => {
+  const label = String(tag ?? '').trim()
+  return /\b(myths?|false|fiction)$/i.test(label) ? 'Myth busted' : label
 }
 
 // ─── Slides ──────────────────────────────────────────────────────────────────
@@ -274,8 +290,8 @@ Return a JSON array where each element has:
   "threadParts": ["...", "...", "..."],  // Tweets 2-N, each under 280 chars. Use 3-5 parts for most topics. Only use 6 if content is genuinely dense. 7 is the hard max and only for very complex topics — do NOT pad threads.
   "hashtags": [...],        // 1-2 hashtags without # symbol (add to the LAST tweet only)
   "flyerHeadline": "...",   // 3-6 word bold headline for a visual flyer — punchy, uppercase-friendly, no hashtags
-  "photoQuery": "...",       // 1-3 plain English words to find a fitting stock photo: visible things only, e.g. "birthday cake". No brand names
-  "flyerTag": "...",        // 1-2 word label above the headline that fits THIS post, e.g. "Cake tips" or "Myth"
+  "photoQuery": "...",       // ${PHOTO_QUERY_RULE}
+  "flyerTag": "...",         // ${FLYER_TAG_RULE}
   "flyerSubtext": "...",    // 1 short sentence (max 12 words) that supports the headline on the flyer
   "slides": [{ "tweet": 2, "headline": "...", "text": "..." }],  // a picture for EVERY tweet in threadParts, numbered from tweet 2. headline: 2-6 words with that tweet's point. text: max 14 words
   "suggestedMediaAlt": "...",
@@ -295,8 +311,8 @@ Return a JSON array where each element has:
   "threadParts": [],        // always empty for standard posts
   "hashtags": [...],        // 1-2 hashtags without # symbol
   "flyerHeadline": "...",   // 3-6 word bold headline for a visual flyer — punchy, uppercase-friendly, no hashtags
-  "photoQuery": "...",       // 1-3 plain English words to find a fitting stock photo: visible things only, e.g. "birthday cake". No brand names
-  "flyerTag": "...",        // 1-2 word label above the headline that fits THIS post, e.g. "Cake tips" or "Myth"
+  "photoQuery": "...",       // ${PHOTO_QUERY_RULE}
+  "flyerTag": "...",         // ${FLYER_TAG_RULE}
   "flyerSubtext": "...",    // 1 short sentence (max 12 words) that supports the headline on the flyer
   "suggestedMediaAlt": "...",
   "engagementTip": "..."
@@ -350,8 +366,8 @@ Return a JSON array where each element has:
   "callToAction": "...",     // extracted CTA sentence
   "estimatedReadTime": "...", // e.g. "45 seconds"
   "flyerHeadline": "...",    // 3-6 word bold headline for a visual flyer — punchy, uppercase-friendly, no hashtags
-  "photoQuery": "...",       // 1-3 plain English words to find a fitting stock photo: visible things only, e.g. "birthday cake". No brand names
-  "flyerTag": "...",        // 1-2 word label above the headline that fits THIS post, e.g. "Cake tips" or "Myth"
+  "photoQuery": "...",       // ${PHOTO_QUERY_RULE}
+  "flyerTag": "...",         // ${FLYER_TAG_RULE}
   "flyerSubtext": "..."      // 1 short sentence (max 12 words) that supports the headline on the flyer
 }
 `.trim()
@@ -403,8 +419,8 @@ Return a JSON array where each element has:
   "callToAction": "...",      // the closing CTA
   "suggestedEmojis": [...],   // 5-8 emojis that fit the post
   "flyerHeadline": "...",     // 3-6 word bold headline for a visual flyer — punchy, uppercase-friendly, no hashtags
-  "photoQuery": "...",       // 1-3 plain English words to find a fitting stock photo: visible things only, e.g. "birthday cake". No brand names
-  "flyerTag": "...",        // 1-2 word label above the headline that fits THIS post, e.g. "Cake tips" or "Myth"
+  "photoQuery": "...",       // ${PHOTO_QUERY_RULE}
+  "flyerTag": "...",         // ${FLYER_TAG_RULE}
   "flyerSubtext": "..."${isCarousel ? `,
   "slides": [{ "headline": "...", "text": "..." }]   // 5 to 7 slides` : ''}
 }
@@ -1255,5 +1271,6 @@ module.exports = {
   draftFollowUp,
   buildVoiceContext,
   tweetLength,
+  safeFlyerTag,
   normalizeBrandProfile,
 }

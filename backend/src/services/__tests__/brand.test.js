@@ -33,6 +33,15 @@ test('a batch never repeats a strategy until all are used', () => {
   assert.equal(pickAngles(ANGLES.length + 2).length, ANGLES.length + 2)
 })
 
+test('three posts always serve three different goals', () => {
+  for (let i = 0; i < 50; i++) assert.equal(new Set(pickAngles(3).map((a) => a.goal)).size, 3)
+})
+
+test('a chosen kind of post is used for every variation, an unknown one is ignored', () => {
+  assert.deepEqual(pickAngles(3, 'myth-busting').map((a) => a.id), Array(3).fill('myth-busting'))
+  assert.equal(new Set(pickAngles(3, 'nonsense').map((a) => a.id)).size, 3)
+})
+
 test('posts are labelled by id, or by position when the id is missing', () => {
   const [first, second] = ANGLES
   const posts = attachStrategies([{ content: 'a', strategyId: second.id }, { content: 'b' }], [first, second])

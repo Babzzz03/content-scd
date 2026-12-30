@@ -10,6 +10,7 @@ const w = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(
 router.use(authenticate, genLimiter, checkAiQuota)
 
 router.post('/post',          w(ctrl.generatePost))
+router.post('/adapt',         w(ctrl.adaptPost))
 router.post('/ideas',         w(ctrl.generateIdeas))
 router.post('/post-ideas',    w(ctrl.generatePostIdeas))
 router.post('/brand-voice',   w(ctrl.generateBrandVoice))

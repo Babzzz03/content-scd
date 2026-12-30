@@ -18,10 +18,15 @@ import { StepFlyerSelect } from "./step-flyer-select"
 import { StepImageUpload } from "./step-image-upload"
 import { StepPreview } from "./step-preview"
 import type { FlyerCanvasHandle } from "./flyer-canvas"
+import { CrossPostPanel } from "./cross-post-panel"
 import { ScheduleDatePicker } from "./schedule-date-picker"
 import { generatePostContent } from "@/lib/ai-mock"
 import { ApiError } from "@/lib/api/client"
 import { useBrandVoice } from "@/hooks/use-brand-voice"
+import { useCrossPosts } from "@/hooks/use-cross-posts"
+import { PLATFORM_LABELS } from "@/components/ui/platform-icons"
+import { PLATFORM_CONFIG } from "@/lib/types"
+import { FlyerBrandContext } from "@/components/post-wizard/flyer-layouts"
 import { usePostsContext } from "@/lib/posts-context"
 import { useAIProvider } from "@/lib/ai-provider-context"
 import { useAccounts } from "@/lib/accounts-context"
@@ -36,6 +41,21 @@ import type {
   ContentTone,
 } from "@/lib/types"
 import { toast } from "sonner"
+
+const ALL_PLATFORMS: Platform[] = ["instagram", "x", "linkedin"]
+
+type SendAction = "schedule" | "draft" | "publish"
+
+/** The full text of the post, which is what the other platforms' versions are written from. */
+function crossPostSource(state: PostWizardState, content: GeneratedPostContent): string {
+  if (state.postType === "thread" && content.threadPosts?.length) return content.threadPosts.join("\n\n")
+  // A story caption is only a few words, so its flyer carries the message
+  if (state.postType === "story") {
+    const flyer = content.flyers[0]
+    return [state.aiInput.topic, flyer?.text, flyer?.subtext, content.caption].filter(Boolean).join("\n")
+  }
+  return content.caption
+}
 
 const STEP_ORDER: WizardStep[] = [
   "post-type",
@@ -143,6 +163,11 @@ export function PostWizard({ platform, open, onClose, prefill }: PostWizardProps
   )
   const [isGenerating, setIsGenerating] = useState(false)
   const [isPublishing, setIsPublishing] = useState(false)
+  const [isSending, setIsSending] = useState(false)
+  const sendingRef = useRef(false)
+  // Platforms that already have this post, after another one failed
+  const [finished, setFinished] = useState<Platform[]>([])
+  const crossPosts = useCrossPosts()
   const [showDatePicker, setShowDatePicker] = useState(false)
   const [aiError, setAiError] = useState<string | null>(null)
   const { addScheduledPost, publishNow } = usePostsContext()
@@ -195,6 +220,8 @@ export function PostWizard({ platform, open, onClose, prefill }: PostWizardProps
       try {
         const generated = await generatePostContent(state, activeProvider?.id ?? null)
         updateState({ generatedContent: generated, step: "flyer-select" })
+        crossPosts.reset()
+        setFinished([])
         const providerLabel = activeProvider ? ` via ${activeProvider.id}` : ""
         toast.success("AI content generated!", { description: `Review and customise below${providerLabel}` })
       } catch (err) {
@@ -247,6 +274,8 @@ export function PostWizard({ platform, open, onClose, prefill }: PostWizardProps
   const handleClose = () => {
     setState(buildInitialState())
     setCompletedSteps(prefill ? ["post-type"] : [])
+    crossPosts.reset()
+    setFinished([])
     onClose()
   }
 
@@ -292,62 +321,155 @@ export function PostWizard({ platform, open, onClose, prefill }: PostWizardProps
     return []
   }
 
-  // Called when user clicks "Schedule" in preview — opens the date picker
-  const handleSchedule = () => {
-    setShowDatePicker(true)
+  const mediaCount = (() => {
+    if (state.selectedFlyer) {
+      return state.postType === "carousel"
+        ? Math.min(state.generatedContent?.flyers.length ?? 0, 1 + state.imageFiles.length)
+        : 1
+    }
+    if (state.customFlyerFile) return 1 + state.imageFiles.length
+    return state.imageFiles.length || (state.imageFile ? 1 : 0)
+  })()
+
+  // ─── Sharing on other platforms ─────────────────────────────────────────────
+
+  const otherPlatforms = ALL_PLATFORMS.filter((p) => p !== state.platform)
+  const crossPlatforms = otherPlatforms.filter((p) => crossPosts.versions[p] && !finished.includes(p))
+
+  const writeCrossPosts = (targets: Platform[], content = state.generatedContent) => {
+    if (!content || !targets.length) return
+    crossPosts.write({
+      targets,
+      from: state.platform,
+      source: crossPostSource(state, content),
+      useBrandVoice: state.aiInput.useBrandVoice,
+    })
   }
 
-  // Called when user confirms a date in the date picker
-  const handleDateConfirmed = async (date: Date) => {
-    const content = state.generatedContent
-    const account = getAccount(state.platform)
-    if (!account.connected || !account.accountId) {
-      toast.error("Account not connected", {
-        description: "Go to Settings → Platform Connections to connect your account first",
-      })
-      return
-    }
+  // ─── Schedule, save or publish on every chosen platform ─────────────────────
 
-    try {
-      await addScheduledPost({
-        platform: state.platform,
+  const targets = [...(finished.includes(state.platform) ? [] : [state.platform]), ...crossPlatforms]
+
+  /** Check everything before sending anything, so one platform cannot go out alone by accident. */
+  const canSend = (action: SendAction): boolean => {
+    const refuse = (title: string, description: string) => {
+      toast.error(title, { description })
+      return false
+    }
+    const names = (list: Platform[]) => list.map((p) => PLATFORM_LABELS[p]).join(" and ")
+
+    const unfinished = crossPlatforms.filter((p) => crossPosts.versions[p]?.status !== "ready" || !crossPosts.versions[p]?.text.trim())
+    if (unfinished.length) {
+      return refuse(`The ${names(unfinished)} version is not ready`, "Wait for it to finish, try again, or switch it off")
+    }
+    if (action === "draft") return true
+
+    const unconnected = targets.filter((p) => !getAccount(p).connected || !getAccount(p).accountId)
+    if (unconnected.length) {
+      return refuse("Account not connected", `Go to Settings → Platform Connections to connect ${names(unconnected)} first`)
+    }
+    if (crossPlatforms.includes("instagram") && !mediaCount) {
+      return refuse("Instagram needs a picture", "Go back and add a flyer or photo, or switch Instagram off")
+    }
+    return true
+  }
+
+  const payloadFor = (platform: Platform, media: File[]) => {
+    const content = state.generatedContent
+    if (platform === state.platform) {
+      return {
+        platform,
         postType: state.postType ?? "single",
         content: content?.caption ?? state.aiInput.topic,
         caption: content?.caption,
-        hashtags: [],
         threadParts: content?.threadPosts ?? undefined,
-        platformAccountId: account.accountId,
-        scheduledAt: date,
-        mediaFiles: await captureMedia(),
+        mediaFiles: media,
+      }
+    }
+    const text = crossPosts.versions[platform]?.text ?? ""
+    // The LinkedIn automation attaches one picture
+    const files = media.slice(0, platform === "linkedin" ? 1 : PLATFORM_CONFIG[platform].imageMax)
+    const postType: PostType =
+      platform === "linkedin" ? (files.length ? "image" : "text")
+      : platform === "instagram" && files.length > 1 ? "carousel"
+      : "single"
+    return { platform, postType, content: text, caption: text, mediaFiles: files }
+  }
+
+  const send = async (action: SendAction, date?: Date) => {
+    // State updates too late to stop a double click, which would post everything twice
+    if (sendingRef.current || !canSend(action)) return
+    sendingRef.current = true
+    setIsSending(true)
+    setIsPublishing(action === "publish")
+    setShowDatePicker(false)
+
+    const done: Platform[] = []
+    const problems: string[] = []
+    let failures = 0
+    try {
+      const media = await captureMedia()
+      for (const platform of targets) {
+        try {
+          if (platform === "instagram" && platform !== state.platform && !media.length) {
+            throw new Error("the picture could not be prepared")
+          }
+          const post = await addScheduledPost({
+            ...payloadFor(platform, media),
+            hashtags: [],
+            ...(action === "draft"
+              ? { status: "draft" as const }
+              : { platformAccountId: getAccount(platform).accountId, status: "scheduled" as const, scheduledAt: date }),
+          })
+          // Saved from here on, so a retry must not create it again
+          done.push(platform)
+          if (action === "publish") {
+            await publishNow(post.id).catch(() => {
+              problems.push(`${PLATFORM_LABELS[platform]} was saved but did not start. Use Reschedule on the Schedule page to send it.`)
+            })
+          }
+        } catch (err) {
+          failures++
+          problems.push(`${PLATFORM_LABELS[platform]}: ${err instanceof Error ? err.message : "something went wrong"}`.replace(/\.?$/, "."))
+        }
+      }
+    } catch (err) {
+      failures++
+      problems.push(err instanceof Error ? err.message : "The picture could not be prepared")
+    } finally {
+      sendingRef.current = false
+      setIsSending(false)
+      setIsPublishing(false)
+    }
+
+    const several = done.length > 1 ? ` on ${done.length} platforms` : ""
+    if (problems.length) {
+      const saved = done.length ? `Done: ${done.map((p) => PLATFORM_LABELS[p]).join(", ")}. ` : ""
+      const retry = done.length && failures ? " Press the button again to retry only what failed." : ""
+      toast.error(done.length ? "Some platforms need attention" : "Nothing was sent", {
+        description: `${saved}${problems.join(" ")}${retry}`,
+        duration: 15000,
       })
-      setShowDatePicker(false)
-      toast.success("Post scheduled!", {
+    } else if (action === "schedule" && date) {
+      toast.success(`Post scheduled${several}!`, {
         description: date.toLocaleString("en-US", { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }),
       })
-      handleClose()
-    } catch (err: unknown) {
-      toast.error(err instanceof Error ? err.message : "Failed to schedule post")
+    } else if (action === "publish") {
+      toast.success(`Publishing started${several}!`, {
+        description: "Your post is being published. This may take up to a minute.",
+        duration: 6000,
+      })
+    } else {
+      toast.success(several ? `Saved as drafts${several}` : "Saved as draft")
     }
+
+    if (failures) setFinished((prev) => [...prev, ...done])
+    else handleClose()
   }
 
-  const handleSaveDraft = async () => {
-    const content = state.generatedContent
-    try {
-      await addScheduledPost({
-        platform: state.platform,
-        postType: state.postType ?? "single",
-        content: content?.caption ?? state.aiInput.topic,
-        caption: content?.caption,
-        hashtags: [],
-        threadParts: content?.threadPosts ?? undefined,
-        status: "draft",
-        mediaFiles: await captureMedia(),
-      })
-      toast.success("Saved as draft")
-      handleClose()
-    } catch (err: unknown) {
-      toast.error(err instanceof Error ? err.message : "Failed to save draft")
-    }
+  // Checked before the date picker opens, so nobody picks a date only to be refused
+  const handleSchedule = () => {
+    if (canSend("schedule")) setShowDatePicker(true)
   }
 
   const handleSelectVariation = (idx: number) => {
@@ -360,6 +482,8 @@ export function PostWizard({ platform, open, onClose, prefill }: PostWizardProps
         variations,
       },
     })
+    // The other platforms' versions belong to the post that was just replaced
+    writeCrossPosts(crossPlatforms, variations[idx])
   }
 
   const handleSetLogo = (file: File, url: string) => {
@@ -390,46 +514,11 @@ export function PostWizard({ platform, open, onClose, prefill }: PostWizardProps
     }
   }
 
-  const handlePublishNow = async () => {
-    const content = state.generatedContent
-    const account = getAccount(state.platform)
-    if (!account.connected || !account.accountId) {
-      toast.error("Account not connected", {
-        description: "Go to Settings → Platform Connections to connect your account first",
-      })
-      return
-    }
-    setIsPublishing(true)
-    try {
-      const post = await addScheduledPost({
-        platform: state.platform,
-        postType: state.postType ?? "single",
-        content: content?.caption ?? state.aiInput.topic,
-        caption: content?.caption,
-        hashtags: [],
-        threadParts: content?.threadPosts ?? undefined,
-        platformAccountId: account.accountId,
-        status: "scheduled",
-        mediaFiles: await captureMedia(),
-      })
-      await publishNow(post.id)
-      toast.success("Publishing started!", {
-        description: "Your post is being published. This may take up to a minute.",
-        duration: 6000,
-      })
-      handleClose()
-    } catch (err: unknown) {
-      toast.error(err instanceof Error ? err.message : "Failed to publish post")
-    } finally {
-      setIsPublishing(false)
-    }
-  }
-
   const isFirstStep = currentStepIdx === 0
   const isPreviewStep = state.step === "preview"
 
   return (
-    <>
+    <FlyerBrandContext.Provider value={brandVoice.brandName}>
     <Dialog open={open} onOpenChange={(v) => !v && handleClose()}>
       <DialogContent className="max-w-xl sm:max-w-2xl lg:max-w-3xl max-h-[90vh] flex flex-col p-0 gap-0">
         {/* Header */}
@@ -594,10 +683,25 @@ export function PostWizard({ platform, open, onClose, prefill }: PostWizardProps
               }}
               onSetLogo={handleSetLogo}
               onClearLogo={handleClearLogo}
-              onPublishNow={getAccount(state.platform).connected ? handlePublishNow : undefined}
+              onPublishNow={getAccount(state.platform).connected ? () => send("publish") : undefined}
               isPublishing={isPublishing}
+              isBusy={isSending}
+              crossPost={
+                <CrossPostPanel
+                  platforms={otherPlatforms}
+                  versions={crossPosts.versions}
+                  source={crossPostSource(state, state.generatedContent)}
+                  mediaCount={mediaCount}
+                  isConnected={(p) => getAccount(p).connected}
+                  finished={finished}
+                  disabled={isSending}
+                  onAdd={(platforms) => writeCrossPosts(platforms)}
+                  onRemove={crossPosts.remove}
+                  onEdit={crossPosts.edit}
+                />
+              }
               onSchedule={handleSchedule}
-              onSaveDraft={handleSaveDraft}
+              onSaveDraft={() => send("draft")}
               onDuplicate={handleDuplicate}
               onSelectVariation={handleSelectVariation}
             />
@@ -655,7 +759,7 @@ export function PostWizard({ platform, open, onClose, prefill }: PostWizardProps
     <ScheduleDatePicker
       open={showDatePicker}
       onClose={() => setShowDatePicker(false)}
-      onConfirm={handleDateConfirmed}
+      onConfirm={(date) => send("schedule", date)}
     />
 
     {/* AI error / quota modal */}
@@ -699,6 +803,6 @@ export function PostWizard({ platform, open, onClose, prefill }: PostWizardProps
         </div>
       </DialogContent>
     </Dialog>
-    </>
+    </FlyerBrandContext.Provider>
   )
 }

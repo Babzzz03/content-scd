@@ -10,7 +10,7 @@ const getBrandVoice = async (userId) => BrandVoice.findOne({ user: userId })
 // ─── Generate post content ────────────────────────────────────────────────────
 
 const generatePost = async (req, res) => {
-  const { platform, postType, count = 3, format, tone, tonePicked = true, additionalContext, useBrandVoice = true } = req.body
+  const { platform, postType, count = 3, format, tone, tonePicked = true, additionalContext, strategyId, useBrandVoice = true } = req.body
 
   if (!isValidPlatform(platform)) return badRequest(res, 'Invalid platform')
 
@@ -22,7 +22,7 @@ const generatePost = async (req, res) => {
   }
 
   // A tone the form merely preselected must not override the brand's own tone
-  const shared = { topic, count, brandVoice, tone: tonePicked || !brandVoice ? tone : undefined, additionalContext }
+  const shared = { topic, count, brandVoice, tone: tonePicked || !brandVoice ? tone : undefined, additionalContext, strategyId }
 
   let posts
   if (platform === 'x') {
@@ -42,6 +42,21 @@ const generatePost = async (req, res) => {
   }
 
   ok(res, { posts, platform, topic })
+}
+
+// ─── Adapt a post for other platforms ─────────────────────────────────────────
+
+const adaptPost = async (req, res) => {
+  const { from, useBrandVoice = true } = req.body
+  const text = String(req.body.text || '').trim().slice(0, 6000)
+  const targets = [...new Set([req.body.targets].flat())].filter((t) => isValidPlatform(t) && t !== from)
+
+  if (!isValidPlatform(from)) return badRequest(res, 'Invalid platform')
+  if (!text) return badRequest(res, 'Write the post first, then share it to other platforms')
+  if (!targets.length) return badRequest(res, 'Choose at least one other platform')
+
+  const brandVoice = useBrandVoice ? await getBrandVoice(req.user._id) : null
+  ok(res, { versions: await deepseek.adaptPost({ text, from, targets, brandVoice }) })
 }
 
 // ─── Generate content ideas ───────────────────────────────────────────────────
@@ -184,4 +199,4 @@ const generateEngagements = async (req, res) => {
   ok(res, { engagements })
 }
 
-module.exports = { generatePost, generateIdeas, generatePostIdeas, generateBrandVoice, generateBrandVoiceFromWebsite, generateStrategy, generateReply, generateEngagements }
+module.exports = { generatePost, adaptPost, generateIdeas, generatePostIdeas, generateBrandVoice, generateBrandVoiceFromWebsite, generateStrategy, generateReply, generateEngagements }

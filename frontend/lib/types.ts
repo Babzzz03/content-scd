@@ -75,6 +75,7 @@ export interface PostWizardState {
     useBrandVoice: boolean
     additionalContext: string
     brandVoiceId?: string
+    strategyId?: string // kind of post, e.g. "myth-busting". Empty means a mix
   }
   selectedFlyer: FlyerTemplate | null
   imageFile: File | null
@@ -122,12 +123,25 @@ export interface GeneratedPostContent {
   imageSuggestion: string
   hashtags: string[]
   threadPosts?: string[]
+  /** Tells variations apart when they all follow the same strategy */
+  variationId?: string
   /** Marketing strategy this variation follows */
-  strategy?: { id: string; label: string; goal: string }
+  strategy?: { id: string; label: string; goal: string; tag?: string }
   carouselSlides?: { text: string; subtext: string }[]
   /** All AI-generated variations (index 0 = the currently active one) */
   variations?: Omit<GeneratedPostContent, "variations">[]
 }
+
+// ─── Same post on other platforms ─────────────────────────────────────────────
+export interface CrossPost {
+  status: "writing" | "ready" | "failed"
+  text: string
+  source: string      // main post text this version was written from
+  requestId: number   // an answer that arrives after a newer request is ignored
+  error?: string
+}
+
+export type CrossPosts = Partial<Record<Platform, CrossPost>>
 
 // ─── Scheduled Post ───────────────────────────────────────────────────────────
 export interface ScheduledPost {

@@ -7,6 +7,8 @@ import { Input } from "@/components/ui/input"
 import { Switch } from "@/components/ui/switch"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
+import { POST_KINDS } from "@/lib/post-strategies"
 import type { BrandVoice, ContentTone, Platform, PostType, PostWizardState } from "@/lib/types"
 import { cn } from "@/lib/utils"
 
@@ -20,6 +22,10 @@ const TONES: { value: ContentTone; label: string; emoji: string }[] = [
   { value: "bold", label: "Bold", emoji: "🔥" },
   { value: "empathetic", label: "Empathetic", emoji: "💛" },
 ]
+
+// Matches the tone buttons below it, since the default selected style is easy to miss
+const SELECTED_KIND =
+  "data-[state=on]:border-primary data-[state=on]:bg-primary data-[state=on]:text-primary-foreground"
 
 // What the AI will generate for each platform + post type
 const PLATFORM_GENERATION_HINTS: Record<string, string> = {
@@ -46,6 +52,7 @@ export function StepAIInput({ platform, postType, aiInput, hasBrandVoice, brandV
   const usingBrandVoice = aiInput.useBrandVoice && hasBrandVoice
   const usesBrandTone = usingBrandVoice && !aiInput.tonePicked
   const isSelected = (tone: ContentTone) => !usesBrandTone && aiInput.tone === tone
+  const postKind = POST_KINDS.find((k) => k.id === aiInput.strategyId)
   const generationHintKey = postType ? `${platform}/${postType}` : platform
   const generationHint = PLATFORM_GENERATION_HINTS[generationHintKey]
     ?? "Platform-optimised caption, flyer text, hashtags, and an image suggestion"
@@ -155,6 +162,31 @@ export function StepAIInput({ platform, postType, aiInput, hasBrandVoice, brandV
             Be specific — mention your product, service, or topic angle
           </p>
         )}
+      </div>
+
+      {/* Kind of post */}
+      <div className="flex flex-col gap-2">
+        <Label id="post-kind-label">What kind of post?</Label>
+        <ToggleGroup
+          type="single"
+          variant="outline"
+          size="sm"
+          spacing={2}
+          className="flex-wrap"
+          aria-labelledby="post-kind-label"
+          value={aiInput.strategyId ?? "mix"}
+          onValueChange={(id) => onChange({ strategyId: !id || id === "mix" ? undefined : id })}
+        >
+          <ToggleGroupItem value="mix" className={SELECTED_KIND}>Mix it up</ToggleGroupItem>
+          {POST_KINDS.map((kind) => (
+            <ToggleGroupItem key={kind.id} value={kind.id} className={SELECTED_KIND}>{kind.label}</ToggleGroupItem>
+          ))}
+        </ToggleGroup>
+        <p className="text-xs text-muted-foreground" aria-live="polite">
+          {postKind
+            ? `${postKind.hint}. You get a few to choose from.`
+            : "You get different kinds of post to choose from, such as a tip, a myth and a question."}
+        </p>
       </div>
 
       {/* Tone */}

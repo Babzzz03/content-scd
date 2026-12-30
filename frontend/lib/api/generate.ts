@@ -10,10 +10,19 @@ export const generateApi = {
     format?: string
     tone?: string
     tonePicked?: boolean
+    strategyId?: string
     additionalContext?: string
     mediaDescription?: string
     useBrandVoice?: boolean
   }) => post<{ data: { posts: unknown[] } }>('/generate/post', params),
+
+  /** Rewrite a finished post for other platforms */
+  adapt: (params: {
+    text: string
+    from: string
+    targets: string[]
+    useBrandVoice?: boolean
+  }) => post<{ data: { versions: Record<string, { content: string; hashtags: string[] }> } }>('/generate/adapt', params),
 
   /** Generate video / reel content ideas */
   contentIdeas: (params: {

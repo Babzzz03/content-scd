@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react"
+import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react"
 import { FLYER_FONT } from "@/lib/flyer-fonts"
 import { INK, PAPER, alpha, defaultHeadlineColor, legibleOn, mix, readableOn, shiftHue } from "@/lib/flyer-color"
 import type { FlyerLayout, FlyerTemplate } from "@/lib/types"
@@ -9,7 +9,11 @@ import type { FlyerLayout, FlyerTemplate } from "@/lib/types"
 // tree, so nothing here may depend on Tailwind, theme variables or dark mode.
 // Sizes are in base pixels (540 wide) and export at 2x.
 
-const FALLBACK_BRAND = "PostFlow"
+/**
+ * The customer's own brand name, printed when they have not uploaded a logo.
+ * Empty prints nothing: our name must never appear on a customer's flyer.
+ */
+export const FlyerBrandContext = createContext("")
 
 export interface LayoutProps {
   w: number
@@ -152,7 +156,8 @@ function useLogoIsLight(url?: string | null) {
 
 function Brand({ logoUrl, hidden, color, size = 15 }: { logoUrl?: string | null; hidden?: boolean; color: string; size?: number }) {
   const logoIsLight = useLogoIsLight(logoUrl)
-  if (hidden) return null
+  const brandName = useContext(FlyerBrandContext)
+  if (hidden || (!logoUrl && !brandName)) return null
   if (logoUrl) {
     return (
       <div style={{ display: "flex", alignItems: "center", flexShrink: 0, background: logoIsLight ? INK : PAPER, borderRadius: 8, padding: "6px 10px" }}>
@@ -161,8 +166,8 @@ function Brand({ logoUrl, hidden, color, size = 15 }: { logoUrl?: string | null;
     )
   }
   return (
-    <span style={{ color, fontFamily: FLYER_FONT.sans, fontSize: size, fontWeight: 800, letterSpacing: "-.01em", lineHeight: 1, flexShrink: 0, whiteSpace: "nowrap" }}>
-      {FALLBACK_BRAND}
+    <span style={{ color, fontFamily: FLYER_FONT.sans, fontSize: size, fontWeight: 800, letterSpacing: "-.01em", lineHeight: 1, flexShrink: 0, whiteSpace: "nowrap", maxWidth: 180, overflow: "hidden", textOverflow: "ellipsis", paddingBlock: 2 }}>
+      {brandName}
     </span>
   )
 }

@@ -103,6 +103,7 @@ export async function generatePostContent(
       useBrandVoice: state.aiInput.useBrandVoice,
       tone: state.aiInput.tone,
       tonePicked: state.aiInput.tonePicked ?? false,
+      strategyId: state.aiInput.strategyId,
       additionalContext: state.aiInput.additionalContext || undefined,
       mediaDescription: state.imageFile ? "The user has uploaded their own image for this post" : undefined,
     })
@@ -172,10 +173,18 @@ export async function generatePostContent(
       }
     }
 
-    const buildVariation = (raw: AnyObj, idx: number) => ({
-      ...buildContent(raw, idx),
-      strategy: raw.strategy as GeneratedPostContent["strategy"],
-    })
+    const buildVariation = (raw: AnyObj, idx: number) => {
+      const content = buildContent(raw, idx)
+      const strategy = raw.strategy as GeneratedPostContent["strategy"]
+      // Without this the flyer prints its template's sample label, such as "Leadership"
+      const categoryLabel = str(raw.flyerTag).trim().slice(0, 24) || strategy?.tag
+      return {
+        ...content,
+        flyers: content.flyers.map((f) => ({ ...f, categoryLabel })),
+        variationId: `v${idx + 1}`,
+        strategy,
+      }
+    }
 
     const variations = postsArray.map((p, i) => buildVariation((p ?? {}) as AnyObj, i))
     const result: GeneratedPostContent = {

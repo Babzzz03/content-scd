@@ -1,6 +1,6 @@
 "use client"
 
-import { useState, type MutableRefObject, type ElementType } from "react"
+import { useState, type MutableRefObject, type ReactNode } from "react"
 import {
   Hash,
   CalendarDays,
@@ -23,7 +23,7 @@ import {
 } from "lucide-react"
 import { FlyerCanvas } from "@/components/post-wizard/flyer-canvas"
 import type { FlyerCanvasHandle } from "@/components/post-wizard/flyer-canvas"
-import { XIcon, LinkedInIcon, InstagramIcon } from "@/components/ui/platform-icons"
+import { PLATFORM_ICONS, PLATFORM_LABELS } from "@/components/ui/platform-icons"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { Textarea } from "@/components/ui/textarea"
@@ -50,18 +50,6 @@ const PLATFORM_ASPECT: Partial<Record<Platform, Partial<Record<string, FlyerTemp
 }
 import { toast } from "sonner"
 
-const PLATFORM_ICONS: Record<Platform, ElementType> = {
-  x: XIcon,
-  linkedin: LinkedInIcon,
-  instagram: InstagramIcon,
-}
-
-const PLATFORM_LABELS: Record<Platform, string> = {
-  x: "X (Twitter)",
-  linkedin: "LinkedIn",
-  instagram: "Instagram",
-}
-
 interface StepPreviewProps {
   state: PostWizardState
   content: GeneratedPostContent
@@ -78,6 +66,10 @@ interface StepPreviewProps {
   onClearLogo: () => void
   onPublishNow?: () => void
   isPublishing?: boolean
+  /** A send is running, so nothing may start a second one */
+  isBusy?: boolean
+  /** The "Also share on" section */
+  crossPost?: ReactNode
   onSchedule: () => void
   onSaveDraft: () => void
   onDuplicate: () => void
@@ -101,6 +93,8 @@ export function StepPreview({
   onClearLogo,
   onPublishNow,
   isPublishing,
+  isBusy,
+  crossPost,
   onSchedule,
   onSaveDraft,
   onDuplicate,
@@ -845,17 +839,18 @@ export function StepPreview({
           <div className="flex items-center gap-2">
             <RefreshCw className="size-3.5 text-muted-foreground" />
             <span className="text-[10px] font-semibold text-muted-foreground uppercase tracking-wide">
-              Pick a strategy · {content.variations.length} options
+              Pick a post · {content.variations.length} options
             </span>
           </div>
           <div className="flex gap-2 flex-wrap">
             {content.variations.map((v, i) => {
-              // Compare strategies, not text, so the choice stays marked after editing
-              const isActive = v.strategy ? content.strategy?.id === v.strategy.id : content.caption === v.caption
+              // Compare ids, not text, so the choice stays marked after editing
+              const isActive = v.variationId ? content.variationId === v.variationId : content.caption === v.caption
               return (
                 <button
                   key={i}
                   onClick={() => onSelectVariation(i)}
+                  disabled={isBusy}
                   className={cn(
                     "group flex-1 min-w-[120px] rounded-lg border px-3 py-2.5 text-left transition-colors",
                     isActive
@@ -946,13 +941,15 @@ export function StepPreview({
         </div>
       )}
 
+      {crossPost}
+
       <Separator />
 
       {/* ── Actions ──────────────────────────────────────────────────────────── */}
       {onPublishNow && (
         <Button
           onClick={onPublishNow}
-          disabled={isPublishing}
+          disabled={isPublishing || isBusy}
           className="w-full bg-emerald-600 hover:bg-emerald-700 text-white"
         >
           {isPublishing ? (
@@ -964,15 +961,17 @@ export function StepPreview({
         </Button>
       )}
       <div className="grid grid-cols-3 gap-2">
-        <Button onClick={onSchedule} className="col-span-3 sm:col-span-1">
-          <CalendarDays data-icon="inline-start" />
+        <Button onClick={onSchedule} disabled={isBusy} className="col-span-3 sm:col-span-1">
+          {isBusy && !isPublishing
+            ? <Loader2 data-icon="inline-start" className="animate-spin" />
+            : <CalendarDays data-icon="inline-start" />}
           Schedule
         </Button>
-        <Button variant="outline" onClick={onSaveDraft}>
+        <Button variant="outline" onClick={onSaveDraft} disabled={isBusy}>
           <BookmarkIcon data-icon="inline-start" />
           Save Draft
         </Button>
-        <Button variant="outline" onClick={onDuplicate}>
+        <Button variant="outline" onClick={onDuplicate} disabled={isBusy}>
           <Copy data-icon="inline-start" />
           Duplicate
         </Button>

@@ -236,18 +236,17 @@ export function EngageComposer({ platform, open, onClose }: EngageComposerProps)
       })
       replyText = generated[0]?.text ?? ""
     } catch {
-      addEntry({ status: "warning", message: "AI generation failed — using fallback text" })
-      replyText = `Interesting perspective on ${topic}!`
+      // Leaves the text empty, which stops the run below. Nothing generic is ever posted
     }
 
     if (!replyText) {
-      addEntry({ status: "warning", message: "Could not generate reply text" })
+      addEntry({ status: "warning", message: "The AI could not write a comment, so nothing was posted. Please try again." })
       setAutomationStatus("idle")
       setIsAutomating(false)
       return
     }
 
-    addEntry({ status: "info", message: `Reply text: "${replyText}"` })
+    addEntry({ status: "info", message: `Sample comment: "${replyText}"` })
     addEntry({ status: "info", message: `Searching ${targetDesc} and replying to top ${actionsPerRun} posts…` })
 
     // Step 2 — fire real Playwright automation

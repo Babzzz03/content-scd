@@ -359,8 +359,9 @@ const engageWithPosts = async (page, {
         })
       }
 
-      // Only generate AI comment when we have actual caption text
-      let commentText = content
+      // No caption or no AI means no comment. The same stock line under several
+      // strangers' posts reads as spam and gets accounts restricted.
+      let commentText = ''
       if (caption && caption.length > 8) {
         try {
           commentText = await generateContextualReply({
@@ -372,11 +373,13 @@ const engageWithPosts = async (page, {
           })
           logger.info(`Instagram: AI comment: "${commentText}"`)
         } catch (aiErr) {
-          logger.warn('Instagram: AI comment failed, using fallback', { err: aiErr.message })
+          logger.warn('Instagram: AI comment failed, skipping this post', { err: aiErr.message })
         }
       } else {
-        logger.warn('Instagram: caption empty or too short, skipping AI generation for this post')
+        logger.warn('Instagram: caption empty or too short, skipping this post')
       }
+
+      if (!commentText) continue
 
       // Like the post first, then comment
       await likeOpenPost(page)

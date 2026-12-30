@@ -210,18 +210,17 @@ export function ReplyComposer({ platform, open, onClose }: ReplyComposerProps) {
       })
       replyText = generated[0]?.text ?? ""
     } catch {
-      addEntry({ status: "warning", message: "AI preview failed, using generic fallback" })
-      replyText = `Interesting perspective on ${topic}.`
+      // Leaves the text empty, which stops the run below. Nothing generic is ever posted
     }
 
     if (!replyText) {
-      addEntry({ status: "warning", message: "Could not generate reply text" })
+      addEntry({ status: "warning", message: "The AI could not write a reply, so nothing was posted. Please try again." })
       setAutomationStatus("idle")
       setIsAutomating(false)
       return
     }
 
-    addEntry({ status: "info", message: `Fallback reply: "${replyText}"` })
+    addEntry({ status: "info", message: `Sample reply: "${replyText}"` })
     addEntry({ status: "info", message: `Searching ${targetDesc} and replying to top ${actionsPerRun} posts…` })
 
     // Step 2: fire real Playwright automation

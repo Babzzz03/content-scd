@@ -187,7 +187,6 @@ const collectComments = async (page, article) => {
  * Search X and reply to the top N tweets matching a topic.
  * payload.targetType   — 'topic' | 'hashtag' | 'account' | 'trending' | 'recent'
  * payload.topic        — search query / hashtag / handle
- * payload.content      — fallback reply text (used if AI generation fails)
  * payload.tone         — tone for AI reply generation
  * payload.repeatCount  — how many top tweets to reply to (default 1)
  */
@@ -219,15 +218,19 @@ const replyToTopTweets = async (page, { targetType = 'topic', topic, content, to
       await page.waitForSelector(tweetSelector, { timeout: 15000 })
       await sleep(randInt(800, 1500))
 
-      let replyText = content
+      // No tweet text or no AI means no reply. The same stock line under several
+      // strangers' posts reads as spam and gets accounts restricted.
+      let replyText = ''
       if (tweetText) {
         try {
           replyText = await generateContextualReply({ tweetText, topic, tone, comments })
           logger.info(`X: AI reply: "${replyText}"`)
         } catch (aiErr) {
-          logger.warn('X: AI reply generation failed, using fallback', { err: aiErr.message })
+          logger.warn('X: AI reply generation failed, skipping this tweet', { err: aiErr.message })
         }
       }
+
+      if (!replyText) { logger.warn(`X: nothing written for tweet ${i + 1}, skipping`); continue }
 
       // Re-query after navigation back
       const afterBack = await page.$$(tweetSelector)

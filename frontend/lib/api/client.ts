@@ -74,8 +74,12 @@ export async function apiFetch<T = unknown>(
   // Auto-refresh on 401 (once)
   if (res.status === 401 && !isRetry && !skipAuth) {
     const refreshed = await tryRefresh()
-    if (refreshed) {
+    if (refreshed === 'ok') {
       return apiFetch<T>(endpoint, { ...options, isRetry: true })
+    }
+    // Only a refused session ends it. A dropped connection must not sign anyone out
+    if (refreshed === 'unreachable') {
+      throw new ApiError(503, 'We could not reach the server. Please try again in a moment.')
     }
     clearTokens()
     window.location.href = '/login'
@@ -91,21 +95,21 @@ export async function apiFetch<T = unknown>(
   return data
 }
 
-const tryRefresh = async (): Promise<boolean> => {
+const tryRefresh = async (): Promise<'ok' | 'refused' | 'unreachable'> => {
   const refreshToken = getRefreshToken()
-  if (!refreshToken) return false
+  if (!refreshToken) return 'refused'
   try {
     const res = await fetch(`${BASE_URL}/auth/refresh`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ refreshToken }),
     })
-    if (!res.ok) return false
+    if (!res.ok) return res.status === 401 ? 'refused' : 'unreachable'
     const { data } = await res.json()
     setTokens(data.accessToken, data.refreshToken)
-    return true
+    return 'ok'
   } catch {
-    return false
+    return 'unreachable'
   }
 }
 

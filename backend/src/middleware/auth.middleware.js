@@ -1,6 +1,7 @@
 const jwt = require('jsonwebtoken')
 const User = require('../models/User')
-const { unauthorized } = require('../utils/apiResponse')
+const logger = require('../utils/logger')
+const { unauthorized, error } = require('../utils/apiResponse')
 
 /**
  * Verifies the Bearer JWT in Authorization header.
@@ -11,17 +12,23 @@ const authenticate = async (req, res, next) => {
   if (!header || !header.startsWith('Bearer ')) {
     return unauthorized(res, 'No token provided')
   }
-  const token = header.slice(7)
+  let payload
   try {
-    const payload = jwt.verify(token, process.env.JWT_SECRET)
+    payload = jwt.verify(header.slice(7), process.env.JWT_SECRET)
+  } catch (err) {
+    return unauthorized(res, err.name === 'TokenExpiredError' ? 'Token expired' : 'Invalid token')
+  }
+  try {
     const user = await User.findById(payload.id).select('-password -refreshTokenHash')
     if (!user || !user.isActive) return unauthorized(res, 'Account not found or inactive')
     req.user = user
-    next()
   } catch (err) {
-    if (err.name === 'TokenExpiredError') return unauthorized(res, 'Token expired')
-    return unauthorized(res, 'Invalid token')
+    // The token is fine and the database is not. A 401 here would sign the user
+    // out every time the connection drops for a moment.
+    logger.error('Could not check the user', { err: err.message })
+    return error(res, 'We could not reach the server. Please try again in a moment.', 503)
   }
+  next()
 }
 
 /**

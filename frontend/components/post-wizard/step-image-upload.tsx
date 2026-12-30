@@ -4,6 +4,7 @@ import { useCallback } from "react"
 import { Upload, ImageIcon, X, Sparkles, Info, Plus } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Alert, AlertDescription } from "@/components/ui/alert"
+import { PhotoSearch } from "./photo-search"
 import type { FlyerTemplate, Platform, PostType } from "@/lib/types"
 
 // ── Platform-aware dimension specs ────────────────────────────────────────────
@@ -38,6 +39,10 @@ interface StepImageUploadProps {
   postType: PostType | null
   selectedFlyer: FlyerTemplate | null
   imageSuggestion: string
+  /** Stock photo search the AI suggested */
+  photoQuery?: string
+  /** How many flyers will be posted. Above one, each can have its own background */
+  slideCount: number
   // Single-image (flyer background)
   imagePreviewUrl: string | null
   onImageSelect: (file: File, previewUrl: string) => void
@@ -53,6 +58,8 @@ export function StepImageUpload({
   postType,
   selectedFlyer,
   imageSuggestion,
+  photoQuery,
+  slideCount,
   imagePreviewUrl,
   onImageSelect,
   onImageClear,
@@ -118,6 +125,8 @@ export function StepImageUpload({
     },
     [imageFiles, imagePreviewUrls, onImagesChange]
   )
+
+  const addPhoto = (file: File, url: string) => onImagesChange([...imageFiles, file], [...imagePreviewUrls, url])
 
   // ── Dimension hint block ───────────────────────────────────────────────────
   const DimensionHint = () => {
@@ -203,6 +212,8 @@ export function StepImageUpload({
           </div>
         )}
 
+        <PhotoSearch suggestion={photoQuery} onPick={onImageSelect} className="w-full" />
+
         <Alert>
           <Info className="size-4" />
           <AlertDescription className="text-xs">
@@ -214,13 +225,13 @@ export function StepImageUpload({
           </AlertDescription>
         </Alert>
 
-        {/* For carousel: each extra upload becomes the background for the next flyer slide */}
-        {isCarousel && (
+        {/* Each extra upload becomes the background for the next flyer slide */}
+        {slideCount > 1 && (
           <div className="space-y-3 border-t pt-4">
             <div>
-              <p className="text-sm font-medium">Additional slide backgrounds</p>
+              <p className="text-sm font-medium">Different photos for other slides (optional)</p>
               <p className="text-xs text-muted-foreground mt-0.5">
-                Each image becomes the background for the next carousel slide — AI text will be overlaid on each one.
+                Your carousel has {slideCount} slides. Extra photos go on slides 2, 3 and so on. Slides without their own photo use the main one.
               </p>
             </div>
 
@@ -230,7 +241,7 @@ export function StepImageUpload({
                 className="group flex cursor-pointer items-center justify-center gap-2 rounded-lg border-2 border-dashed border-muted-foreground/25 p-4 text-sm transition-colors hover:border-primary/50 hover:bg-primary/5"
               >
                 <Plus className="size-4 text-muted-foreground group-hover:text-primary" />
-                <span className="text-muted-foreground group-hover:text-primary">Add more slides</span>
+                <span className="text-muted-foreground group-hover:text-primary">Add more photos</span>
                 <input
                   id="image-upload-extra"
                   type="file"
@@ -254,7 +265,9 @@ export function StepImageUpload({
                         <X className="size-3" />
                       </button>
                       <div className="absolute bottom-0 left-0 right-0 bg-black/50 py-0.5 px-1">
-                        <p className="text-[10px] text-white text-center">Slide {idx + 2} bg</p>
+                        <p className="text-[10px] text-white text-center">
+                          {idx + 2 <= slideCount ? `Slide ${idx + 2}` : "Not used"}
+                        </p>
                       </div>
                     </div>
                   ))}
@@ -276,7 +289,7 @@ export function StepImageUpload({
                 </div>
                 <div className="flex items-center justify-between">
                   <p className="text-xs text-muted-foreground">
-                    {imagePreviewUrls.length + 1} slides total — slide 1 (main background) + {imagePreviewUrls.length} extra
+                    {Math.min(imagePreviewUrls.length, slideCount - 1)} of {slideCount - 1} other slides have their own photo
                   </p>
                   <Button
                     variant="ghost"
@@ -289,6 +302,7 @@ export function StepImageUpload({
                 </div>
               </div>
             )}
+            <PhotoSearch suggestion={photoQuery} onPick={addPhoto} className="w-full" />
           </div>
         )}
       </div>
@@ -406,6 +420,10 @@ export function StepImageUpload({
             </Button>
           </div>
         </div>
+      )}
+
+      {(isCarousel || !imagePreviewUrls.length) && (
+        <PhotoSearch suggestion={photoQuery} onPick={addPhoto} className="w-full" />
       )}
 
       <DimensionHint />

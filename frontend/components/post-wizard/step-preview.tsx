@@ -6,13 +6,11 @@ import {
   CalendarDays,
   BookmarkIcon,
   Copy,
-  Layers,
   ImageIcon,
   Plus,
   Trash2,
   Maximize2,
   X,
-  FileText,
   Download,
   Eye,
   EyeOff,
@@ -21,6 +19,7 @@ import {
   Loader2,
   Zap,
 } from "lucide-react"
+import { PhotoSearch } from "@/components/post-wizard/photo-search"
 import { FlyerCanvas } from "@/components/post-wizard/flyer-canvas"
 import type { FlyerCanvasHandle } from "@/components/post-wizard/flyer-canvas"
 import { PLATFORM_ICONS, PLATFORM_LABELS } from "@/components/ui/platform-icons"
@@ -29,6 +28,7 @@ import { Badge } from "@/components/ui/badge"
 import { Textarea } from "@/components/ui/textarea"
 import { Label } from "@/components/ui/label"
 import { Separator } from "@/components/ui/separator"
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import {
   Dialog,
   DialogContent,
@@ -38,6 +38,7 @@ import {
 import { cn } from "@/lib/utils"
 import type { Platform, PostWizardState, GeneratedPostContent, FlyerContent, FlyerTemplate } from "@/lib/types"
 import { PLATFORM_CONFIG } from "@/lib/types"
+import { MAX_SLIDES, canImageEveryTweet, imagesEveryTweet, isSlidePost, postedFlyerCount } from "@/lib/flyer-slides"
 import { addHashtags, hasHashtag, removeHashtag } from "@/lib/hashtags"
 import { FLYER_FONTS } from "@/lib/flyer-fonts"
 import { defaultHeadlineColor } from "@/lib/flyer-color"
@@ -62,6 +63,7 @@ interface StepPreviewProps {
   onUpdateThreadPost: (idx: number, text: string) => void
   onAddThreadPost: () => void
   onDeleteThreadPost: (idx: number) => void
+  onSetThreadImages: (mode: "first" | "each") => void
   onSetLogo: (file: File, url: string) => void
   onClearLogo: () => void
   onPublishNow?: () => void
@@ -89,6 +91,7 @@ export function StepPreview({
   onUpdateThreadPost,
   onAddThreadPost,
   onDeleteThreadPost,
+  onSetThreadImages,
   onSetLogo,
   onClearLogo,
   onPublishNow,
@@ -125,7 +128,14 @@ export function StepPreview({
     : null
 
   // Clamp active index
-  const safeIdx     = Math.min(activeFlyerIdx, Math.max(0, content.flyers.length - 1))
+  const isSlides    = isSlidePost(state)
+  const isThread    = state.postType === "thread"
+  const everyTweet  = imagesEveryTweet(state)
+  const postedCount = postedFlyerCount(state)
+  // A thread's other flyers only matter when every tweet carries one
+  const shownFlyers = isThread ? content.flyers.slice(0, postedCount) : content.flyers
+  const flyerName   = (i: number) => (isSlides ? `Slide ${i + 1}` : isThread ? `Tweet ${i + 1}` : `Flyer ${i + 1}`)
+  const safeIdx     = Math.min(activeFlyerIdx, Math.max(0, shownFlyers.length - 1))
   const activeFlyer = content.flyers[safeIdx]
 
   const headlineSwatch = activeFlyer?.headlineColor ?? (state.selectedFlyer
@@ -164,7 +174,6 @@ export function StepPreview({
 
   // Hashtags go in the text that gets published: the caption, or a thread's last post
   const lastThreadIdx = (content.threadPosts?.length ?? 0) - 1
-  const isThread = state.postType === "thread" && lastThreadIdx >= 0
   const hashtagText = isThread ? content.threadPosts![lastThreadIdx] : content.caption
   const toggleHashtag = (tag: string) => {
     const next = hasHashtag(hashtagText, tag)
@@ -226,13 +235,24 @@ export function StepPreview({
           {/* Flyer tabs + add button */}
           <div className="flex items-center gap-2 flex-wrap">
             <span className="text-[10px] font-semibold text-muted-foreground uppercase tracking-wide">
-              {state.platform === "instagram" && state.postType === "carousel"
-                ? "Flyers (= carousel slides)"
-                : state.platform === "linkedin" && state.postType === "carousel"
-                ? "Cover Flyer"
-                : "Flyers"}
+              {isSlides ? "Slides" : isThread ? "Pictures" : "Flyers"}
             </span>
-            {content.flyers.map((f, i) => (
+            {isThread && canImageEveryTweet(state) && (
+              <ToggleGroup
+                type="single"
+                variant="outline"
+                size="sm"
+                spacing={2}
+                aria-label="Which tweets get a picture"
+                value={everyTweet ? "each" : "first"}
+                onValueChange={(mode) => mode && onSetThreadImages(mode as "first" | "each")}
+              >
+                <ToggleGroupItem value="first">First tweet only</ToggleGroupItem>
+                <ToggleGroupItem value="each">Every tweet</ToggleGroupItem>
+              </ToggleGroup>
+            )}
+            {shownFlyers.length > 1 && isThread && <span className="basis-full" />}
+            {(!isThread || everyTweet) && shownFlyers.map((f, i) => (
               <button
                 key={f.id}
                 onClick={() => setActiveFlyerIdx(i)}
@@ -243,12 +263,10 @@ export function StepPreview({
                     : "border-border hover:border-primary/50 text-muted-foreground hover:text-foreground"
                 )}
               >
-                {state.platform === "instagram" && state.postType === "carousel"
-                  ? `Slide ${i + 1}`
-                  : `Flyer ${i + 1}`}
+                {flyerName(i)}
               </button>
             ))}
-            {!(state.platform === "linkedin" && state.postType === "carousel") && (
+            {!isThread && !(state.platform === "linkedin" && state.postType === "carousel") && content.flyers.length < MAX_SLIDES && (
               <>
                 <Button
                   size="sm"
@@ -281,6 +299,10 @@ export function StepPreview({
               </>
             )}
           </div>
+
+          {shownFlyers.length > postedCount && (
+            <p className="text-xs text-muted-foreground">Only {flyerName(0)} is posted. Download the others to use elsewhere.</p>
+          )}
 
           {/* Canvas preview + controls */}
           {activeFlyer && (
@@ -442,6 +464,12 @@ export function StepPreview({
                           />
                         </label>
                       )}
+                      <PhotoSearch
+                        key={activeFlyer.id}
+                        suggestion={content.photoQuery}
+                        onPick={(_, url) => onUpdateFlyer(safeIdx, { imageUrl: url })}
+                        className="w-full"
+                      />
                     </div>
 
                     {/* Tag */}
@@ -620,7 +648,7 @@ export function StepPreview({
               </div>
 
               {/* Delete flyer */}
-              {content.flyers.length > 1 && (
+              {!isThread && content.flyers.length > 1 && (
                 <button
                   onClick={() => {
                     onDeleteFlyer(safeIdx)
@@ -629,7 +657,7 @@ export function StepPreview({
                   className="flex items-center gap-1.5 text-[11px] text-muted-foreground hover:text-destructive transition-colors"
                 >
                   <Trash2 className="size-3" />
-                  Remove {state.platform === "instagram" && state.postType === "carousel" ? `Slide ${safeIdx + 1}` : `Flyer ${safeIdx + 1}`}
+                  Remove {flyerName(safeIdx)}
                 </button>
               )}
             </>
@@ -706,9 +734,7 @@ export function StepPreview({
         <DialogContent className="max-w-xs sm:max-w-sm p-4 gap-3">
           <DialogHeader className="pb-0">
             <DialogTitle className="text-sm">
-              {state.platform === "instagram" && state.postType === "carousel"
-                ? `Slide ${safeIdx + 1} · Full View`
-                : `Flyer ${safeIdx + 1} · Full View`}
+              {flyerName(safeIdx)} · Full View
             </DialogTitle>
           </DialogHeader>
           {activeFlyer && (
@@ -796,40 +822,6 @@ export function StepPreview({
           >
             <Plus className="size-3.5" />Add tweet to thread
           </button>
-        </div>
-      )}
-
-      {/* ── LinkedIn / Instagram Carousel slides ─────────────────────────────── */}
-      {(state.postType === "carousel") && content.carouselSlides && (
-        <div className="space-y-2">
-          <div className="flex items-center gap-2">
-            <FileText className="size-3.5 text-muted-foreground" />
-            <Label className="text-xs text-muted-foreground uppercase tracking-wide">
-              {state.platform === "linkedin"
-                ? `Document Carousel · ${content.carouselSlides.length} slides`
-                : `Carousel · ${content.carouselSlides.length} slides`}
-            </Label>
-          </div>
-          {state.platform === "linkedin" && (
-            <p className="text-[10px] text-muted-foreground bg-muted/50 rounded-md px-2.5 py-2">
-              These slides will be compiled into a PDF document. Viewers swipe through them on LinkedIn.
-            </p>
-          )}
-          <div className="flex gap-2 overflow-x-auto pb-2">
-            {content.carouselSlides.map((slide, idx) => (
-              <div
-                key={idx}
-                className={cn(
-                  "shrink-0 w-36 rounded-lg border p-2.5 text-center",
-                  idx === 0 ? "bg-primary/10 border-primary/30" : "bg-muted/30"
-                )}
-              >
-                <p className="text-[9px] font-bold text-muted-foreground mb-1">SLIDE {idx + 1}</p>
-                <p className="text-[10px] font-bold leading-snug">{slide.text}</p>
-                <p className="text-[9px] text-muted-foreground mt-1 leading-snug line-clamp-3">{slide.subtext}</p>
-              </div>
-            ))}
-          </div>
         </div>
       )}
 

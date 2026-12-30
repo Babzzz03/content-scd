@@ -40,21 +40,27 @@ const safeJson = (str) => {
  * Extract the first JSON array or object from a string.
  * Useful when an LLM wraps JSON in markdown code fences.
  */
-const extractJson = (text) => {
-  // Try direct parse first
+const parseLoose = (text) => {
   try { return JSON.parse(text) } catch { /* fall through */ }
+  // The model sometimes leaves a comma before a closing bracket. Strings are
+  // matched first and kept as they are, so text like "a, ]" is never changed.
+  const repaired = text.replace(/("(?:\\.|[^"\\])*")|,(?=\s*[\]}])/g, (_, string) => string ?? '')
+  try { return JSON.parse(repaired) } catch { return null }
+}
+
+const extractJson = (text) => {
+  const direct = parseLoose(text)
+  if (direct) return direct
   // Strip markdown fences
   const fenced = text.match(/```(?:json)?\s*([\s\S]*?)```/)
-  if (fenced) {
-    try { return JSON.parse(fenced[1].trim()) } catch { /* fall through */ }
-  }
+  const inFence = fenced && parseLoose(fenced[1].trim())
+  if (inFence) return inFence
   // Find first { or [
   const start = text.search(/[\[{]/)
   if (start === -1) return null
   const snippet = text.slice(start)
   const end = snippet.lastIndexOf(snippet[0] === '[' ? ']' : '}')
-  if (end === -1) return null
-  try { return JSON.parse(snippet.slice(0, end + 1)) } catch { return null }
+  return end === -1 ? null : parseLoose(snippet.slice(0, end + 1))
 }
 
 /**

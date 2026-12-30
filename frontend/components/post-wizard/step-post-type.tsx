@@ -74,10 +74,9 @@ const POST_TYPES: Record<Platform, PostTypeOption[]> = {
     },
     {
       id: "carousel" as LinkedInPostType,
-      label: "Document/Carousel",
-      description: "PDF-style swipeable document — great for educational content",
+      label: "Cover Image Post",
+      description: "A longer educational post with one cover image. Swipeable PDFs are not supported yet",
       icon: Layers,
-      badge: "Top performing",
     },
   ],
 }

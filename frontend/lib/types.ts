@@ -86,6 +86,7 @@ export interface PostWizardState {
   customFlyerPreviewUrl: string | null
   logoFile: File | null              // brand/channel logo shown on flyers
   logoPreviewUrl: string | null
+  threadImages?: "first" | "each"    // X threads: flyer on the first tweet, or one on every tweet
   generatedContent: GeneratedPostContent | null
   scheduledAt: Date | null
   step: WizardStep
@@ -127,7 +128,8 @@ export interface GeneratedPostContent {
   variationId?: string
   /** Marketing strategy this variation follows */
   strategy?: { id: string; label: string; goal: string; tag?: string }
-  carouselSlides?: { text: string; subtext: string }[]
+  /** Stock photo search that would suit this post */
+  photoQuery?: string
   /** All AI-generated variations (index 0 = the currently active one) */
   variations?: Omit<GeneratedPostContent, "variations">[]
 }

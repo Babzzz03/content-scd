@@ -26,6 +26,7 @@ import { useBrandVoice } from "@/hooks/use-brand-voice"
 import { useCrossPosts } from "@/hooks/use-cross-posts"
 import { PLATFORM_LABELS } from "@/components/ui/platform-icons"
 import { PLATFORM_CONFIG } from "@/lib/types"
+import { blankFlyer, postedFlyerCount } from "@/lib/flyer-slides"
 import { FlyerBrandContext } from "@/components/post-wizard/flyer-layouts"
 import { usePostsContext } from "@/lib/posts-context"
 import { useAIProvider } from "@/lib/ai-provider-context"
@@ -279,37 +280,25 @@ export function PostWizard({ platform, open, onClose, prefill }: PostWizardProps
     onClose()
   }
 
-  // Capture all media to upload.
-  // Flyer template (carousel): each imageFile is a per-slide background, so we
-  //   render each FlyerCanvas with its background baked in. Number of slides =
-  //   1 (main background) + imageFiles.length (extra backgrounds).
-  // Flyer template (non-carousel): only the first flyer slide is captured.
-  // No template: return imageFiles directly (plain multi-image carousel).
+  const postedFlyers = (state.generatedContent?.flyers ?? []).slice(0, postedFlyerCount(state))
+
+  // Capture all media to upload: every flyer that gets posted, or the user's own files.
+  // A flyer that cannot be captured stops the send. Skipping it would post a
+  // carousel with a missing slide, or put a picture on the wrong tweet.
   const captureMedia = async (): Promise<File[]> => {
     if (state.selectedFlyer) {
-      const flyers = state.generatedContent?.flyers ?? []
-      const isCarousel = state.postType === "carousel"
-      const maxSlides = isCarousel
-        ? Math.min(flyers.length, 1 + state.imageFiles.length)
-        : 1
       const slides: File[] = []
-      for (let i = 0; i < maxSlides; i++) {
-        const flyer = flyers[i]
-        if (flyer?.customImageUrl) {
-          try {
-            const res = await fetch(flyer.customImageUrl)
-            const blob = await res.blob()
-            slides.push(new File([blob], `custom-flyer-${i + 1}.png`, { type: blob.type }))
-          } catch { /* skip broken blob */ }
-        } else {
-          const handle = flyerCanvasRefs.current[i]
-          if (handle) {
-            const file = await handle.captureAsFile(`flyer-${i + 1}.png`)
-            if (file) slides.push(file)
-          }
+      for (const [i, flyer] of postedFlyers.entries()) {
+        if (flyer.customImageUrl) {
+          const blob = await (await fetch(flyer.customImageUrl)).blob()
+          slides.push(new File([blob], `custom-flyer-${i + 1}.png`, { type: blob.type }))
+          continue
         }
+        const file = await flyerCanvasRefs.current[i]?.captureAsFile(`flyer-${i + 1}.png`)
+        if (!file) throw new Error(`Picture ${i + 1} could not be prepared. Please try again.`)
+        slides.push(file)
       }
-      if (slides.length > 0) return slides
+      return slides
     }
     if (state.customFlyerFile) {
       return state.imageFiles.length > 0
@@ -321,15 +310,11 @@ export function PostWizard({ platform, open, onClose, prefill }: PostWizardProps
     return []
   }
 
-  const mediaCount = (() => {
-    if (state.selectedFlyer) {
-      return state.postType === "carousel"
-        ? Math.min(state.generatedContent?.flyers.length ?? 0, 1 + state.imageFiles.length)
-        : 1
-    }
-    if (state.customFlyerFile) return 1 + state.imageFiles.length
-    return state.imageFiles.length || (state.imageFile ? 1 : 0)
-  })()
+  const mediaCount = state.selectedFlyer
+    ? postedFlyers.length
+    : state.customFlyerFile
+      ? 1 + state.imageFiles.length
+      : state.imageFiles.length || (state.imageFile ? 1 : 0)
 
   // ─── Sharing on other platforms ─────────────────────────────────────────────
 
@@ -363,6 +348,13 @@ export function PostWizard({ platform, open, onClose, prefill }: PostWizardProps
       return refuse(`The ${names(unfinished)} version is not ready`, "Wait for it to finish, try again, or switch it off")
     }
     if (action === "draft") return true
+
+    const empty = state.selectedFlyer
+      ? postedFlyers.findIndex((f) => !f.customImageUrl && !f.hideHeadline && !f.text.trim())
+      : -1
+    if (empty >= 0) {
+      return refuse(`Picture ${empty + 1} has no headline`, "Write one, hide the headline, or remove it")
+    }
 
     const unconnected = targets.filter((p) => !getAccount(p).connected || !getAccount(p).accountId)
     if (unconnected.length) {
@@ -610,6 +602,8 @@ export function PostWizard({ platform, open, onClose, prefill }: PostWizardProps
               postType={state.postType}
               selectedFlyer={state.selectedFlyer}
               imageSuggestion={state.generatedContent?.imageSuggestion ?? ""}
+              photoQuery={state.generatedContent?.photoQuery}
+              slideCount={state.selectedFlyer ? postedFlyers.length : 1}
               imagePreviewUrl={state.imagePreviewUrl}
               imageFiles={state.imageFiles}
               imagePreviewUrls={state.imagePreviewUrls}
@@ -642,12 +636,8 @@ export function PostWizard({ platform, open, onClose, prefill }: PostWizardProps
               }}
               onAddFlyer={() => {
                 if (!state.generatedContent) return
-                const newFlyer: FlyerContent = {
-                  id: `f${Date.now()}`,
-                  text: "NEW FLYER HEADLINE",
-                  subtext: "Add your description here",
-                }
-                updateState({ generatedContent: { ...state.generatedContent, flyers: [...state.generatedContent.flyers, newFlyer] } })
+                const { flyers } = state.generatedContent
+                updateState({ generatedContent: { ...state.generatedContent, flyers: [...flyers, blankFlyer(flyers)] } })
               }}
               onAddCustomFlyer={(url) => {
                 if (!state.generatedContent) return
@@ -671,16 +661,28 @@ export function PostWizard({ platform, open, onClose, prefill }: PostWizardProps
               }}
               onAddThreadPost={() => {
                 if (!state.generatedContent) return
-                const posts = state.generatedContent.threadPosts ?? []
+                const { threadPosts = [], flyers } = state.generatedContent
+                // Flyer 3 belongs to tweet 3, so both lists always change together
                 updateState({
-                  generatedContent: { ...state.generatedContent, threadPosts: [...posts, ""] },
+                  generatedContent: {
+                    ...state.generatedContent,
+                    threadPosts: [...threadPosts, ""],
+                    flyers: [...flyers, blankFlyer(flyers)],
+                  },
                 })
               }}
               onDeleteThreadPost={(idx) => {
                 if (!state.generatedContent?.threadPosts) return
-                const updated = state.generatedContent.threadPosts.filter((_, i) => i !== idx)
-                updateState({ generatedContent: { ...state.generatedContent, threadPosts: updated } })
+                const keep = (_: unknown, i: number) => i !== idx
+                updateState({
+                  generatedContent: {
+                    ...state.generatedContent,
+                    threadPosts: state.generatedContent.threadPosts.filter(keep),
+                    flyers: state.generatedContent.flyers.filter(keep),
+                  },
+                })
               }}
+              onSetThreadImages={(threadImages) => updateState({ threadImages })}
               onSetLogo={handleSetLogo}
               onClearLogo={handleClearLogo}
               onPublishNow={getAccount(state.platform).connected ? () => send("publish") : undefined}

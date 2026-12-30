@@ -53,9 +53,14 @@ function resolve(p: LayoutProps) {
   }
 }
 
+const LINKING_WORDS = /^(a|an|the|and|or|but|of|to|in|on|at|for|from|with|by|is|are|your|my|our|their|too|not|no|vs)$/i
+
 function splitText(text: string): [string, string] {
   const words = text.split(/\s+/)
-  const mid = Math.ceil(words.length / 2)
+  let mid = Math.ceil(words.length / 2)
+  // "Guessing / the size" reads better than "Guessing the / size"
+  while (mid > 1 && LINKING_WORDS.test(words[mid - 1])) mid--
+  while (mid < words.length && LINKING_WORDS.test(words[mid - 1])) mid++
   return [words.slice(0, mid).join(" "), words.slice(mid).join(" ")]
 }
 
@@ -84,6 +89,11 @@ function FitText({ maxH, max, min = 16, style, children }: { maxH: number; max: 
         else hi = mid - 1
       }
       el.style.fontSize = `${lo}px`
+      // A line that only just wraps may not wrap in the exported picture, which
+      // leaves a gap there. If a slightly smaller size saves a line, use that.
+      const height = el.offsetHeight
+      el.style.fontSize = `${Math.floor(lo * 0.94)}px`
+      if (el.offsetHeight > height * 0.8) el.style.fontSize = `${lo}px`
       el.style.overflowWrap = "anywhere"
       el.style.maxHeight = `${maxH}px`
     }

@@ -30,13 +30,13 @@ const SELECTED_KIND =
 // What the AI will generate for each platform + post type
 const PLATFORM_GENERATION_HINTS: Record<string, string> = {
   "x/single":            "A tweet up to 280 chars — punchy, hook-first, 1–2 hashtags embedded + a flyer headline",
-  "x/thread":            "A 6-tweet thread — each ≤280 chars, with a hook, key points, and a closing CTA",
-  "instagram/single":    "A 500–800 char caption with a strong hook in the first 125 chars + 8 hashtags + 2 flyer variations",
-  "instagram/carousel":  "7 swipeable carousel slides with title & body per slide + a teaser caption",
+  "x/thread":            "A thread of short tweets with a hook, key points and a closing CTA + a flyer for every tweet if you want one",
+  "instagram/single":    "A 500–800 char caption with a strong hook in the first 125 chars + 8 hashtags + a flyer headline",
+  "instagram/carousel":  "5 to 7 swipeable slides, each with its own headline and text + a caption",
   "instagram/story":     "Very short overlay text (≤25 chars) for a 9:16 story flyer — minimal hashtags",
   "linkedin/text":       "A 600–1200 char professional storytelling post with 4 hashtags + 2 flyer variations",
   "linkedin/image":      "A professional post that frames the attached image + up to 3,000 chars + 4 hashtags",
-  "linkedin/carousel":   "7 document-carousel slides (title + body per slide) + a teaser post to share with the document",
+  "linkedin/carousel":   "An educational post with one cover image + 4 hashtags",
 }
 
 interface StepAIInputProps {

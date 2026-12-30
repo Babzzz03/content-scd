@@ -39,6 +39,12 @@ function arr(v: unknown): unknown[] {
   return Array.isArray(v) ? v : []
 }
 
+/** The opening sentence, for a flyer headline when the AI wrote none. */
+function firstSentence(text: string): string {
+  const sentence = text.trim().split(/(?<=[.!?])\s|\n/)[0]
+  return sentence.length <= 80 ? sentence : `${sentence.slice(0, 80).replace(/\s+\S*$/, "")}…`
+}
+
 function strArr(v: unknown): string[] {
   return arr(v).filter((x): x is string => typeof x === "string")
 }
@@ -120,6 +126,10 @@ export async function generatePostContent(
       // Casing is a design decision, so each flyer template applies its own.
       const flyerHeadline = str(raw.flyerHeadline, state.aiInput.topic)
       const flyerSubtext  = str(raw.flyerSubtext, "")
+      const slides = arr(raw.slides).map((s) => {
+        const slide = (s ?? {}) as AnyObj
+        return { text: str(slide.headline), subtext: str(slide.text) }
+      })
 
       if (state.platform === "x" && state.postType === "thread") {
         const threadPosts = [str(raw.content), ...strArr(raw.threadParts)]
@@ -127,7 +137,14 @@ export async function generatePostContent(
         threadPosts[last] = addHashtags(threadPosts[last], strArr(raw.hashtags), charLimit)
         return {
           caption: str(raw.content, state.aiInput.topic),
-          flyers: [{ id: `f${idx}-1`, text: flyerHeadline, subtext: flyerSubtext || "Thread — tap to read all posts" }],
+          // One per tweet, in order. A tweet the AI wrote no slide for uses its own opening words
+          flyers: threadPosts.map((tweet, i) => ({
+            id: `f${idx}-${i + 1}`,
+            ...(i === 0
+              ? { text: flyerHeadline, subtext: flyerSubtext }
+              // The list starts at tweet 2, because tweet 1 uses the main flyer text
+              : slides[i - 1]?.text ? slides[i - 1] : { text: firstSentence(tweet) }),
+          })),
           imageSuggestion: str(raw.suggestedMediaAlt, `Upload an image that represents ${state.aiInput.topic}`),
           hashtags: strArr(raw.hashtags),
           threadPosts,
@@ -136,18 +153,9 @@ export async function generatePostContent(
       if (state.platform === "instagram") {
         const caption = str(raw.caption ?? raw.content, state.aiInput.topic)
         const cta = str(raw.callToAction, "Swipe to see more")
-        const flyers: FlyerContent[] = state.postType === "carousel"
-          ? [
-              { id: `f${idx}-1`, text: flyerHeadline, subtext: flyerSubtext || cta },
-              { id: `f${idx}-2`, text: "SWIPE →", subtext: caption.slice(0, 80) },
-              { id: `f${idx}-3`, text: "KEY TAKEAWAY", subtext: cta },
-              { id: `f${idx}-4`, text: "SAVE THIS ↓", subtext: "Come back to this later" },
-              { id: `f${idx}-5`, text: "FOLLOW FOR MORE", subtext: "We share content like this every week" },
-            ]
-          : [
-              { id: `f${idx}-1`, text: flyerHeadline, subtext: flyerSubtext || cta },
-              { id: `f${idx}-2`, text: "SAVE THIS ↓", subtext: caption.slice(0, 60) },
-            ]
+        const cover = { text: flyerHeadline, subtext: flyerSubtext || cta }
+        const flyers: FlyerContent[] = (state.postType === "carousel" && slides.length ? slides : [cover])
+          .map((slide, i) => ({ id: `f${idx}-${i + 1}`, ...slide }))
         return {
           caption: addHashtags(caption, strArr(raw.hashtags), charLimit),
           flyers,
@@ -181,6 +189,7 @@ export async function generatePostContent(
       return {
         ...content,
         flyers: content.flyers.map((f) => ({ ...f, categoryLabel })),
+        photoQuery: str(raw.photoQuery).trim().slice(0, 100) || state.aiInput.topic.slice(0, 100),
         variationId: `v${idx + 1}`,
         strategy,
       }

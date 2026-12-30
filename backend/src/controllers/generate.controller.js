@@ -35,7 +35,7 @@ const generatePost = async (req, res) => {
     })
   } else {
     posts = await deepseek.generateInstagramCaption({
-      ...shared,
+      ...shared, postType,
       mediaDescription: req.body.mediaDescription,
       aesthetic: req.body.aesthetic,
     })

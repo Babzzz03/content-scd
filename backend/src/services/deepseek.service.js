@@ -137,6 +137,45 @@ const toPosts = (raw, count, angles, label) => {
   return attachStrategies(cleanTextFields(list.slice(0, count)), angles)
 }
 
+// ─── Slides ──────────────────────────────────────────────────────────────────
+
+const CAROUSEL_RULES = `
+The post is a swipeable carousel. The slides carry the value, and the caption adds to them without repeating them.
+- Slide 1 is the cover: a headline that makes people swipe, and a text line saying what they will get.
+- Each middle slide makes exactly ONE point that is complete on its own.
+- If the cover promises a number, such as 3 mistakes, exactly that many point slides follow.
+- The last slide gives the takeaway and one natural next step.
+- Every headline states its point and makes sense alone, such as "Order two weeks early". Never a bare title such as "The takeaway".
+- "headline": 2-6 words. "text": one plain sentence, max 18 words. No hashtags and no "swipe" or "slide 2" labels.
+`.trim()
+
+const MAX_SLIDES = 10
+
+/** Keep only slides that can be printed. A post without usable slides gets an empty list. */
+const withSlides = (posts) => posts.map((post) => ({
+  ...post,
+  slides: cleanSlides(post.slides).filter((s) => s.headline).slice(0, MAX_SLIDES),
+}))
+
+const cleanSlides = (slides) => (Array.isArray(slides) ? slides : [])
+  .map((s) => ({ ...s, headline: String(s?.headline ?? '').trim(), text: String(s?.text ?? '').trim() }))
+
+/**
+ * One slide per tweet after the first, in tweet order. The model tends to leave
+ * one out, so they are matched by number: counting along the list would put every
+ * later picture on the wrong tweet. A missing one stays blank.
+ */
+const withTweetSlides = (posts) => posts.map((post) => {
+  const slides = cleanSlides(post.slides)
+  return {
+    ...post,
+    slides: (post.threadParts || []).map((_, i) => {
+      const { headline = '', text = '' } = slides.find((s) => Number(s.tweet) === i + 2) || {}
+      return { headline, text }
+    }),
+  }
+})
+
 // ─── X length limit ──────────────────────────────────────────────────────────
 
 const X_LIMIT = 280
@@ -235,8 +274,10 @@ Return a JSON array where each element has:
   "threadParts": ["...", "...", "..."],  // Tweets 2-N, each under 280 chars. Use 3-5 parts for most topics. Only use 6 if content is genuinely dense. 7 is the hard max and only for very complex topics — do NOT pad threads.
   "hashtags": [...],        // 1-2 hashtags without # symbol (add to the LAST tweet only)
   "flyerHeadline": "...",   // 3-6 word bold headline for a visual flyer — punchy, uppercase-friendly, no hashtags
+  "photoQuery": "...",       // 1-3 plain English words to find a fitting stock photo: visible things only, e.g. "birthday cake". No brand names
   "flyerTag": "...",        // 1-2 word label above the headline that fits THIS post, e.g. "Cake tips" or "Myth"
   "flyerSubtext": "...",    // 1 short sentence (max 12 words) that supports the headline on the flyer
+  "slides": [{ "tweet": 2, "headline": "...", "text": "..." }],  // a picture for EVERY tweet in threadParts, numbered from tweet 2. headline: 2-6 words with that tweet's point. text: max 14 words
   "suggestedMediaAlt": "...",
   "engagementTip": "..."
 }
@@ -254,6 +295,7 @@ Return a JSON array where each element has:
   "threadParts": [],        // always empty for standard posts
   "hashtags": [...],        // 1-2 hashtags without # symbol
   "flyerHeadline": "...",   // 3-6 word bold headline for a visual flyer — punchy, uppercase-friendly, no hashtags
+  "photoQuery": "...",       // 1-3 plain English words to find a fitting stock photo: visible things only, e.g. "birthday cake". No brand names
   "flyerTag": "...",        // 1-2 word label above the headline that fits THIS post, e.g. "Cake tips" or "Myth"
   "flyerSubtext": "...",    // 1 short sentence (max 12 words) that supports the headline on the flyer
   "suggestedMediaAlt": "...",
@@ -261,8 +303,8 @@ Return a JSON array where each element has:
 }
 `.trim()
 
-  const raw = await chat(systemPrompt, userPrompt, { maxTokens: 4000 })
-  return shortenTweets(toPosts(raw, count, angles, 'X posts'))
+  const raw = await chat(systemPrompt, userPrompt, { maxTokens: 6000 })
+  return shortenTweets(withTweetSlides(toPosts(raw, count, angles, 'X posts')))
 }
 
 // ─── LinkedIn post generation ─────────────────────────────────────────────────
@@ -308,6 +350,7 @@ Return a JSON array where each element has:
   "callToAction": "...",     // extracted CTA sentence
   "estimatedReadTime": "...", // e.g. "45 seconds"
   "flyerHeadline": "...",    // 3-6 word bold headline for a visual flyer — punchy, uppercase-friendly, no hashtags
+  "photoQuery": "...",       // 1-3 plain English words to find a fitting stock photo: visible things only, e.g. "birthday cake". No brand names
   "flyerTag": "...",        // 1-2 word label above the headline that fits THIS post, e.g. "Cake tips" or "Myth"
   "flyerSubtext": "..."      // 1 short sentence (max 12 words) that supports the headline on the flyer
 }
@@ -319,9 +362,10 @@ Return a JSON array where each element has:
 
 // ─── Instagram caption generation ─────────────────────────────────────────────
 
-const generateInstagramCaption = async ({ topic, mediaDescription, count = 2, brandVoice, aesthetic, tone, additionalContext, strategyId }) => {
+const generateInstagramCaption = async ({ topic, postType, mediaDescription, count = 2, brandVoice, aesthetic, tone, additionalContext, strategyId }) => {
   const voiceCtx = buildVoiceContext(brandVoice)
   const angles = pickAngles(count, strategyId)
+  const isCarousel = postType === 'carousel'
 
   const systemPrompt = `
 You are an Instagram content creator who writes captions that drive saves and shares.
@@ -359,13 +403,16 @@ Return a JSON array where each element has:
   "callToAction": "...",      // the closing CTA
   "suggestedEmojis": [...],   // 5-8 emojis that fit the post
   "flyerHeadline": "...",     // 3-6 word bold headline for a visual flyer — punchy, uppercase-friendly, no hashtags
+  "photoQuery": "...",       // 1-3 plain English words to find a fitting stock photo: visible things only, e.g. "birthday cake". No brand names
   "flyerTag": "...",        // 1-2 word label above the headline that fits THIS post, e.g. "Cake tips" or "Myth"
-  "flyerSubtext": "..."       // 1 short sentence (max 12 words) that supports the headline on the flyer
+  "flyerSubtext": "..."${isCarousel ? `,
+  "slides": [{ "headline": "...", "text": "..." }]   // 5 to 7 slides` : ''}
 }
+${isCarousel ? CAROUSEL_RULES : ''}
 `.trim()
 
-  const raw = await chat(systemPrompt, userPrompt, { maxTokens: 4000 })
-  return toPosts(raw, count, angles, 'Instagram captions')
+  const raw = await chat(systemPrompt, userPrompt, { maxTokens: isCarousel ? 6000 : 4000 })
+  return withSlides(toPosts(raw, count, angles, 'Instagram captions'))
 }
 
 // ─── One post, every platform ────────────────────────────────────────────────
@@ -1190,6 +1237,8 @@ module.exports = {
   generateLinkedInPost,
   generateInstagramCaption,
   adaptPost,
+  withSlides,
+  withTweetSlides,
   generateContentIdeas,
   generatePostIdeas,
   generateBrandVoiceProfile,

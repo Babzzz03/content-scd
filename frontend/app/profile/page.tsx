@@ -31,9 +31,9 @@ import { cn } from "@/lib/utils"
 import { toast } from "sonner"
 
 const PLAN_FEATURES: Record<string, string[]> = {
-  free: ["5 scheduled posts", "1 platform", "Basic AI generation"],
-  starter: ["20 scheduled posts", "2 platforms", "Advanced AI generation"],
-  pro: ["Unlimited posts", "All 3 platforms", "Advanced AI", "Brand Voice", "Analytics"],
+  free: ["10 posts a month", "1 platform", "20 AI generations a month"],
+  starter: ["60 posts a month", "3 platforms", "Scheduling", "Brand Voice"],
+  pro: ["Unlimited posts", "5 platforms", "Unlimited AI", "Brand Voice", "Lead finder"],
   agency: ["Everything in Pro", "Team seats", "Priority support", "Custom integrations"],
   enterprise: ["Everything in Pro", "Team seats", "Priority support", "Custom integrations"],
 }

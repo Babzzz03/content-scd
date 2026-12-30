@@ -130,6 +130,15 @@ export const Starburst = ({ size, color, points = 14, style }: { size: number; c
   )
 }
 
+/** Every slide of the set draws these, or a swipe shows half a sticker. */
+export const PopSeams = ({ w, h, accent, page }: Pick<ShapesProps, "w" | "h" | "accent" | "page">) => (
+  <>
+    {page?.swipe && sharedEdges(w, page).map(({ x, pair }) => (
+      <Starburst key={pair} size={SEAM * 2} points={9} color={mix(shiftHue(accent, 160), PAPER, 0.25)} style={{ left: x - SEAM, top: h * (pair % 2 === 0 ? 0.55 : 0.38) }} />
+    ))}
+  </>
+)
+
 export function PopShapes({ w, h, accent, bg, ink, page, quiet }: ShapesProps) {
   // On its own colour the sticker would vanish
   const color = bg === accent ? PAPER : accent
@@ -139,9 +148,7 @@ export function PopShapes({ w, h, accent, bg, ink, page, quiet }: ShapesProps) {
         <path d={Array.from({ length: 12 }, (_, i) => `M${i * 49 + 1} 0V${h}`).join("") + Array.from({ length: Math.ceil(h / 49) }, (_, i) => `M0 ${i * 49 + 20}H${w}`).join("")} stroke={alpha(ink, 0.07)} strokeWidth={2} />
       </svg>
       {!quiet && <Starburst size={158} color={color} style={{ left: w - 200, top: h * 0.15, transform: `rotate(${(page?.index ?? 0) * 13}deg)` }} />}
-      {page?.swipe && sharedEdges(w, page).map(({ x, pair }) => (
-        <Starburst key={pair} size={SEAM * 2} points={9} color={mix(shiftHue(accent, 160), PAPER, 0.25)} style={{ left: x - SEAM, top: h * (pair % 2 === 0 ? 0.55 : 0.38) }} />
-      ))}
+      <PopSeams w={w} h={h} accent={accent} page={page} />
     </div>
   )
 }

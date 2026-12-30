@@ -2,7 +2,7 @@
 
 import { useCallback, useState } from "react"
 import Link from "next/link"
-import { ArrowUpDown, Check, RefreshCw, Upload, X, ImageIcon, Maximize2 } from "lucide-react"
+import { ArrowUpDown, Check, Pin, PinOff, RefreshCw, Upload, X, ImageIcon, Maximize2 } from "lucide-react"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
@@ -14,7 +14,7 @@ import {
 import { Label } from "@/components/ui/label"
 import { Switch } from "@/components/ui/switch"
 import { cn } from "@/lib/utils"
-import { canFlip, lookFor, rankStyles, recentStyles, shapedFor, withNextSide } from "@/lib/flyer-style"
+import { canFlip, lookFor, pinnedStyle, rankStyles, recentStyles, shapedFor, withNextSide } from "@/lib/flyer-style"
 import { FlyerCanvas } from "@/components/post-wizard/flyer-canvas"
 import type { FlyerTemplate, GeneratedPostContent, Platform, PostType } from "@/lib/types"
 
@@ -28,6 +28,10 @@ interface StepFlyerSelectProps {
   isAutoPicked: boolean
   /** The look saved in Brand Voice, whose styles come first */
   brandLook?: string
+  /** The one template the brand always uses, or empty */
+  pin?: string
+  /** Missing until the brand is set up, because there is nowhere to keep the choice */
+  onPin?: (id: string) => Promise<void>
   customFlyerPreviewUrl: string | null
   logoUrl: string | null
   /** The brand colour saved in Brand Voice, or empty */
@@ -41,18 +45,22 @@ interface StepFlyerSelectProps {
 }
 
 // ─── The chosen style, on the user's own post ─────────────────────────────────
-function PickedStyle({ template, content, isAutoPicked, isSet, brandLook, logoUrl, onNext, onFlip }: {
+function PickedStyle({ template, content, isAutoPicked, isSet, brandLook, pin, logoUrl, onNext, onFlip, onPin }: {
   template: FlyerTemplate
   content: GeneratedPostContent
   isAutoPicked: boolean
   isSet: boolean
   brandLook?: string
+  pin?: string
   logoUrl: string | null
   onNext: () => void
   onFlip: () => void
+  onPin?: (id: string) => Promise<void>
 }) {
   const { flyers, mood } = content
   const look = lookFor(brandLook)
+  const [isPinning, setIsPinning] = useState(false)
+  const isPinned = template.id === pin
   const isOwnLook = look?.layouts.includes(template.layout)
   const shown = isSet ? flyers.slice(0, 3) : flyers.slice(0, 1)
   return (
@@ -76,10 +84,10 @@ function PickedStyle({ template, content, isAutoPicked, isSet, brandLook, logoUr
         <div className="flex flex-col gap-1">
           <div className="flex items-center gap-2">
             <p className="text-sm font-semibold">{template.name}</p>
-            {isAutoPicked && <Badge variant="secondary">Picked for you</Badge>}
+            {isPinned ? <Badge variant="secondary">Your only design</Badge> : isAutoPicked && <Badge variant="secondary">Picked for you</Badge>}
           </div>
           <p className="text-xs text-muted-foreground">
-            {isOwnLook ? `Part of your brand's "${look?.name}" look. ` : isAutoPicked && mood ? `This post should feel ${mood}. ` : ""}{template.description}.{template.hasImageSlot ? " You can add a photo next." : ""}
+            {isPinned ? "Every new flyer starts with this design. " : isOwnLook ? `Part of your brand's "${look?.name}" look. ` : isAutoPicked && mood ? `This post should feel ${mood}. ` : ""}{template.description}.{template.hasImageSlot ? " You can add a photo next." : ""}
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
@@ -91,6 +99,22 @@ function PickedStyle({ template, content, isAutoPicked, isSet, brandLook, logoUr
             <Button type="button" variant="outline" size="sm" onClick={onFlip}>
               <ArrowUpDown data-icon="inline-start" />
               Swap photo and text
+            </Button>
+          )}
+          {onPin && pinnedStyle(template.id) && (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={isPinning}
+              onClick={async () => {
+                setIsPinning(true)
+                await onPin(isPinned ? "" : template.id)
+                setIsPinning(false)
+              }}
+            >
+              {isPinned ? <PinOff data-icon="inline-start" /> : <Pin data-icon="inline-start" />}
+              {isPinned ? "Stop always using this" : "Always use this"}
             </Button>
           )}
         </div>
@@ -106,6 +130,8 @@ export function StepFlyerSelect({
   content,
   isAutoPicked,
   brandLook,
+  pin,
+  onPin,
   customFlyerPreviewUrl,
   logoUrl,
   brandColor,
@@ -118,8 +144,8 @@ export function StepFlyerSelect({
 }: StepFlyerSelectProps) {
   const [previewTemplate, setPreviewTemplate] = useState<FlyerTemplate | null>(null)
   // Best match first, and in the same order for as long as the step is open
-  const [ranked] = useState(() => rankStyles({ mood: content?.mood, kind: content?.strategy?.id, postType, look: brandLook, recent: recentStyles() })
-    .map((t) => shapedFor(withNextSide(t), platform, postType)))
+  const [ranked] = useState(() => rankStyles({ mood: content?.mood, kind: content?.strategy?.id, postType, look: brandLook, pin, recent: recentStyles() })
+    .map((t) => shapedFor(withNextSide(t, pin), platform, postType)))
 
   const handleFileChange = useCallback(
     (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -167,6 +193,8 @@ export function StepFlyerSelect({
           isAutoPicked={isAutoPicked}
           isSet={platform === "instagram" && postType === "carousel"}
           brandLook={brandLook}
+          pin={pin}
+          onPin={onPin}
           logoUrl={logoUrl}
           onFlip={() => onSelect({ ...selected, flipped: !selected.flipped })}
           onNext={() => onSelect(ranked[(ranked.findIndex((t) => t.id === selected.id) + 1) % ranked.length])}

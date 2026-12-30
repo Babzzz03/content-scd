@@ -18,6 +18,7 @@ interface ApiBrandVoice {
   brandColor?: string
   flyerLook?: string
   flyerFont?: string
+  flyerPin?: string
   voiceProfile?: {
     taglineSuggestion?: string
     aboutBrandSummary?: string
@@ -85,6 +86,7 @@ export function createEmptyBrandVoice(): BrandVoice {
     logoUrl: "",
     flyerLook: "",
     flyerFont: "",
+    flyerPin: "",
     createdAt: now,
     updatedAt: now,
   }
@@ -123,6 +125,7 @@ function mapApiBrandVoice(doc: ApiBrandVoice | null): BrandVoice {
     logoUrl: doc.logoUrl ?? "",
     flyerLook: doc.flyerLook ?? "",
     flyerFont: doc.flyerFont ?? "",
+    flyerPin: doc.flyerPin ?? "",
     createdAt: doc.createdAt ? new Date(doc.createdAt) : new Date(),
     updatedAt: doc.updatedAt ? new Date(doc.updatedAt) : new Date(),
   }
@@ -144,6 +147,7 @@ function toApiPayload(brand: Partial<BrandVoice>) {
     logoUrl: brand.logoUrl ?? "",
     flyerLook: brand.flyerLook ?? "",
     flyerFont: brand.flyerFont ?? "",
+    flyerPin: brand.flyerPin ?? "",
     voiceProfile: {
       personalityAdjectives: brand.personalityAdjectives ?? [],
       languageToUse: brand.languageToUse ?? [],
@@ -168,6 +172,11 @@ export const brandVoiceApi = {
       toApiPayload(brand)
     )
     return mapApiBrandVoice(res.data.brandVoice)
+  },
+
+  /** Sends only this one field, so nothing else in the brand is touched. */
+  pinFlyer: async (flyerPin: string) => {
+    await put("/brand-voice", { flyerPin })
   },
 
   /** Draft a brand voice from a website. Nothing is saved until save() is called. */

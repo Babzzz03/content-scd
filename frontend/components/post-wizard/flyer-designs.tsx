@@ -2,7 +2,7 @@
 
 import { useContext, type ComponentType, type CSSProperties, type ReactNode } from "react"
 import { Backdrop, Brand, FitText, FlyerBrandContext, FramedPhoto, Rings, Subtext, resolve, tagText, type LayoutProps, type SlidePage } from "@/components/post-wizard/flyer-layouts"
-import { AuraShapes, BauhausShapes, BentoShapes, CutoutShapes, GlassShapes, GridShapes, LuxeShapes, MinimalShapes, NeonShapes, PopShapes, RetroShapes, ScrapShapes, SoftShapes, SwissShapes, pressed, raised, type ShapesProps } from "@/components/post-wizard/flyer-shapes"
+import { AuraShapes, BauhausShapes, BentoShapes, CutoutShapes, GlassShapes, GridShapes, LuxeShapes, MinimalShapes, NeonShapes, PopSeams, PopShapes, RetroShapes, ScrapShapes, SoftShapes, SwissShapes, pressed, raised, type ShapesProps } from "@/components/post-wizard/flyer-shapes"
 import { FLYER_FONT } from "@/lib/flyer-fonts"
 import { INK, PAPER, alpha, legibleOn, mix, readableOn } from "@/lib/flyer-color"
 import { filledLines } from "@/lib/slide-designs"
@@ -430,7 +430,7 @@ function Compare(p: DesignProps) {
         <div style={{ position: "relative", display: "flex", alignItems: "stretch", gap: ".7em", ...s.shadow.rows }}>
           {column(p.design.left, plain, (s.card.color as string | undefined) ?? colors.ink)}
           {colors.block === plain ? column(p.design.right, INK, PAPER) : column(p.design.right, colors.block, colors.onBlock)}
-          <span style={{ position: "absolute", left: "50%", top: "1.05em", width: "2.3em", height: "2.3em", marginLeft: "-1.15em", borderRadius: "50%", background: colors.ink, color: colors.bg, display: "flex", alignItems: "center", justifyContent: "center", fontSize: ".78em", fontWeight: 800, boxShadow: `0 0 0 .3em ${colors.bg}` }}>vs</span>
+          <span style={{ position: "absolute", left: "50%", top: "1.2em", width: "2em", height: "2em", marginLeft: "-1em", borderRadius: "50%", background: colors.ink, color: colors.bg, display: "flex", alignItems: "center", justifyContent: "center", fontSize: ".78em", fontWeight: 800, boxShadow: `0 0 0 .2em ${colors.bg}` }}>vs</span>
         </div>
       </FitText>
     </Frame>
@@ -465,6 +465,7 @@ function Myth(p: DesignProps) {
         <polygon points={`0,${top + slope} ${w},${top - slope} ${w},${h} 0,${h}`} fill={fact.bg} />
         {s.theme.isOutlined && <line x1={0} y1={top + slope} x2={w} y2={top - slope} stroke={INK} strokeWidth={5} />}
       </svg>
+      {s.theme.Shapes === PopShapes && <PopSeams w={w} h={h} accent={accent} page={page} />}
       <div style={{ position: "absolute", left: PAD, right: PAD, top: PAD + safe, height: HEADER, display: "flex", alignItems: "center", justifyContent: "space-between" }}>
         {tag ? <span style={{ ...tagText, color: PAPER, border: `2px solid ${alpha(PAPER, 0.34)}`, borderRadius: 100, padding: "9px 15px", ...s.theme.tag?.(colors) }}>{tag}</span> : <span />}
         <Brand logoUrl={p.logoUrl} hidden={p.hideLogo} color={PAPER} size={16} />

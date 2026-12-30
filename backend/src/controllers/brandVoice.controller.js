@@ -44,11 +44,14 @@ const saveBrandVoice = async (req, res) => {
     update.brandColor = brandColor.toLowerCase()
   }
 
-  const { flyerLook, flyerFont } = req.body
+  const { flyerLook, flyerFont, flyerPin } = req.body
+  // The templates live in the website, which falls back to the look if one is ever removed
+  if (flyerPin && !/^flyer-[a-z-]{2,30}$/.test(flyerPin)) return badRequest(res, 'Pick one of the flyer designs')
   if (flyerLook && !FLYER_LOOKS.includes(flyerLook)) return badRequest(res, 'Pick one of the flyer looks')
   if (flyerFont && !FLYER_FONTS.includes(flyerFont)) return badRequest(res, 'Pick one of the flyer fonts')
   if (flyerLook !== undefined) update.flyerLook = flyerLook
   if (flyerFont !== undefined) update.flyerFont = flyerFont
+  if (flyerPin !== undefined) update.flyerPin = flyerPin
 
   // A new logo arrives as image data, and clearing it as an empty string. Any
   // other address is ignored: only our own copy may be stored.

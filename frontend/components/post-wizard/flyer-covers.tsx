@@ -2,7 +2,7 @@
 
 import type { ComponentType, CSSProperties, ReactNode } from "react"
 import { Backdrop, Brand, FitText, FramedPhoto, PHOTO_LAYOUTS, Subtext, resolve, tagText, type LayoutProps } from "@/components/post-wizard/flyer-layouts"
-import { AuraShapes, BauhausTiles, Corners, GlassShapes, GridShapes, MinimalShapes, NeonShapes, Pane, RetroStripes, ScrapShapes, SeamDot, SoftShapes, Starburst, Tape, raised, retroBands, tube } from "@/components/post-wizard/flyer-shapes"
+import { AuraShapes, BauhausTiles, Corners, GlassShapes, GridShapes, MinimalShapes, NeonShapes, Pane, PopSeams, RetroStripes, ScrapShapes, SeamDot, SoftShapes, Starburst, Tape, raised, retroBands, tube } from "@/components/post-wizard/flyer-shapes"
 import { FLYER_FONT } from "@/lib/flyer-fonts"
 import { usePhotoInfo } from "@/lib/flyer-photo"
 import { INK, PAPER, alpha, legibleOn, mix, readableOn, shiftHue } from "@/lib/flyer-color"
@@ -169,6 +169,7 @@ function Pop(p: LayoutProps) {
           <Subtext color="#33353a" size={17}>{sub}</Subtext>
         </div>
       </Stack>
+      <PopSeams w={w} h={h} accent={accent} page={p.page} />
     </div>
   )
 }

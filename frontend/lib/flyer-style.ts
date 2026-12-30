@@ -41,6 +41,11 @@ export const lookFor = (id?: string) => FLYER_LOOKS.find((look) => look.id === i
 export const stylesIn = (look: FlyerLook) =>
   look.layouts.flatMap((layout) => FLYER_TEMPLATES.find((t) => t.layout === layout) ?? [])
 
+/** Any design can be the brand's only one, except the one made for stories alone. */
+export const PINNABLE = FLYER_TEMPLATES.filter((t) => t.layout !== "story")
+
+export const pinnedStyle = (id?: string) => PINNABLE.find((t) => t.id === id)
+
 // ─── Picking a style ──────────────────────────────────────────────────────────
 
 /** Styles that suit a kind of post, whatever the brand feels like. */
@@ -79,17 +84,21 @@ export interface StyleRequest {
   recent?: string[]
   /** The look saved for the brand. Its styles always come first. */
   look?: string
+  /** The one template the brand always uses */
+  pin?: string
 }
 
 /**
  * Every style, best match first. How the post should feel matters most. A style
  * used on the last posts steps back, so a feed does not become one template.
  */
-export function rankStyles({ mood, kind, postType, recent = [], look }: StyleRequest): FlyerTemplate[] {
+export function rankStyles({ mood, kind, postType, recent = [], look, pin }: StyleRequest): FlyerTemplate[] {
   const isTall = postType === "story"
   const isSet = postType === "carousel" || postType === "thread"
   const family = lookFor(look)?.layouts ?? []
+  const only = pinnedStyle(pin)?.id
   const score = (t: FlyerTemplate) => {
+    if (t.id === only) return 100
     let points = 0
     // More than everything below together, so a brand never leaves its own look by accident
     if (family.includes(t.layout)) points += 20
@@ -110,10 +119,11 @@ export function rankStyles({ mood, kind, postType, recent = [], look }: StyleReq
 /** A text post on LinkedIn stays text. Everything else gets a picture. */
 export const wantsFlyer = (postType: PostType | null) => postType !== null && postType !== "text"
 
-export const pickStyle = (platform: Platform, postType: PostType | null, content: Pick<GeneratedPostContent, "mood" | "strategy">, look?: string) =>
-  wantsFlyer(postType)
-    ? shapedFor(withNextSide(rankStyles({ mood: content.mood, kind: content.strategy?.id, postType, look, recent: recentStyles() })[0]), platform, postType)
-    : null
+export const pickStyle = (platform: Platform, postType: PostType | null, content: Pick<GeneratedPostContent, "mood" | "strategy">, brand: Pick<StyleRequest, "look" | "pin"> = {}) => {
+  if (!wantsFlyer(postType)) return null
+  const [best] = rankStyles({ mood: content.mood, kind: content.strategy?.id, postType, ...brand, recent: recentStyles() })
+  return shapedFor(withNextSide(best, brand.pin), platform, postType)
+}
 
 // ─── What was used lately ─────────────────────────────────────────────────────
 
@@ -129,9 +139,12 @@ const lastSides = (): Record<string, boolean> => {
   }
 }
 
-/** The other arrangement from the last time this style was posted. */
-export const withNextSide = (template: FlyerTemplate): FlyerTemplate =>
-  canFlip(template) ? { ...template, flipped: lastSides()[template.id] === false } : template
+/**
+ * The other arrangement from the last time this style was posted. A brand that
+ * asked for one design gets the same one every time.
+ */
+export const withNextSide = (template: FlyerTemplate, pin?: string): FlyerTemplate =>
+  canFlip(template) && template.id !== pin ? { ...template, flipped: lastSides()[template.id] === false } : template
 
 export const recentStyles = (): string[] => {
   try {

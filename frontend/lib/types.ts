@@ -263,6 +263,7 @@ export interface BrandVoice {
   primaryColor?: string // #rrggbb, used on every flyer
   logoUrl?: string      // our stored copy, or image data that is not saved yet
   flyerLook?: string    // id from FLYER_LOOKS, or empty to match each post by mood
+  flyerPin?: string     // id of the one template every flyer uses, or empty to vary within the look
   flyerFont?: string    // id from FLYER_FONTS, or empty for each style's own font
   createdAt: Date
   updatedAt: Date
@@ -321,6 +322,11 @@ export interface ConnectedAccount {
   connectedAt?: Date
   sessionCookie?: string
   accountId?: string  // backend _id, used for disconnect/update calls
+  /** Connected by signing in on the platform, so posts go out the official way */
+  isDirect?: boolean
+  needsReconnect?: boolean
+  /** The account holding a session cookie. Comments and lead messages need one */
+  cookieAccountId?: string
 }
 
 // ─── Marketing Strategy ───────────────────────────────────────────────────────

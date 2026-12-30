@@ -21,6 +21,7 @@ const brandVoiceSchema = new mongoose.Schema(
     logoPublicId: { type: String },
     brandColor: { type: String },   // #rrggbb
     flyerLook: { type: String },    // one of FLYER_LOOKS, or empty to match each post by mood
+    flyerPin: { type: String },     // id of the one template every flyer uses, or empty to vary within the look
     flyerFont: { type: String },    // one of FLYER_FONTS, or empty for each style's own font
 
     // AI-generated brand voice profile

@@ -22,6 +22,7 @@ import { CrossPostPanel } from "./cross-post-panel"
 import { ScheduleDatePicker } from "./schedule-date-picker"
 import { generatePostContent } from "@/lib/ai-mock"
 import { ApiError } from "@/lib/api/client"
+import { brandVoiceApi } from "@/lib/api/brand-voice"
 import { useBrandVoice } from "@/hooks/use-brand-voice"
 import { useCrossPosts } from "@/hooks/use-cross-posts"
 import { useImageData } from "@/hooks/use-image-data"
@@ -134,8 +135,22 @@ export function PostWizard({ platform, open, onClose, prefill }: PostWizardProps
   const { brandVoice, hasBrandVoice } = useBrandVoice()
   // Writing a post takes seconds, and on a slow connection the brand can arrive
   // in that time. The pick has to use the brand as it is then, not at the click.
-  const brandLook = useRef(brandVoice.flyerLook)
-  useEffect(() => { brandLook.current = brandVoice.flyerLook }, [brandVoice.flyerLook])
+  const [newPin, setNewPin] = useState<string | null>(null)
+  const flyerPin = newPin ?? brandVoice.flyerPin
+  const brandStyle = useRef({ look: brandVoice.flyerLook, pin: flyerPin })
+  useEffect(() => { brandStyle.current = { look: brandVoice.flyerLook, pin: flyerPin } }, [brandVoice.flyerLook, flyerPin])
+
+  const handlePin = async (id: string) => {
+    try {
+      await brandVoiceApi.pinFlyer(id)
+      setNewPin(id)
+      toast.success(id ? "Every new flyer will use this design" : "Flyers will vary again", {
+        description: id ? "You can change this here or in Brand Voice." : undefined,
+      })
+    } catch (err: unknown) {
+      toast.error(err instanceof Error ? err.message : "That could not be saved. Please try again.")
+    }
+  }
   // Build initial state considering prefill
   const buildInitialState = (): PostWizardState => {
     if (!prefill) return INITIAL_STATE(platform)
@@ -206,7 +221,7 @@ export function PostWizard({ platform, open, onClose, prefill }: PostWizardProps
     setIsGenerating(true)
     generatePostContent(currentState, activeProvider?.id ?? null)
       .then((generated) => {
-        updateState({ generatedContent: generated, selectedFlyer: pickStyle(currentState.platform, currentState.postType, generated, brandLook.current), step: "preview" })
+        updateState({ generatedContent: generated, selectedFlyer: pickStyle(currentState.platform, currentState.postType, generated, brandStyle.current), step: "preview" })
         markStepComplete("ai-input")
         markStepComplete("flyer-select")
         markStepComplete("image-upload")
@@ -244,7 +259,7 @@ export function PostWizard({ platform, open, onClose, prefill }: PostWizardProps
           generatedContent: generated,
           step: "flyer-select",
           // A new post gets a new pick, unless the user has already chosen for themselves
-          ...(!state.stylePicked && { selectedFlyer: pickStyle(state.platform, state.postType, generated, brandLook.current) }),
+          ...(!state.stylePicked && { selectedFlyer: pickStyle(state.platform, state.postType, generated, brandStyle.current) }),
         })
         crossPosts.reset()
         setFinished([])
@@ -603,6 +618,8 @@ export function PostWizard({ platform, open, onClose, prefill }: PostWizardProps
               content={state.generatedContent}
               isAutoPicked={!state.stylePicked}
               brandLook={brandVoice.flyerLook}
+              pin={flyerPin}
+              onPin={hasBrandVoice ? handlePin : undefined}
               onSelect={(flyer) => updateState({
                 selectedFlyer: flyer,
                 stylePicked: true,

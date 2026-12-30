@@ -1,6 +1,7 @@
 const path = require('path')
 const Agenda = require('agenda')
 const logger = require('../utils/logger')
+require('./jobSafety')
 
 /**
  * Browser jobs launch real Chromium through Playwright and need 400 to 600 MB.
@@ -404,6 +405,9 @@ const initAgenda = async () => {
       logger.warn('Could not remove finished job', { name: job.attrs.name, code: err.code, err: err.message })
     })
   })
+
+  // Without a listener, Node treats an "error" event as fatal
+  agenda.on('error', (err) => logger.error('Job queue error', { err: err.message }))
 
   agenda.on('fail', (err, job) => {
     logger.error(`Job failed: ${job.attrs.name}`, { err: err.message, jobId: job.attrs._id })

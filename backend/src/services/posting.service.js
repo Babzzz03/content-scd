@@ -12,8 +12,8 @@
 const fs   = require('fs')
 const os   = require('os')
 const path = require('path')
-const https = require('https')
-const http  = require('http')
+const { Readable } = require('stream')
+const { pipeline } = require('stream/promises')
 
 const Post            = require('../models/Post')
 const PlatformAccount = require('../models/PlatformAccount')
@@ -24,49 +24,48 @@ const { AUTOMATION }  = require('../config/constants')
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
+const DOWNLOAD_TRIES = 3
+
 /** Download a URL to a temp file. Returns the local path. */
-const downloadToTemp = (url) =>
-  new Promise((resolve, reject) => {
-    const ext  = (url.split('?')[0].match(/\.(\w+)$/) || [, 'jpg'])[1]
-    const dest = path.join(os.tmpdir(), `pf_media_${Date.now()}_${Math.random().toString(36).slice(2)}.${ext}`)
-    const file = fs.createWriteStream(dest)
-    const get  = url.startsWith('https') ? https.get : http.get
+const downloadToTemp = async (url, { retryDelay = 2000 } = {}) => {
+  const ext  = (url.split('?')[0].match(/\.(\w+)$/) || [, 'jpg'])[1]
+  const dest = path.join(os.tmpdir(), `pf_media_${Date.now()}_${Math.random().toString(36).slice(2)}.${ext}`)
 
-    get(url, (res) => {
-      if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
-        file.close()
-        fs.unlink(dest, () => {})
-        return downloadToTemp(res.headers.location).then(resolve).catch(reject)
-      }
-      res.pipe(file)
-      file.on('finish', () => file.close(() => resolve(dest)))
-    }).on('error', (err) => {
-      fs.unlink(dest, () => {})
-      reject(err)
-    })
-  })
-
-/** Download all URLs (skips already-local paths). Returns temp paths + cleanup fn. */
-const resolveMediaUrls = async (urls) => {
-  if (!urls || urls.length === 0) return { localPaths: [], cleanup: () => {} }
-
-  const tempFiles = []
-  const localPaths = await Promise.all(
-    urls.map(async (u) => {
-      if (!u.startsWith('http://') && !u.startsWith('https://')) return u  // already local
-      const local = await downloadToTemp(u)
-      tempFiles.push(local)
-      return local
-    })
-  )
-
-  const cleanup = () => {
-    for (const f of tempFiles) {
-      try { fs.unlinkSync(f) } catch { /* ignore */ }
+  // Nothing has been posted yet at this point, so trying again is always safe
+  for (let attempt = 1; ; attempt++) {
+    try {
+      const res = await fetch(url, { signal: AbortSignal.timeout(60_000) })
+      if (!res.ok) throw new Error(`status ${res.status}`)
+      await pipeline(Readable.fromWeb(res.body), fs.createWriteStream(dest))
+      return dest
+    } catch (err) {
+      await fs.promises.rm(dest, { force: true })
+      const reason = err.cause?.code || err.message
+      if (attempt >= DOWNLOAD_TRIES) throw new Error(`Could not download the post's media: ${reason}`)
+      logger.warn('Media download failed, trying again', { attempt, reason })
+      await new Promise((resolve) => setTimeout(resolve, retryDelay * attempt))
     }
   }
+}
 
-  return { localPaths, cleanup }
+/** Download all URLs (skips already-local paths). Returns temp paths + cleanup fn. */
+const resolveMediaUrls = async (urls = [], options) => {
+  const isRemote = (u) => /^https?:\/\//.test(u)
+  // Wait for every download, even after one fails, so no temp file is left behind
+  const results = await Promise.allSettled(urls.map((u) => (isRemote(u) ? downloadToTemp(u, options) : u)))
+
+  const cleanup = () => {
+    results.forEach((r, i) => {
+      if (r.status === 'fulfilled' && isRemote(urls[i])) fs.rmSync(r.value, { force: true })
+    })
+  }
+
+  const failed = results.find((r) => r.status === 'rejected')
+  if (failed) {
+    cleanup()
+    throw failed.reason
+  }
+  return { localPaths: results.map((r) => r.value), cleanup }
 }
 
 // ─── Main publish ─────────────────────────────────────────────────────────────
@@ -102,7 +101,16 @@ const publishPost = async (postId) => {
   const sessionsDir = path.resolve(process.env.SESSIONS_DIR || './automation/sessions')
 
   // Download Cloudinary media to temp files so Playwright can setInputFiles()
-  const { localPaths: mediaUrls, cleanup } = await resolveMediaUrls(post.mediaUrls || [])
+  let media
+  try {
+    media = await resolveMediaUrls(post.mediaUrls || [])
+  } catch (err) {
+    // Left as "publishing", the post would be stuck: every retry skips that status
+    post.status = 'scheduled'
+    await post.save()
+    throw err
+  }
+  const { localPaths: mediaUrls, cleanup } = media
 
   const payload = {
     platform:    post.platform,
@@ -159,4 +167,4 @@ const markFailed = async (post, reason) => {
   logger.error('Post permanently failed', { postId: post._id, reason })
 }
 
-module.exports = { publishPost }
+module.exports = { publishPost, resolveMediaUrls }

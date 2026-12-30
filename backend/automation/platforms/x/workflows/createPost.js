@@ -164,14 +164,19 @@ const createPost = async (page, human, { content, hashtags = [], mediaUrls = [],
       if (isThread && mediaUrls.length >= threadParts.length && mediaUrls[i]) {
         const fileInputs = page.locator(sel.mediaUploadButton)
         const inputCount = await fileInputs.count()
-        if (inputCount > i) {
-          await fileInputs.nth(i).setInputFiles(path.resolve(mediaUrls[i]))
+        if (inputCount > 0) {
+          // X may show one toolbar per tweet or a single one that follows the
+          // focused tweet. This tweet was focused just above, so the last fits both.
+          const fileInput = inputCount > i ? fileInputs.nth(i) : fileInputs.last()
+          await fileInput.setInputFiles(path.resolve(mediaUrls[i]))
           await sleep(randInt(2000, 3500))
           // Re-focus the compose area after file picker — prevents text going to search bar
           await newBox.click({ force: true })
           await newBox.focus()
           await sleep(400)
           logger.debug(`X thread: image attached to slot ${i}`)
+        } else {
+          logger.warn(`X thread: no upload button found for tweet ${i + 1}, posting it without its image`)
         }
       }
 

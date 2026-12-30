@@ -234,26 +234,31 @@ const createPost = async (page, human, { content, hashtags = [], mediaUrls = [] 
     logger.info(`Instagram: all ${mediaPaths.length} images loaded via filechooser`)
   }
 
-  // ── Step 5: Crop — set 1:1 ratio then click Next ─────────────────────────
-  logger.info('Instagram: crop step — selecting 1:1 ratio')
+  // ── Step 5: Crop — keep the picture's own shape, then click Next ─────────
+  // Instagram starts on a square, which cuts the top and bottom off our 4:5 flyers.
+  logger.info('Instagram: crop step, keeping the original shape')
   await page.waitForSelector(sel.nextButton, { timeout: 20000 })
   await sleep(randInt(800, 1200))
 
-  // Open the aspect-ratio picker and select 1:1 square
-  // Button text confirmed from DOM probe: "Select Crop" / ratio option text: "1:1Crop square icon"
+  const cropBtn = page.locator('button:has-text("Select Crop"), div[role="button"]:has-text("Select Crop")').first()
+  let shape = null
   try {
-    const cropBtn = page.locator('button:has-text("Select Crop"), div[role="button"]:has-text("Select Crop")').first()
-    if (await cropBtn.isVisible({ timeout: 3000 })) {
-      await cropBtn.click()
-      await sleep(800)
-      const ratio1x1 = page.locator('div, button').filter({ hasText: /^1:1/ }).first()
-      if (await ratio1x1.isVisible({ timeout: 2000 })) {
-        await ratio1x1.click()
-        logger.info('Instagram: set 1:1 crop ratio')
-        await sleep(600)
-      }
+    await cropBtn.waitFor({ state: 'visible', timeout: 5000 })
+    await cropBtn.click()
+    // getByText finds the option itself. A div filter would also match the menu
+    // around it, and clicking the middle of the menu picks the wrong shape.
+    for (const option of ['Original', '4:5']) {
+      const choice = page.getByText(option, { exact: true }).last()
+      const visible = await choice.waitFor({ state: 'visible', timeout: 3000 }).then(() => true, () => false)
+      if (!visible) continue
+      await choice.click()
+      shape = option
+      await sleep(600)
+      break
     }
-  } catch { /* crop picker not present — leave as-is */ }
+  } catch { /* handled by the warning below */ }
+  if (shape) logger.info(`Instagram: crop set to ${shape}`)
+  else logger.warn('Instagram: crop menu not found, tall pictures may be cut to a square')
 
   await clickFirstVisible(page, [sel.nextButton])
   await sleep(randInt(1500, 2500))

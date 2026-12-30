@@ -1,6 +1,7 @@
 "use client"
 
 import { useCallback, useState } from "react"
+import Link from "next/link"
 import { Check, Upload, X, ImageIcon, Maximize2 } from "lucide-react"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -10,6 +11,8 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog"
+import { Label } from "@/components/ui/label"
+import { Switch } from "@/components/ui/switch"
 import { cn } from "@/lib/utils"
 import { FLYER_TEMPLATES } from "@/lib/dummy-data"
 import { FlyerCanvas } from "@/components/post-wizard/flyer-canvas"
@@ -26,6 +29,11 @@ interface StepFlyerSelectProps {
   postType: PostType | null
   selected: FlyerTemplate | null
   customFlyerPreviewUrl: string | null
+  logoUrl: string | null
+  /** The brand colour saved in Brand Voice, or empty */
+  brandColor: string
+  usesBrandColors: boolean
+  onUseBrandColors: (on: boolean) => void
   onSelect: (template: FlyerTemplate) => void
   onUploadCustomFlyer: (file: File, url: string) => void
   onClearCustomFlyer: () => void
@@ -37,6 +45,10 @@ export function StepFlyerSelect({
   postType,
   selected,
   customFlyerPreviewUrl,
+  logoUrl,
+  brandColor,
+  usesBrandColors,
+  onUseBrandColors,
   onSelect,
   onUploadCustomFlyer,
   onClearCustomFlyer,
@@ -160,6 +172,20 @@ export function StepFlyerSelect({
         <div className="flex-1 h-px bg-border" />
       </div>
 
+      {brandColor ? (
+        <div className="flex items-center justify-between gap-3 rounded-lg border px-3 py-2.5">
+          <Label htmlFor="use-brand-colors" className="flex items-center gap-2.5 text-sm">
+            <span className="size-5 rounded-full border" style={{ background: brandColor }} />
+            Use my brand colour
+          </Label>
+          <Switch id="use-brand-colors" checked={usesBrandColors} onCheckedChange={onUseBrandColors} />
+        </div>
+      ) : (
+        <p className="text-xs text-muted-foreground">
+          Add your logo and colour in <Link href="/brand-voice" className="font-medium text-foreground underline underline-offset-2">Brand Voice</Link> and every flyer will use them.
+        </p>
+      )}
+
       {/* ── Premade templates — full-preview grid with sample photos ─── */}
       <div className="grid grid-cols-2 gap-3">
         {FLYER_TEMPLATES.map((template) => {
@@ -183,7 +209,7 @@ export function StepFlyerSelect({
               )}
             >
               {/* Full flyer preview — no height clip, shows true aspect ratio */}
-              <FlyerCanvas template={effective} previewMode />
+              <FlyerCanvas template={effective} logoUrl={logoUrl} previewMode />
 
               {/* Hover overlay */}
               <div className="absolute inset-0 bg-black/0 group-hover:bg-black/25 transition-all" />
@@ -235,6 +261,7 @@ export function StepFlyerSelect({
           <>
             <FlyerCanvas
               template={previewTemplate}
+              logoUrl={logoUrl}
               previewMode
               className="rounded-xl overflow-hidden shadow-lg w-full"
             />

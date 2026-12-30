@@ -27,6 +27,7 @@ import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/com
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { analyzeBrandVoice } from "@/lib/ai-mock"
 import { TagListEditor } from "@/components/brand-voice/tag-list-editor"
+import { BrandLookCard } from "@/components/brand-voice/brand-look-card"
 import { WebsiteAutofill } from "@/components/brand-voice/website-autofill"
 import { brandVoiceApi, createEmptyBrandVoice, type WebsiteBrandDraft } from "@/lib/api/brand-voice"
 import type { BrandVoice, ContentTone } from "@/lib/types"
@@ -61,12 +62,14 @@ const FIELD_LABELS: Partial<Record<keyof BrandVoice, string>> = {
   emojiGuideline: "Emoji guideline",
   hashtagStrategy: "Hashtag strategy",
   platformNotes: "Platform notes",
+  logoUrl: "Logo",
+  primaryColor: "Colour",
 }
 
 // These share one card header, so "Revert" alone would not say what it reverts
 const PROFILE_FIELDS: (keyof BrandVoice)[] = [
   "contentPillars", "personalityAdjectives", "languageToUse", "languageToAvoid",
-  "emojiGuideline", "hashtagStrategy", "platformNotes",
+  "emojiGuideline", "hashtagStrategy", "platformNotes", "logoUrl", "primaryColor",
 ]
 
 // Style is always the AI's opinion. A wrong guess about these would mislead customers.
@@ -86,6 +89,7 @@ export default function BrandVoicePage() {
   const [isSaving, setIsSaving] = useState(false)
   const [newKeyMessage, setNewKeyMessage] = useState("")
   const [newCompetitor, setNewCompetitor] = useState("")
+  const [siteColors, setSiteColors] = useState<string[]>([])
   const [fieldsToCheck, setFieldsToCheck] = useState<(keyof BrandVoice)[]>([])
 
   useEffect(() => {
@@ -170,8 +174,9 @@ export default function BrandVoicePage() {
     updateBrand(Object.fromEntries(fields.map((f) => [f, suggestions[f]])))
   }
 
-  const handleWebsiteFilled = ({ brand: draft, inferred }: WebsiteBrandDraft) => {
+  const handleWebsiteFilled = ({ brand: draft, inferred, colors }: WebsiteBrandDraft) => {
     applySuggestions(draft)
+    setSiteColors(colors)
     setFieldsToCheck(inferred.filter((field) => FACT_FIELDS.includes(field)))
     setIsEditing(true)
     toast.success("Your brand voice is filled in", {
@@ -401,6 +406,15 @@ export default function BrandVoicePage() {
                 </div>
               </CardContent>
             </Card>
+
+            <BrandLookCard
+              logoUrl={brand.logoUrl ?? ""}
+              color={brand.primaryColor ?? ""}
+              suggestions={siteColors}
+              isEditing={isEditing}
+              onChange={updateBrand}
+              actions={<><RevertButton field="logoUrl" /><RevertButton field="primaryColor" /></>}
+            />
 
             {/* Brand description */}
             <Card>

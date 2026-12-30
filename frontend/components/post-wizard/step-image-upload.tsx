@@ -231,7 +231,7 @@ export function StepImageUpload({
             <div>
               <p className="text-sm font-medium">Different photos for other slides (optional)</p>
               <p className="text-xs text-muted-foreground mt-0.5">
-                Your carousel has {slideCount} slides. Extra photos go on slides 2, 3 and so on. Slides without their own photo use the main one.
+                Your carousel has {slideCount} slides. Extra photos go on slides 2, 3 and so on. Slides without a photo use a design in your colours.
               </p>
             </div>
 

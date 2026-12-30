@@ -16,6 +16,11 @@ const brandVoiceSchema = new mongoose.Schema(
     sampleContent: { type: String, trim: true },  // user-pasted example posts
     styleNotes: { type: String, trim: true },
 
+    // How flyers look
+    logoUrl: { type: String, trim: true },
+    logoPublicId: { type: String },
+    brandColor: { type: String },   // #rrggbb
+
     // AI-generated brand voice profile
     voiceProfile: {
       taglineSuggestion: { type: String },

@@ -9,11 +9,16 @@ import type { FlyerLayout, FlyerTemplate } from "@/lib/types"
 // tree, so nothing here may depend on Tailwind, theme variables or dark mode.
 // Sizes are in base pixels (540 wide) and export at 2x.
 
-/**
- * The customer's own brand name, printed when they have not uploaded a logo.
- * Empty prints nothing: our name must never appear on a customer's flyer.
- */
-export const FlyerBrandContext = createContext("")
+export interface FlyerBrand {
+  /** Printed when there is no logo. Empty prints nothing: our name must never appear on a customer's flyer. */
+  name: string
+  /** Replaces the template's accent. Empty keeps the template's own. */
+  color: string
+  /** Shown on a closing slide, like "creedpay.co" */
+  website: string
+}
+
+export const FlyerBrandContext = createContext<FlyerBrand>({ name: "", color: "", website: "" })
 
 export interface LayoutProps {
   w: number
@@ -36,7 +41,7 @@ export interface LayoutProps {
 const fill: CSSProperties = { position: "absolute", inset: 0 }
 
 // ─── Shared helpers ───────────────────────────────────────────────────────────
-function resolve(p: LayoutProps) {
+export function resolve(p: LayoutProps) {
   const accent = p.accentColor ?? p.template.accentColor
   const tall = p.h > p.w * 1.5
   return {
@@ -53,7 +58,7 @@ function resolve(p: LayoutProps) {
   }
 }
 
-const LINKING_WORDS = /^(a|an|the|and|or|but|of|to|in|on|at|for|from|with|by|is|are|your|my|our|their|too|not|no|vs)$/i
+const LINKING_WORDS = /^(a|an|the|and|or|but|of|to|in|on|at|for|from|with|by|is|are|your|my|our|their|too|not|no|vs|that|which|who|when|if|it|this|these|you|we|before|after|without|until|while|because|so|than|as|how|what|why)$/i
 
 function splitText(text: string): [string, string] {
   const words = text.split(/\s+/)
@@ -69,7 +74,7 @@ function splitText(text: string): [string, string] {
  * range from two words to a paragraph, so no fixed size works.
  * Writes to the DOM node directly so the export clone inherits the result.
  */
-function FitText({ maxH, max, min = 16, style, children }: { maxH: number; max: number; min?: number; style?: CSSProperties; children: ReactNode }) {
+export function FitText({ maxH, max, min = 16, style, children }: { maxH: number; max: number; min?: number; style?: CSSProperties; children: ReactNode }) {
   const ref = useRef<HTMLDivElement>(null)
 
   useLayoutEffect(() => {
@@ -112,7 +117,7 @@ function FitText({ maxH, max, min = 16, style, children }: { maxH: number; max: 
   )
 }
 
-function Subtext({ children, color, size = 17, style }: { children: string; color: string; size?: number; style?: CSSProperties }) {
+export function Subtext({ children, color, size = 17, style }: { children: string; color: string; size?: number; style?: CSSProperties }) {
   if (!children) return null
   return (
     <div style={{
@@ -124,15 +129,17 @@ function Subtext({ children, color, size = 17, style }: { children: string; colo
   )
 }
 
-const tagText: CSSProperties = {
+export const tagText: CSSProperties = {
   fontFamily: FLYER_FONT.sans, fontSize: 13, fontWeight: 800, lineHeight: 1, letterSpacing: ".08em",
   textTransform: "uppercase", whiteSpace: "nowrap",
 }
 
 // White logos vanish on a white chip and dark ones on a dark chip, so look at
-// the artwork itself before choosing what to put behind it.
-function useLogoIsLight(url?: string | null) {
-  const [light, setLight] = useState(false)
+// the artwork itself before choosing what to put behind it. A logo saved with a
+// background gets a chip of that colour, or it sits there like a sticker. A square logo is
+// usually a symbol without the name, which few people would recognise alone.
+function useLogoInfo(url?: string | null) {
+  const [info, setInfo] = useState({ chip: PAPER, square: false })
   useEffect(() => {
     if (!url) return
     let cancelled = false
@@ -143,9 +150,17 @@ function useLogoIsLight(url?: string | null) {
       canvas.width = canvas.height = size
       const ctx = canvas.getContext("2d")
       if (!ctx || cancelled) return
+      const square = img.naturalWidth < img.naturalHeight * 1.4
       ctx.drawImage(img, 0, 0, size, size)
       try {
         const { data } = ctx.getImageData(0, 0, size, size)
+        const corners = [0, size - 1, size * (size - 1), size * size - 1].map((n) => [...data.slice(n * 4, n * 4 + 4)])
+        const isFilled = corners.every((c) => c[3] > 250 && c.every((v, i) => Math.abs(v - corners[0][i]) < 14))
+        if (isFilled) {
+          const hex = corners[0].slice(0, 3).map((v) => v.toString(16).padStart(2, "0")).join("")
+          setInfo({ square, chip: `#${hex}` })
+          return
+        }
         let sum = 0
         let weight = 0
         for (let i = 0; i < data.length; i += 4) {
@@ -153,36 +168,38 @@ function useLogoIsLight(url?: string | null) {
           sum += (0.2126 * data[i] + 0.7152 * data[i + 1] + 0.0722 * data[i + 2]) * a
           weight += a
         }
-        setLight(weight > 0 && sum / weight > 190)
+        setInfo({ square, chip: weight > 0 && sum / weight > 190 ? INK : PAPER })
       } catch {
         // Cross-origin image: pixels are unreadable, keep the white chip.
+        setInfo({ square, chip: PAPER })
       }
     }
     img.src = url
     return () => { cancelled = true }
   }, [url])
-  return light
+  return info
 }
 
-function Brand({ logoUrl, hidden, color, size = 15 }: { logoUrl?: string | null; hidden?: boolean; color: string; size?: number }) {
-  const logoIsLight = useLogoIsLight(logoUrl)
-  const brandName = useContext(FlyerBrandContext)
-  if (hidden || (!logoUrl && !brandName)) return null
-  if (logoUrl) {
-    return (
-      <div style={{ display: "flex", alignItems: "center", flexShrink: 0, background: logoIsLight ? INK : PAPER, borderRadius: 8, padding: "6px 10px" }}>
-        <img src={logoUrl} alt="" style={{ height: 24, maxWidth: 104, width: "auto", objectFit: "contain", display: "block" }} />
-      </div>
-    )
-  }
-  return (
-    <span style={{ color, fontFamily: FLYER_FONT.sans, fontSize: size, fontWeight: 800, letterSpacing: "-.01em", lineHeight: 1, flexShrink: 0, whiteSpace: "nowrap", maxWidth: 180, overflow: "hidden", textOverflow: "ellipsis", paddingBlock: 2 }}>
-      {brandName}
+export function Brand({ logoUrl, hidden, color, size = 15 }: { logoUrl?: string | null; hidden?: boolean; color: string; size?: number }) {
+  const logo = useLogoInfo(logoUrl)
+  const { name } = useContext(FlyerBrandContext)
+  if (hidden || (!logoUrl && !name)) return null
+  const label = (labelColor: string) => (
+    <span style={{ color: labelColor, fontFamily: FLYER_FONT.sans, fontSize: size, fontWeight: 800, letterSpacing: "-.01em", lineHeight: 1, flexShrink: 0, whiteSpace: "nowrap", maxWidth: size * 12, overflow: "hidden", textOverflow: "ellipsis", paddingBlock: 2 }}>
+      {name}
     </span>
+  )
+  if (!logoUrl) return label(color)
+  const unit = size / 15
+  return (
+    <div style={{ display: "flex", alignItems: "center", gap: 7 * unit, flexShrink: 0, background: logo.chip, borderRadius: 9 * unit, padding: `${6 * unit}px ${10 * unit}px` }}>
+      <img src={logoUrl} alt="" style={{ height: (logo.square ? 21 : 24) * unit, maxWidth: 104 * unit, width: "auto", objectFit: "contain", display: "block" }} />
+      {logo.square && name && label(readableOn(logo.chip))}
+    </div>
   )
 }
 
-function Rings({ color, cx, cy, count = 9, step = 44, strokeWidth = 1.5 }: { color: string; cx: string; cy: string; count?: number; step?: number; strokeWidth?: number }) {
+export function Rings({ color, cx, cy, count = 9, step = 44, strokeWidth = 1.5 }: { color: string; cx: string; cy: string; count?: number; step?: number; strokeWidth?: number }) {
   return (
     <svg width="100%" height="100%" style={fill} aria-hidden="true">
       {Array.from({ length: count }, (_, i) => (

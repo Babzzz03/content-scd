@@ -17,6 +17,7 @@
 const { OpenAI } = require('openai')
 const { extractJson, asList } = require('../utils/helpers')
 const { pickAngles, describeAngles, attachStrategies } = require('./marketingAngles')
+const { CAROUSEL_DESIGN_RULES, flyerDesignRule, cleanDesign, designSlides, flyerDesign } = require('./slideDesigns')
 const logger = require('../utils/logger')
 
 const client = new OpenAI({
@@ -39,10 +40,11 @@ const chat = async (systemPrompt, userPrompt, options = {}) => {
       { role: 'user', content: userPrompt },
     ],
   })
-  const timeoutPromise = new Promise((_, reject) =>
-    setTimeout(() => reject(new Error('DeepSeek request timed out after 90s')), timeoutMs)
-  )
-  const response = await Promise.race([requestPromise, timeoutPromise])
+  let timer
+  const timeoutPromise = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error('DeepSeek request timed out after 90s')), timeoutMs)
+  })
+  const response = await Promise.race([requestPromise, timeoutPromise]).finally(() => clearTimeout(timer))
   return response.choices[0].message.content.trim()
 }
 
@@ -112,7 +114,9 @@ WHAT MAKES THE POST ENGAGING:
 - End with ONE natural next step: a question that is easy to answer in a few words, or a clear invitation to act.
 - No engagement bait such as "comment YES" or "tag 3 friends". Platforms push those posts down.
 - Every variation needs a different opening, structure and point.
+`.trim()
 
+const HONESTY_RULES = `
 HONESTY:
 - Facts about the BRAND come only from the topic or brand profile.
 - General knowledge about the field is welcome when it is common, practical and widely accepted. If in doubt, leave it out.
@@ -124,6 +128,27 @@ HONESTY:
 - When a mistake can cost the reader money or health, say what to check. Do not state what will happen, such as "the payment bounces back", unless it is always true.
 - Never promise what the brand profile does not promise: no same-day or "today" delivery, guarantees, opening hours or availability.
 - Never describe how the team works, checks or makes things unless the profile says so.
+`.trim()
+
+// Replies go out from the business's own account, under other people's posts
+const REPLY_HONESTY = `
+${HONESTY_RULES.trim()}
+- You are writing from the business's own account. Never pose as its customer or fan ("I use", "I like that [brand]", "I switched to"), and never invent a personal story.
+- Mention the business only when it truly answers the post, and then say "we".
+`.trim()
+
+const REPLY_VOICE = `
+HOW IT SHOULD SOUND:
+- Like one person typing on their phone to another. Contractions, plain words, short sentences. Half a sentence is fine.
+- One thought only. Usually 8 to 20 words, never more than 30. Stop as soon as the point is made. This also goes for a tip: give one, not three.
+- React to the person first. If they had a bad day, notice it. If it is good news, be glad with them.
+- If the post is about grief, illness or real trouble, every reply is only kindness: no advice, no tips, no jokes, no business, whatever else is asked for below.
+- Match how they write. If they are casual, be casual. Never force slang or Pidgin they did not use.
+- No labels such as "Tip:", "Honest question:", "Quick one:" or "Worth adding:". No lecturing and no summing up.
+- No slogans, no feature lists, no "that's exactly why we built". A reply that reads like an advert is a failed reply.
+- You are a business, so you have no body, no childhood and no story of your own. Never write "mine", "me too", "I always", "gets me" or "happened to me". Talk about them, not about yourself.
+- Ask about something they would enjoy answering, not a survey question with options.
+- At most one emoji, and only if it adds feeling. None on LinkedIn.
 `.trim()
 
 // Stock photos of screens show some other company's app, often a rival's
@@ -140,11 +165,23 @@ const describeTopic = (topic, extra = {}) => [
   extra.additionalContext && `Extra details from the user: ${extra.additionalContext}`,
 ].filter(Boolean).join('\n')
 
-const toPosts = (raw, count, angles, label) => {
-  const list = asList(extractJson(raw))
-  if (!list) throw new Error(`Unexpected format for ${label}`)
+const usablePosts = (list) => (list || []).filter((p) => p?.content || p?.caption)
+
+/**
+ * Ask for posts, and once more when the answer is unreadable or short. The model
+ * slips on about one long answer in ten, and a second try is almost always fine.
+ */
+const writePosts = async ({ systemPrompt, userPrompt, maxTokens, count, angles, label }) => {
+  let list = []
+  for (let attempt = 1; attempt <= 2 && list.length < count; attempt++) {
+    const answer = usablePosts(asList(extractJson(await chat(systemPrompt, userPrompt, { maxTokens }))))
+    if (answer.length > list.length) list = answer
+    if (list.length < count) logger.warn('AI returned too few posts', { label, attempt, got: answer.length, wanted: count })
+  }
+  if (!list.length) throw new Error(`Unexpected format for ${label}`)
   const posts = list.slice(0, count).map((post) => ({ ...post, flyerTag: safeFlyerTag(post.flyerTag) }))
   return attachStrategies(cleanTextFields(posts), angles)
+    .map((post) => ({ ...post, flyerDesign: flyerDesign(post.strategy?.id, post.flyerDesign) }))
 }
 
 /** "Myth" printed above a true claim tells people the claim is false. */
@@ -163,14 +200,16 @@ The post is a swipeable carousel. The slides carry the value, and the caption ad
 - The last slide gives the takeaway and one natural next step.
 - Every headline states its point and makes sense alone, such as "Order two weeks early". Never a bare title such as "The takeaway".
 - "headline": 2-6 words. "text": one plain sentence, max 18 words. No hashtags and no "swipe" or "slide 2" labels.
+
+${CAROUSEL_DESIGN_RULES}
 `.trim()
 
 const MAX_SLIDES = 10
 
 /** Keep only slides that can be printed. A post without usable slides gets an empty list. */
-const withSlides = (posts) => posts.map((post) => ({
+const withSlides = (posts, source) => posts.map((post) => ({
   ...post,
-  slides: cleanSlides(post.slides).filter((s) => s.headline).slice(0, MAX_SLIDES),
+  slides: designSlides(cleanSlides(post.slides).filter((s) => s.headline).slice(0, MAX_SLIDES), source),
 }))
 
 const cleanSlides = (slides) => (Array.isArray(slides) ? slides : [])
@@ -186,8 +225,10 @@ const withTweetSlides = (posts) => posts.map((post) => {
   return {
     ...post,
     slides: (post.threadParts || []).map((_, i) => {
-      const { headline = '', text = '' } = slides.find((s) => Number(s.tweet) === i + 2) || {}
-      return { headline, text }
+      const slide = slides.find((s) => Number(s.tweet) === i + 2) || {}
+      const isLast = i === post.threadParts.length - 1
+      const { headline = '', text = '' } = slide
+      return { headline, text, design: cleanDesign(isLast ? 'closing' : 'point', slide) }
     }),
   }
 })
@@ -262,6 +303,8 @@ ${voiceCtx}
 
 ${ENGAGEMENT_RULES}
 
+${HONESTY_RULES}
+
 CRITICAL RULES:
 - Standard posts: aim for 200 to 240 characters, and NEVER over 270 (including hashtags)
 - Threads: Each part under 270 characters. Default 3-5 parts. Use 6 only if content genuinely needs it. 7 is the absolute max, only for very complex topics.
@@ -283,7 +326,7 @@ IMPORTANT: A thread is a series of connected tweets. Each tweet must be UNDER 28
 The first tweet is the hook that makes people want to read on.
 Every tweet must add something new and make the reader want the next one. The last tweet pays off the hook and gives the next step.
 
-Return a JSON array where each element has:
+Return a JSON array of exactly ${count} elements. Each element has:
 {
   "strategyId": "...",
   "content": "...",         // Tweet 1 — the hook (under 280 chars, no hashtags)
@@ -293,7 +336,7 @@ Return a JSON array where each element has:
   "photoQuery": "...",       // ${PHOTO_QUERY_RULE}
   "flyerTag": "...",         // ${FLYER_TAG_RULE}
   "flyerSubtext": "...",    // 1 short sentence (max 12 words) that supports the headline on the flyer
-  "slides": [{ "tweet": 2, "headline": "...", "text": "..." }],  // a picture for EVERY tweet in threadParts, numbered from tweet 2. headline: 2-6 words with that tweet's point. text: max 14 words
+  "slides": [{ "tweet": 2, "headline": "...", "text": "...", "number": 1 }],  // a picture for EVERY tweet in threadParts, numbered from tweet 2. headline: 2-6 words with that tweet's point. text: max 14 words. number: only when the tweets are a numbered list of tips or mistakes. The LAST one has "button" instead: a 2-4 word invitation
   "suggestedMediaAlt": "...",
   "engagementTip": "..."
 }
@@ -304,7 +347,7 @@ Post format: ${format || 'engaging and shareable'}
 
 ${describeAngles(angles)}
 
-Return a JSON array where each element has:
+Return a JSON array of exactly ${count} elements. Each element has:
 {
   "strategyId": "...",
   "content": "...",         // full post text (200 to 240 characters including hashtags)
@@ -314,13 +357,13 @@ Return a JSON array where each element has:
   "photoQuery": "...",       // ${PHOTO_QUERY_RULE}
   "flyerTag": "...",         // ${FLYER_TAG_RULE}
   "flyerSubtext": "...",    // 1 short sentence (max 12 words) that supports the headline on the flyer
+  "flyerDesign": ${flyerDesignRule(angles)}
   "suggestedMediaAlt": "...",
   "engagementTip": "..."
 }
 `.trim()
 
-  const raw = await chat(systemPrompt, userPrompt, { maxTokens: 6000 })
-  return shortenTweets(withTweetSlides(toPosts(raw, count, angles, 'X posts')))
+  return shortenTweets(withTweetSlides(await writePosts({ systemPrompt, userPrompt, maxTokens: 6000, count, angles, label: 'X posts' })))
 }
 
 // ─── LinkedIn post generation ─────────────────────────────────────────────────
@@ -337,6 +380,8 @@ or provide immediately actionable advice — they do NOT read like a press relea
 ${voiceCtx}
 
 ${ENGAGEMENT_RULES}
+
+${HONESTY_RULES}
 
 CRITICAL RULES:
 - Open with a one-liner hook (NOT "I'm excited to announce")
@@ -358,7 +403,7 @@ Format: ${format || 'thought leadership'}
 
 ${describeAngles(angles)}
 
-Return a JSON array where each element has:
+Return a JSON array of exactly ${count} elements. Each element has:
 {
   "strategyId": "...",
   "content": "...",          // full post with line breaks as \\n
@@ -368,12 +413,12 @@ Return a JSON array where each element has:
   "flyerHeadline": "...",    // 3-6 word bold headline for a visual flyer — punchy, uppercase-friendly, no hashtags
   "photoQuery": "...",       // ${PHOTO_QUERY_RULE}
   "flyerTag": "...",         // ${FLYER_TAG_RULE}
-  "flyerSubtext": "..."      // 1 short sentence (max 12 words) that supports the headline on the flyer
+  "flyerSubtext": "...",     // 1 short sentence (max 12 words) that supports the headline on the flyer
+  "flyerDesign": ${flyerDesignRule(angles)}
 }
 `.trim()
 
-  const raw = await chat(systemPrompt, userPrompt, { maxTokens: 4000 })
-  return toPosts(raw, count, angles, 'LinkedIn posts')
+  return writePosts({ systemPrompt, userPrompt, maxTokens: 4000, count, angles, label: 'LinkedIn posts' })
 }
 
 // ─── Instagram caption generation ─────────────────────────────────────────────
@@ -391,6 +436,8 @@ useful tips that make followers want to save the post for later.
 ${voiceCtx}
 
 ${ENGAGEMENT_RULES}
+
+${HONESTY_RULES}
 
 CRITICAL RULES:
 - First line must hook the reader BEFORE the "more" cutoff (≤ 125 characters)
@@ -410,7 +457,7 @@ Aesthetic: ${aesthetic || 'clean and modern'}
 
 ${describeAngles(angles)}
 
-Return a JSON array where each element has:
+Return a JSON array of exactly ${count} elements. Each element has:
 {
   "strategyId": "...",
   "caption": "...",           // full caption with \\n line breaks and emojis, WITHOUT hashtags
@@ -422,13 +469,16 @@ Return a JSON array where each element has:
   "photoQuery": "...",       // ${PHOTO_QUERY_RULE}
   "flyerTag": "...",         // ${FLYER_TAG_RULE}
   "flyerSubtext": "..."${isCarousel ? `,
-  "slides": [{ "headline": "...", "text": "..." }]   // 5 to 7 slides` : ''}
+  "slides": [{ "layout": "...", "headline": "...", "text": "...", "number": 1, "stat": "...", "items": [...], "left": {...}, "right": {...}, "button": "..." }]   // 5 to 7 slides, with only the fields each layout uses` : `,
+  "flyerDesign": ${flyerDesignRule(angles)}`}
 }
 ${isCarousel ? CAROUSEL_RULES : ''}
 `.trim()
 
-  const raw = await chat(systemPrompt, userPrompt, { maxTokens: isCarousel ? 6000 : 4000 })
-  return withSlides(toPosts(raw, count, angles, 'Instagram captions'))
+  const posts = await writePosts({ systemPrompt, userPrompt, maxTokens: isCarousel ? 6000 : 4000, count, angles, label: 'Instagram captions' })
+  // Large figures on a slide are checked against what the business told us
+  const source = [topic, additionalContext, voiceCtx].filter(Boolean).join('\n')
+  return withSlides(posts, source)
 }
 
 // ─── One post, every platform ────────────────────────────────────────────────
@@ -766,6 +816,11 @@ const generateEngagements = async ({ platform, topic, tone, engagementType, coun
 You write short, authentic social-media engagement copy that sounds human.
 Never use em dashes (—) in your writing. Use commas or short sentences instead.
 ${voiceCtx}
+
+${REPLY_VOICE}
+
+${REPLY_HONESTY}
+
 Return ONLY valid JSON.
 `.trim()
 
@@ -773,7 +828,10 @@ Return ONLY valid JSON.
 Generate ${count} "${engagementType}" engagement texts for ${platform} about: "${topic}"
 Tone: ${tone || 'professional'}
 
-Each item must be under 220 characters, feel natural, and contain no em dashes (—).
+Each item is a comment left under someone else's post on this topic, so it has to make sense on its own.
+Make them clearly different from each other: a small observation, a feeling, a question, a useful detail.
+At most ONE of them may mention the business. The others must not mention it or its features at all.
+Each item must be under 160 characters and contain no em dashes (—).
 
 Return JSON array:
 [{ "text": "...", "type": "${engagementType}", "characterCount": 0 }]
@@ -813,6 +871,11 @@ Rules:
 - Sound human, not like a brand or bot
 - No em dashes (—) anywhere — use commas or short sentences instead
 ${voiceCtx}
+
+${REPLY_VOICE}
+
+${REPLY_HONESTY}
+
 Return ONLY the comment text as a plain string. No quotes around it, no JSON, no labels.
 `.trim()
 
@@ -862,6 +925,11 @@ Hard rules:
 - Each of the 3 replies must use a completely DIFFERENT engagement angle
 - Sound like a real person texting, not a brand writing copy
 ${voiceCtx}
+
+${REPLY_VOICE}
+
+${REPLY_HONESTY}
+
 Return ONLY valid JSON — no markdown, no extra text.
 `.trim()
 
@@ -874,12 +942,13 @@ Intent: ${replyIntent || 'engage positively and start a real conversation'}
 
 Write exactly 3 replies. Each must use a DIFFERENT strategy:
 
-Strategy 1 "agree_expand": Pick ONE specific point or phrase from the post, agree with it, then add your own insight, experience, or example that builds on it.
+Strategy 1 "agree_expand": React to ONE specific detail in the post the way a person would, and add a little of your own.
 Strategy 2 "curious_question": Ask a genuinely curious follow-up question about something SPECIFIC in the post — something you actually wonder about after reading it. One question only, no filler.
-Strategy 3 "value_add": Drop a relevant tip, counterpoint, stat, or real-world observation that adds something NEW the post didn't already say. Make it feel like a reply from someone in the know.
+Strategy 3 "value_add": Drop a relevant tip or counterpoint that adds something NEW the post didn't already say. Say it the way you would tell a friend.
+At most ONE of the 3 replies may mention the business.
 
 For Instagram: keep each reply under 120 characters if possible, emoji where natural.
-For X: keep under 240 characters.
+For X: keep under 180 characters. For LinkedIn: one or two short sentences.
 
 Return JSON:
 [

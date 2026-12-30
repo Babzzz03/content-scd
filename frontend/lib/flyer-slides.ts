@@ -26,9 +26,20 @@ export function postedFlyerCount(state: SlideState): number {
   return Math.min(flyers, 1)
 }
 
+/** Where a flyer sits in its set, or undefined when it stands alone. */
+export function slidePage(state: SlideState, index: number) {
+  if (isSlidePost(state)) return { index, total: Math.min(state.generatedContent?.flyers.length ?? 1, MAX_SLIDES), swipe: true }
+  if (imagesEveryTweet(state)) return { index, total: postedFlyerCount(state), swipe: false }
+  return undefined
+}
+
 /** A flyer the user added but has not written yet. The label is shared, or the template's sample would print. */
 export const blankFlyer = (flyers: FlyerContent[]): FlyerContent => ({
   id: `f${Date.now()}`,
   text: "",
   categoryLabel: flyers[0]?.categoryLabel,
+  accentColor: flyers[0]?.accentColor,
+  fontFamily: flyers[0]?.fontFamily,
+  // Match the set: slides after the cover are designed, not another photo
+  ...(flyers.some((f, i) => i > 0 && f.design) && { design: { layout: "point" as const } }),
 })

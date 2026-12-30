@@ -25,6 +25,7 @@ import type {
   PostIdeasInput,
   ContentTone,
   Platform,
+  SlideDesign,
 } from "@/lib/types"
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
@@ -128,8 +129,10 @@ export async function generatePostContent(
       const flyerSubtext  = str(raw.flyerSubtext, "")
       const slides = arr(raw.slides).map((s) => {
         const slide = (s ?? {}) as AnyObj
-        return { text: str(slide.headline), subtext: str(slide.text) }
+        // The server has already checked that every part of the design is there
+        return { text: str(slide.headline), subtext: str(slide.text), design: (slide.design ?? undefined) as SlideDesign | undefined }
       })
+      const design = (raw.flyerDesign ?? undefined) as SlideDesign | undefined
 
       if (state.platform === "x" && state.postType === "thread") {
         const threadPosts = [str(raw.content), ...strArr(raw.threadParts)]
@@ -143,7 +146,7 @@ export async function generatePostContent(
             ...(i === 0
               ? { text: flyerHeadline, subtext: flyerSubtext }
               // The list starts at tweet 2, because tweet 1 uses the main flyer text
-              : slides[i - 1]?.text ? slides[i - 1] : { text: firstSentence(tweet) }),
+              : slides[i - 1]?.text ? slides[i - 1] : { text: firstSentence(tweet), design: slides[i - 1]?.design }),
           })),
           imageSuggestion: str(raw.suggestedMediaAlt, `Upload an image that represents ${state.aiInput.topic}`),
           hashtags: strArr(raw.hashtags),
@@ -153,7 +156,7 @@ export async function generatePostContent(
       if (state.platform === "instagram") {
         const caption = str(raw.caption ?? raw.content, state.aiInput.topic)
         const cta = str(raw.callToAction, "Swipe to see more")
-        const cover = { text: flyerHeadline, subtext: flyerSubtext || cta }
+        const cover = { text: flyerHeadline, subtext: flyerSubtext || cta, design }
         const flyers: FlyerContent[] = (state.postType === "carousel" && slides.length ? slides : [cover])
           .map((slide, i) => ({ id: `f${idx}-${i + 1}`, ...slide }))
         return {
@@ -167,7 +170,7 @@ export async function generatePostContent(
         const content = str(raw.content, state.aiInput.topic)
         return {
           caption: addHashtags(content, strArr(raw.hashtags), charLimit),
-          flyers: [{ id: `f${idx}-1`, text: flyerHeadline, subtext: flyerSubtext || str(raw.callToAction, "Read the full post") }],
+          flyers: [{ id: `f${idx}-1`, text: flyerHeadline, subtext: flyerSubtext || str(raw.callToAction, "Read the full post"), design }],
           imageSuggestion: `Upload a professional image that supports the "${state.aiInput.topic}" narrative`,
           hashtags: strArr(raw.hashtags),
         }
@@ -175,7 +178,7 @@ export async function generatePostContent(
       // X single (fallback)
       return {
         caption: addHashtags(str(raw.content, state.aiInput.topic), strArr(raw.hashtags), charLimit),
-        flyers: [{ id: `f${idx}-1`, text: flyerHeadline, subtext: flyerSubtext || "Read more below" }],
+        flyers: [{ id: `f${idx}-1`, text: flyerHeadline, subtext: flyerSubtext || "Read more below", design }],
         imageSuggestion: `Upload an image related to "${state.aiInput.topic}"`,
         hashtags: strArr(raw.hashtags),
       }
@@ -234,28 +237,26 @@ export async function generateReplies(
   input: ReplyComposerInput,
   _provider: AIProviderID | null = null
 ): Promise<GeneratedReply[]> {
-  try {
-    const res = await generateApi.reply({
-      originalPost: input.originalPost,
-      platform: input.platform,
-      replyIntent: input.tone,
-      useBrandVoice: input.useBrandVoice,
-      topComments: input.topComments,
-    })
-    return arr(res.data.replies).map((r, i) => {
-      const obj = (r ?? {}) as AnyObj
-      const text = str(obj.text ?? obj.reply ?? obj.content, "")
-      return {
-        id: `reply-${i + 1}`,
-        text,
-        tone: (str(obj.tone) || input.tone) as ContentTone,
-        characterCount: text.length,
-      }
-    })
-  } catch (err) {
-    if (err instanceof ApiError) throw err
-    return mockReplies()
-  }
+  // A failure is passed on. Sample text here could be posted to a stranger as if the AI wrote it.
+  const res = await generateApi.reply({
+    originalPost: input.originalPost,
+    platform: input.platform,
+    replyIntent: input.tone,
+    useBrandVoice: input.useBrandVoice,
+    topComments: input.topComments,
+  })
+  const replies = arr(res.data.replies).map((r, i) => {
+    const obj = (r ?? {}) as AnyObj
+    const text = str(obj.text ?? obj.reply ?? obj.content, "")
+    return {
+      id: `reply-${i + 1}`,
+      text,
+      tone: (str(obj.tone) || input.tone) as ContentTone,
+      characterCount: text.length,
+    }
+  }).filter((r) => r.text)
+  if (!replies.length) throw new Error("The AI returned no replies")
+  return replies
 }
 
 // ─── Engagements ──────────────────────────────────────────────────────────────
@@ -264,30 +265,24 @@ export async function generateEngagements(
   input: EngageComposerInput,
   _provider: AIProviderID | null = null
 ): Promise<GeneratedEngagement[]> {
-  try {
-    const res = await generateApi.engagements({
-      platform: input.platform,
-      topic: input.topic,
-      tone: input.tone,
-      engagementType: input.engagementType,
-      count: input.count ?? 4,
-    })
-    const items = arr(res.data.engagements)
-    if (items.length) {
-      return items.map((item, i) => {
-        const obj = (item ?? {}) as AnyObj
-        return {
-          id: `eng-${i}`,
-          text: str(obj.text),
-          type: str(obj.type, input.engagementType ?? 'comment') as GeneratedEngagement['type'],
-          characterCount: str(obj.text).length,
-        }
-      })
+  const res = await generateApi.engagements({
+    platform: input.platform,
+    topic: input.topic,
+    tone: input.tone,
+    engagementType: input.engagementType,
+    count: input.count ?? 4,
+  })
+  const items = arr(res.data.engagements).map((item, i) => {
+    const obj = (item ?? {}) as AnyObj
+    return {
+      id: `eng-${i}`,
+      text: str(obj.text),
+      type: str(obj.type, input.engagementType ?? 'comment') as GeneratedEngagement['type'],
+      characterCount: str(obj.text).length,
     }
-  } catch {
-    // fall through to mock
-  }
-  return mockEngagements()
+  }).filter((item) => item.text)
+  if (!items.length) throw new Error("The AI returned no comments")
+  return items
 }
 
 // ─── Content Ideas ────────────────────────────────────────────────────────────
@@ -582,23 +577,6 @@ function mockPostContent(state: PostWizardState): GeneratedPostContent {
     imageSuggestion: `Upload an image related to "${topic}"`,
     hashtags: [`#${topic.replace(/\s+/g, "")}`, "#ContentStrategy"],
   }
-}
-
-function mockReplies(): GeneratedReply[] {
-  return [
-    { id: "reply-1", text: "This is such a valid point. Authenticity always wins.", tone: "professional", characterCount: 55 },
-    { id: "reply-2", text: "Completely agree 👊 The brands winning right now are the most consistent.", tone: "casual", characterCount: 72 },
-    { id: "reply-3", text: "Great perspective. Worth A/B testing your hypothesis with real data.", tone: "educational", characterCount: 67 },
-  ]
-}
-
-function mockEngagements(): GeneratedEngagement[] {
-  return [
-    { id: "engage-1", text: "The shift from broadcast to conversation is the most underrated growth lever right now.", type: "insight", characterCount: 86 },
-    { id: "engage-2", text: "What's the one thing your audience consistently asks for that you haven't built yet?", type: "question", characterCount: 85 },
-    { id: "engage-3", text: "Hot take: brands with the clearest voice will outperform big players in the next 18 months.", type: "conversation-starter", characterCount: 91 },
-    { id: "engage-4", text: "The intentionality behind every post is immediately visible — it makes a difference.", type: "comment", characterCount: 83 },
-  ]
 }
 
 function mockMarketingStrategy(input: MarketingStrategyInput): MarketingStrategy {

@@ -1,5 +1,6 @@
 const deepseek = require('../services/deepseek.service')
 const { readWebsite, WebsiteError } = require('../services/brandWebsite.service')
+const { readBrandLook } = require('../services/brandLook.service')
 const BrandVoice = require('../models/BrandVoice')
 const { ok, badRequest } = require('../utils/apiResponse')
 const { isValidPlatform } = require('../utils/helpers')
@@ -145,8 +146,8 @@ const generateBrandVoice = async (req, res) => {
 const generateBrandVoiceFromWebsite = async (req, res) => {
   try {
     const site = await readWebsite(req.body.url)
-    const brand = await deepseek.generateBrandFromWebsite(site)
-    ok(res, { brand, url: site.url, pagesRead: site.pages }, 'Brand voice drafted from website')
+    const [brand, look] = await Promise.all([deepseek.generateBrandFromWebsite(site), readBrandLook(site.home)])
+    ok(res, { brand, look, url: site.url, pagesRead: site.pages }, 'Brand voice drafted from website')
   } catch (err) {
     if (err instanceof WebsiteError) return badRequest(res, err.message)
     throw err

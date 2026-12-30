@@ -1,6 +1,6 @@
 "use client"
 
-import { useState, useEffect, useRef } from "react"
+import { useState, useEffect, useMemo, useRef } from "react"
 import { ArrowLeft, ArrowRight, Sparkles, Loader2, Info, Zap } from "lucide-react"
 import {
   Dialog,
@@ -24,9 +24,11 @@ import { generatePostContent } from "@/lib/ai-mock"
 import { ApiError } from "@/lib/api/client"
 import { useBrandVoice } from "@/hooks/use-brand-voice"
 import { useCrossPosts } from "@/hooks/use-cross-posts"
+import { useImageData } from "@/hooks/use-image-data"
 import { PLATFORM_LABELS } from "@/components/ui/platform-icons"
 import { PLATFORM_CONFIG } from "@/lib/types"
-import { blankFlyer, postedFlyerCount } from "@/lib/flyer-slides"
+import { blankFlyer, imagesEveryTweet, isSlidePost, postedFlyerCount } from "@/lib/flyer-slides"
+import { missingPart } from "@/lib/slide-designs"
 import { FlyerBrandContext } from "@/components/post-wizard/flyer-layouts"
 import { usePostsContext } from "@/lib/posts-context"
 import { useAIProvider } from "@/lib/ai-provider-context"
@@ -175,6 +177,17 @@ export function PostWizard({ platform, open, onClose, prefill }: PostWizardProps
   const { activeProvider } = useAIProvider()
   const { getAccount } = useAccounts()
   const flyerCanvasRefs = useRef<(FlyerCanvasHandle | null)[]>([])
+
+  // The saved logo is used until the user picks another one or removes it
+  const brandLogo = useImageData(brandVoice.logoUrl)
+  const logoPreviewUrl = state.logoPreviewUrl ?? brandLogo
+  const brandColor = brandVoice.primaryColor ?? ""
+  const usesBrandColors = state.brandColors !== false
+  const flyerBrand = useMemo(() => ({
+    name: brandVoice.brandName,
+    color: usesBrandColors ? brandColor : "",
+    website: (brandVoice.websiteUrl ?? "").replace(/^https?:\/\/(www\.)?/, "").replace(/\/.*$/, ""),
+  }), [brandVoice.brandName, brandVoice.websiteUrl, brandColor, usesBrandColors])
 
   const currentStepIdx = STEP_ORDER.indexOf(state.step)
 
@@ -349,11 +362,10 @@ export function PostWizard({ platform, open, onClose, prefill }: PostWizardProps
     }
     if (action === "draft") return true
 
-    const empty = state.selectedFlyer
-      ? postedFlyers.findIndex((f) => !f.customImageUrl && !f.hideHeadline && !f.text.trim())
-      : -1
-    if (empty >= 0) {
-      return refuse(`Picture ${empty + 1} has no headline`, "Write one, hide the headline, or remove it")
+    const problems = state.selectedFlyer ? postedFlyers.map(missingPart) : []
+    const incomplete = problems.findIndex(Boolean)
+    if (incomplete >= 0) {
+      return refuse(`Picture ${incomplete + 1} ${problems[incomplete]}`, "Fill it in, choose another design, or remove it")
     }
 
     const unconnected = targets.filter((p) => !getAccount(p).connected || !getAccount(p).accountId)
@@ -483,7 +495,7 @@ export function PostWizard({ platform, open, onClose, prefill }: PostWizardProps
   }
 
   const handleClearLogo = () => {
-    updateState({ logoFile: null, logoPreviewUrl: null })
+    updateState({ logoFile: null, logoPreviewUrl: "" })
   }
 
   const handleDuplicate = async () => {
@@ -510,7 +522,7 @@ export function PostWizard({ platform, open, onClose, prefill }: PostWizardProps
   const isPreviewStep = state.step === "preview"
 
   return (
-    <FlyerBrandContext.Provider value={brandVoice.brandName}>
+    <FlyerBrandContext.Provider value={flyerBrand}>
     <Dialog open={open} onOpenChange={(v) => !v && handleClose()}>
       <DialogContent className="max-w-xl sm:max-w-2xl lg:max-w-3xl max-h-[90vh] flex flex-col p-0 gap-0">
         {/* Header */}
@@ -571,6 +583,10 @@ export function PostWizard({ platform, open, onClose, prefill }: PostWizardProps
               postType={state.postType}
               selected={state.selectedFlyer}
               customFlyerPreviewUrl={state.customFlyerPreviewUrl}
+              logoUrl={logoPreviewUrl}
+              brandColor={brandColor}
+              usesBrandColors={usesBrandColors}
+              onUseBrandColors={(brandColors) => updateState({ brandColors })}
               onSelect={(flyer) => updateState({
                 selectedFlyer: flyer,
                 customFlyerFile: null,
@@ -621,7 +637,7 @@ export function PostWizard({ platform, open, onClose, prefill }: PostWizardProps
 
           {state.step === "preview" && state.generatedContent && (
             <StepPreview
-              state={state}
+              state={{ ...state, logoPreviewUrl }}
               content={state.generatedContent}
               flyerRefs={flyerCanvasRefs}
               onUpdateCaption={(caption) => {
@@ -630,8 +646,13 @@ export function PostWizard({ platform, open, onClose, prefill }: PostWizardProps
               }}
               onUpdateFlyer={(idx, updates: Partial<FlyerContent>) => {
                 if (!state.generatedContent) return
-                const flyers = [...state.generatedContent.flyers]
-                flyers[idx] = { ...flyers[idx], ...updates }
+                // Colour and font belong to the whole set, everything else to one picture
+                const { accentColor, fontFamily } = updates
+                const isSet = isSlidePost(state) || imagesEveryTweet(state)
+                const shared: Partial<FlyerContent> = isSet
+                  ? { ...("accentColor" in updates && { accentColor }), ...("fontFamily" in updates && { fontFamily }) }
+                  : {}
+                const flyers = state.generatedContent.flyers.map((f, i) => (i === idx ? { ...f, ...updates } : { ...f, ...shared }))
                 updateState({ generatedContent: { ...state.generatedContent, flyers } })
               }}
               onAddFlyer={() => {

@@ -85,7 +85,8 @@ export interface PostWizardState {
   customFlyerFile: File | null       // user-uploaded flyer (bypasses template system)
   customFlyerPreviewUrl: string | null
   logoFile: File | null              // brand/channel logo shown on flyers
-  logoPreviewUrl: string | null
+  logoPreviewUrl: string | null      // null uses the brand's saved logo, "" means none
+  brandColors?: boolean              // false keeps the template's own colours
   threadImages?: "first" | "each"    // X threads: flyer on the first tweet, or one on every tweet
   generatedContent: GeneratedPostContent | null
   scheduledAt: Date | null
@@ -99,6 +100,25 @@ export type WizardStep =
   | "image-upload"
   | "preview"
 
+// ─── Slide designs ────────────────────────────────────────────────────────────
+export type SlideLayout = "point" | "stat" | "checklist" | "mistakes" | "compare" | "myth" | "question" | "closing"
+
+export interface SlideSide {
+  title: string
+  items: string[]
+}
+
+/** How a flyer is laid out when it is not a photo template. Each layout reads only its own parts. */
+export interface SlideDesign {
+  layout: SlideLayout
+  number?: number     // point
+  stat?: string       // stat
+  items?: string[]    // checklist, mistakes
+  left?: SlideSide    // compare, myth, question
+  right?: SlideSide
+  button?: string     // closing
+}
+
 // ─── Per-flyer content ────────────────────────────────────────────────────────
 export interface FlyerContent {
   id: string
@@ -110,6 +130,7 @@ export interface FlyerContent {
   accentColor?: string      // CSS color for accent/first-line (overrides template)
   imageUrl?: string | null  // per-flyer background image (overrides wizard global image)
   customImageUrl?: string | null // if set, this flyer is a plain uploaded image (no template)
+  design?: SlideDesign      // if set, replaces the photo template
   // Visibility toggles
   hideTag?: boolean         // hide the category badge/label
   hideHeadline?: boolean    // hide the main headline text
@@ -216,8 +237,8 @@ export interface BrandVoice {
   emojiGuideline?: string
   hashtagStrategy?: string
   platformNotes?: Partial<Record<Platform, string>>
-  primaryColor?: string
-  secondaryColor?: string
+  primaryColor?: string // #rrggbb, used on every flyer
+  logoUrl?: string      // our stored copy, or image data that is not saved yet
   createdAt: Date
   updatedAt: Date
 }

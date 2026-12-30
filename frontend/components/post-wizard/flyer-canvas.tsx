@@ -1,9 +1,10 @@
 "use client"
 
-import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react"
+import { forwardRef, useContext, useEffect, useImperativeHandle, useRef, useState } from "react"
 import { cn } from "@/lib/utils"
-import { LAYOUT_COMPONENTS, type LayoutProps } from "@/components/post-wizard/flyer-layouts"
-import type { FlyerTemplate } from "@/lib/types"
+import { FlyerBrandContext, LAYOUT_COMPONENTS, type LayoutProps } from "@/components/post-wizard/flyer-layouts"
+import { DESIGN_COMPONENTS, SwipeCue, type SlidePage } from "@/components/post-wizard/flyer-designs"
+import type { FlyerTemplate, SlideDesign } from "@/lib/types"
 
 const BASE_DIMS: Record<FlyerTemplate["aspectRatio"], { w: number; h: number }> = {
   "1:1":  { w: 540, h: 540 },   // → 1080×1080 at pixelRatio 2 (Instagram square)
@@ -32,6 +33,10 @@ interface FlyerCanvasProps {
   hideHeadline?: boolean
   hideSubtext?: boolean
   hideLogo?: boolean
+  /** Replaces the photo template with one of the slide designs */
+  design?: SlideDesign
+  /** Where this picture sits in a set */
+  page?: SlidePage
   previewMode?: boolean
   clipHeight?: number
   enableDownload?: boolean
@@ -39,9 +44,10 @@ interface FlyerCanvasProps {
 }
 
 export const FlyerCanvas = forwardRef<FlyerCanvasHandle, FlyerCanvasProps>(function FlyerCanvas(
-  { template, imageUrl, text, subtext, logoUrl, fontFamily, headlineColor, accentColor, categoryLabel, hideTag, hideHeadline, hideSubtext, hideLogo, previewMode=false, clipHeight, enableDownload=false, className },
+  { template, imageUrl, text, subtext, logoUrl, fontFamily, headlineColor, accentColor, categoryLabel, hideTag, hideHeadline, hideSubtext, hideLogo, design, page, previewMode=false, clipHeight, enableDownload=false, className },
   ref
 ) {
+  const brand = useContext(FlyerBrandContext)
   const containerRef = useRef<HTMLDivElement>(null)
   const nativeRef    = useRef<HTMLDivElement>(null)
   const [containerWidth, setContainerWidth] = useState(0)
@@ -144,9 +150,19 @@ export const FlyerCanvas = forwardRef<FlyerCanvasHandle, FlyerCanvasProps>(funct
     w: baseW, h: baseH,
     imageUrl: imageUrl ?? (previewMode ? template.demoImage : null), text: displayText,
     subtext: subtext ?? (previewMode ? template.demoSubtext : undefined),
-    template, fontFamily, headlineColor, accentColor, categoryLabel, logoUrl,
+    template, fontFamily, headlineColor, accentColor: accentColor ?? (brand.color || undefined), categoryLabel, logoUrl,
     hideTag, hideHeadline, hideSubtext, hideLogo,
   }
+
+  const Design = design && DESIGN_COMPONENTS[design.layout]
+  const picture = Design ? <Design {...rendererProps} design={design} page={page} /> : (
+    <>
+      <Renderer {...rendererProps} />
+      {page?.swipe && page.index === 0 && page.total > 1 && (
+        <SwipeCue w={baseW} h={baseH} accent={rendererProps.accentColor ?? template.accentColor} />
+      )}
+    </>
+  )
 
   return (
     <>
@@ -157,7 +173,7 @@ export const FlyerCanvas = forwardRef<FlyerCanvasHandle, FlyerCanvasProps>(funct
       >
         {containerWidth > 0 && (
           <div style={{ position:"absolute", top:-topOffset, left:0, width:baseW, height:baseH, transform:`scale(${scale})`, transformOrigin:"top left" }}>
-            <Renderer {...rendererProps} />
+            {picture}
           </div>
         )}
       </div>
@@ -169,7 +185,7 @@ export const FlyerCanvas = forwardRef<FlyerCanvasHandle, FlyerCanvasProps>(funct
           aria-hidden="true"
           style={{ position:"fixed", left:-9999, top:0, width:baseW, height:baseH, pointerEvents:"none" }}
         >
-          <Renderer {...rendererProps} w={baseW} h={baseH} />
+          {picture}
         </div>
       )}
     </>

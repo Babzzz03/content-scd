@@ -1,6 +1,6 @@
 "use client"
 
-import { useState, type MutableRefObject, type ReactNode } from "react"
+import { useContext, useState, type MutableRefObject, type ReactNode } from "react"
 import {
   Hash,
   CalendarDays,
@@ -22,6 +22,8 @@ import {
 import { PhotoSearch } from "@/components/post-wizard/photo-search"
 import { FlyerCanvas } from "@/components/post-wizard/flyer-canvas"
 import type { FlyerCanvasHandle } from "@/components/post-wizard/flyer-canvas"
+import { FlyerBrandContext } from "@/components/post-wizard/flyer-layouts"
+import { SlideDesignFields } from "@/components/post-wizard/slide-design-fields"
 import { PLATFORM_ICONS, PLATFORM_LABELS } from "@/components/ui/platform-icons"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
@@ -38,7 +40,7 @@ import {
 import { cn } from "@/lib/utils"
 import type { Platform, PostWizardState, GeneratedPostContent, FlyerContent, FlyerTemplate } from "@/lib/types"
 import { PLATFORM_CONFIG } from "@/lib/types"
-import { MAX_SLIDES, canImageEveryTweet, imagesEveryTweet, isSlidePost, postedFlyerCount } from "@/lib/flyer-slides"
+import { MAX_SLIDES, canImageEveryTweet, imagesEveryTweet, isSlidePost, postedFlyerCount, slidePage } from "@/lib/flyer-slides"
 import { addHashtags, hasHashtag, removeHashtag } from "@/lib/hashtags"
 import { FLYER_FONTS } from "@/lib/flyer-fonts"
 import { defaultHeadlineColor } from "@/lib/flyer-color"
@@ -103,6 +105,7 @@ export function StepPreview({
   onDuplicate,
   onSelectVariation,
 }: StepPreviewProps) {
+  const brand = useContext(FlyerBrandContext)
   const [activeFlyerIdx, setActiveFlyerIdx] = useState(0)
   const [showFullView, setShowFullView] = useState(false)
   const [isDownloading, setIsDownloading] = useState(false)
@@ -116,8 +119,26 @@ export function StepPreview({
   const getFlyerBg = (flyer: FlyerContent, index: number): string | null => {
     if (flyer.imageUrl != null) return flyer.imageUrl
     if (index === 0) return state.imagePreviewUrl
-    return state.imagePreviewUrls[index - 1] ?? state.imagePreviewUrl ?? null
+    // A designed slide looks finished without a photo, so the cover's is not repeated
+    return state.imagePreviewUrls[index - 1] ?? (flyer.design ? null : state.imagePreviewUrl)
   }
+
+  const canvasProps = (f: FlyerContent, i: number) => ({
+    imageUrl: getFlyerBg(f, i),
+    text: f.text,
+    subtext: f.subtext,
+    fontFamily: f.fontFamily,
+    headlineColor: f.headlineColor,
+    accentColor: f.accentColor,
+    categoryLabel: f.categoryLabel,
+    logoUrl: state.logoPreviewUrl,
+    hideTag: f.hideTag,
+    hideHeadline: f.hideHeadline,
+    hideSubtext: f.hideSubtext,
+    hideLogo: f.hideLogo,
+    design: f.design,
+    page: slidePage(state, i),
+  })
 
   // Override template aspect ratio to match the target platform + post type so
   // the exported PNG has the correct dimensions for that platform.
@@ -138,8 +159,9 @@ export function StepPreview({
   const safeIdx     = Math.min(activeFlyerIdx, Math.max(0, shownFlyers.length - 1))
   const activeFlyer = content.flyers[safeIdx]
 
+  const accentSwatch = activeFlyer?.accentColor ?? (brand.color || state.selectedFlyer?.accentColor || "#22c55e")
   const headlineSwatch = activeFlyer?.headlineColor ?? (state.selectedFlyer
-    ? defaultHeadlineColor(state.selectedFlyer.layout, activeFlyer?.accentColor ?? state.selectedFlyer.accentColor)
+    ? defaultHeadlineColor(state.selectedFlyer.layout, accentSwatch)
     : "#ffffff")
 
   const handleCopyCaption = () => {
@@ -319,18 +341,7 @@ export function StepPreview({
                   ) : (
                     <FlyerCanvas
                       template={effectiveTemplate!}
-                      imageUrl={getFlyerBg(activeFlyer, safeIdx)}
-                      text={activeFlyer.text}
-                      subtext={activeFlyer.subtext}
-                      fontFamily={activeFlyer.fontFamily}
-                      headlineColor={activeFlyer.headlineColor}
-                      accentColor={activeFlyer.accentColor}
-                      categoryLabel={activeFlyer.categoryLabel}
-                      logoUrl={state.logoPreviewUrl}
-                      hideTag={activeFlyer.hideTag}
-                      hideHeadline={activeFlyer.hideHeadline}
-                      hideSubtext={activeFlyer.hideSubtext}
-                      hideLogo={activeFlyer.hideLogo}
+                      {...canvasProps(activeFlyer, safeIdx)}
                     />
                   )}
                 </div>
@@ -414,6 +425,12 @@ export function StepPreview({
                   </div>
                 ) : (
                   <>
+                    <SlideDesignFields
+                      design={activeFlyer.design}
+                      templateName={state.selectedFlyer.name}
+                      onChange={(design) => onUpdateFlyer(safeIdx, { design })}
+                    />
+
                     {/* Background image (per-flyer) */}
                     <div className="px-3 py-2.5 space-y-1.5">
                       <label className="text-[10px] font-semibold text-muted-foreground uppercase tracking-wide block">
@@ -566,14 +583,14 @@ export function StepPreview({
                           <div className="relative">
                             <input
                               type="color"
-                              value={activeFlyer.accentColor ?? state.selectedFlyer.accentColor ?? "#22c55e"}
+                              value={accentSwatch}
                               onChange={(e) => onUpdateFlyer(safeIdx, { accentColor: e.target.value })}
                               className="absolute inset-0 opacity-0 cursor-pointer w-full h-full"
                               title="Accent color"
                             />
                             <div
                               className="w-7 h-7 rounded-md border-2 border-border group-hover:border-primary/60 transition-colors shadow-sm"
-                              style={{ background: activeFlyer.accentColor ?? state.selectedFlyer.accentColor ?? "#22c55e" }}
+                              style={{ background: accentSwatch }}
                             />
                           </div>
                           <span className="text-xs text-muted-foreground">Accent</span>
@@ -606,7 +623,7 @@ export function StepPreview({
                         />
                       </div>
                       <div className="flex-1 min-w-0">
-                        <p className="text-xs font-medium text-foreground truncate">Logo uploaded</p>
+                        <p className="text-xs font-medium text-foreground truncate">{state.logoFile ? "Logo uploaded" : "Your brand logo"}</p>
                         <p className="text-[10px] text-muted-foreground">Use the toggle above to show/hide per flyer</p>
                       </div>
                       <Button
@@ -678,18 +695,7 @@ export function StepPreview({
                   ref={(el) => { flyerRefs.current[i] = el }}
                   enableDownload
                   template={effectiveTemplate!}
-                  imageUrl={getFlyerBg(f, i)}
-                  text={f.text}
-                  subtext={f.subtext}
-                  fontFamily={f.fontFamily}
-                  headlineColor={f.headlineColor}
-                  accentColor={f.accentColor}
-                  categoryLabel={f.categoryLabel}
-                  logoUrl={state.logoPreviewUrl}
-                  hideTag={f.hideTag}
-                  hideHeadline={f.hideHeadline}
-                  hideSubtext={f.hideSubtext}
-                  hideLogo={f.hideLogo}
+                  {...canvasProps(f, i)}
                 />
               </div>
             )
@@ -747,18 +753,7 @@ export function StepPreview({
             ) : effectiveTemplate ? (
               <FlyerCanvas
                 template={effectiveTemplate}
-                imageUrl={getFlyerBg(activeFlyer, safeIdx)}
-                text={activeFlyer.text}
-                subtext={activeFlyer.subtext}
-                fontFamily={activeFlyer.fontFamily}
-                headlineColor={activeFlyer.headlineColor}
-                accentColor={activeFlyer.accentColor}
-                categoryLabel={activeFlyer.categoryLabel}
-                logoUrl={state.logoPreviewUrl}
-                hideTag={activeFlyer.hideTag}
-                hideHeadline={activeFlyer.hideHeadline}
-                hideSubtext={activeFlyer.hideSubtext}
-                hideLogo={activeFlyer.hideLogo}
+                {...canvasProps(activeFlyer, safeIdx)}
                 className="rounded-xl overflow-hidden shadow-lg"
               />
             ) : null

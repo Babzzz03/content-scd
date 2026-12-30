@@ -1,4 +1,5 @@
 import { get, post, put } from "./client"
+import { logoColor } from "@/lib/logo"
 import type { BrandVoice, ContentTone } from "@/lib/types"
 
 interface ApiBrandVoice {
@@ -13,6 +14,8 @@ interface ApiBrandVoice {
   competitorBrands?: string[]
   sampleContent?: string
   styleNotes?: string
+  logoUrl?: string
+  brandColor?: string
   voiceProfile?: {
     taglineSuggestion?: string
     aboutBrandSummary?: string
@@ -42,6 +45,8 @@ interface ApiBrandVoice {
 export interface WebsiteBrandDraft {
   brand: Partial<BrandVoice>
   inferred: (keyof BrandVoice)[]
+  /** Colours found on the site, for the user to choose from */
+  colors: string[]
 }
 
 const VALID_TONES: ContentTone[] = [
@@ -75,7 +80,7 @@ export function createEmptyBrandVoice(): BrandVoice {
     competitors: [],
     styleNotes: "",
     primaryColor: "",
-    secondaryColor: "",
+    logoUrl: "",
     createdAt: now,
     updatedAt: now,
   }
@@ -110,8 +115,8 @@ function mapApiBrandVoice(doc: ApiBrandVoice | null): BrandVoice {
     emojiGuideline: doc.voiceProfile?.emojiGuideline ?? "",
     hashtagStrategy: doc.voiceProfile?.hashtagStrategy ?? "",
     platformNotes: doc.voiceProfile?.platformNotes ?? {},
-    primaryColor: "",
-    secondaryColor: "",
+    primaryColor: doc.brandColor ?? "",
+    logoUrl: doc.logoUrl ?? "",
     createdAt: doc.createdAt ? new Date(doc.createdAt) : new Date(),
     updatedAt: doc.updatedAt ? new Date(doc.updatedAt) : new Date(),
   }
@@ -129,6 +134,8 @@ function toApiPayload(brand: Partial<BrandVoice>) {
     competitorBrands: brand.competitors ?? [],
     sampleContent: brand.description ?? "",
     styleNotes: brand.styleNotes ?? "",
+    brandColor: brand.primaryColor ?? "",
+    logoUrl: brand.logoUrl ?? "",
     voiceProfile: {
       personalityAdjectives: brand.personalityAdjectives ?? [],
       languageToUse: brand.languageToUse ?? [],
@@ -158,9 +165,20 @@ export const brandVoiceApi = {
   /** Draft a brand voice from a website. Nothing is saved until save() is called. */
   fromWebsite: async (url: string): Promise<WebsiteBrandDraft> => {
     const res = await post<{
-      data: { url: string; brand: Partial<BrandVoice> & { inferred?: (keyof BrandVoice)[] } }
+      data: {
+        url: string
+        brand: Partial<BrandVoice> & { inferred?: (keyof BrandVoice)[] }
+        look?: { logo: string | null; main: string | null; colors: string[] }
+      }
     }>("/generate/brand-voice/website", { url })
     const { inferred = [], ...brand } = res.data.brand
-    return { brand: { ...brand, websiteUrl: res.data.url }, inferred }
+    const { logo = null, main = null, colors = [] } = res.data.look ?? {}
+    const fromLogo = logo ? await logoColor(logo).catch(() => null) : null
+    const options = [...new Set([fromLogo, ...colors].filter((c): c is string => !!c))]
+    return {
+      brand: { ...brand, websiteUrl: res.data.url, logoUrl: logo ?? "", primaryColor: fromLogo ?? main ?? "" },
+      inferred,
+      colors: options.slice(0, 6),
+    }
   },
 }

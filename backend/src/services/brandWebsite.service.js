@@ -85,26 +85,36 @@ const parseWebsiteUrl = (input) => {
 
 // ─── Fetching ─────────────────────────────────────────────────────────────────
 
+/** Every request goes through the address checks, whatever it fetches. */
+const request = (url, options) => axios.get(url.href, {
+  timeout: 12000,
+  signal: AbortSignal.timeout(15000),
+  maxRedirects: 5,
+  proxy: false,
+  httpAgent: new http.Agent({ lookup: safeLookup }),
+  httpsAgent: new https.Agent({ lookup: safeLookup }),
+  beforeRedirect: assertAllowed,
+  ...options,
+  headers: { 'User-Agent': 'Mozilla/5.0 (compatible; BrandProfileReader/1.0)', ...options.headers },
+})
+
 const fetchPage = async (url) => {
-  const res = await axios.get(url.href, {
+  const res = await request(url, {
     responseType: 'text',
-    timeout: 12000,
-    signal: AbortSignal.timeout(15000),
-    maxRedirects: 5,
     maxContentLength: MAX_PAGE_BYTES,
-    proxy: false,
-    httpAgent: new http.Agent({ lookup: safeLookup }),
-    httpsAgent: new https.Agent({ lookup: safeLookup }),
-    beforeRedirect: assertAllowed,
-    headers: {
-      'User-Agent': 'Mozilla/5.0 (compatible; BrandProfileReader/1.0)',
-      Accept: 'text/html,application/xhtml+xml',
-    },
+    headers: { Accept: 'text/html,application/xhtml+xml' },
   })
   if (!/html/i.test(res.headers['content-type'] || '')) {
     throw new WebsiteError('That link is not a web page. Use the address of your home page.')
   }
   return { html: res.data, url: new URL(res.request?.res?.responseUrl || url.href) }
+}
+
+/** A logo or stylesheet the page links to. It can live on another host, so it is checked again. */
+const fetchFile = async (url, { maxBytes, accept }) => {
+  assertAllowed(url)
+  const res = await request(url, { responseType: 'arraybuffer', maxContentLength: maxBytes, headers: { Accept: accept } })
+  return { data: Buffer.from(res.data), type: String(res.headers['content-type'] || '').split(';')[0].trim().toLowerCase() }
 }
 
 /** Turn a network failure into something the user can act on. */
@@ -214,7 +224,7 @@ const formatPage = (url, page) => [
 
 // ─── Main ─────────────────────────────────────────────────────────────────────
 
-/** @returns {Promise<{ url: string, pages: string[], siteText: string }>} */
+/** @returns {Promise<{ url: string, pages: string[], home: { html: string, url: URL }, siteText: string }>} */
 const readWebsite = async (input) => {
   const start = parseWebsiteUrl(input)
 
@@ -241,8 +251,9 @@ const readWebsite = async (input) => {
   return {
     url: home.url.href,
     pages: pages.map(({ url }) => url.pathname),
+    home,
     siteText: pages.map(({ url, page }) => formatPage(url, page)).join('\n\n'),
   }
 }
 
-module.exports = { readWebsite, parseWebsiteUrl, extractPage, findKeyPages, isPublicIp, WebsiteError }
+module.exports = { readWebsite, fetchFile, attributes, parseWebsiteUrl, extractPage, findKeyPages, isPublicIp, WebsiteError }

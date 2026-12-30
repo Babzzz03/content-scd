@@ -53,7 +53,8 @@ test('slides without a headline are dropped and the rest are capped at ten', () 
 
 test('a picture stays with its own tweet when the model skips one', () => {
   const [post] = withTweetSlides([{ threadParts: ['b', 'c', 'd'], slides: [{ tweet: 2, headline: 'B' }, { tweet: '4', headline: 'D', text: 'd' }] }])
-  assert.deepEqual(post.slides, [{ headline: 'B', text: '' }, { headline: '', text: '' }, { headline: 'D', text: 'd' }])
+  assert.deepEqual(post.slides.map(({ headline, text }) => ({ headline, text })), [{ headline: 'B', text: '' }, { headline: '', text: '' }, { headline: 'D', text: 'd' }])
+  assert.deepEqual(post.slides.map((s) => s.design.layout), ['point', 'point', 'closing'])
 })
 
 test('a stray comma does not lose the whole answer', () => {

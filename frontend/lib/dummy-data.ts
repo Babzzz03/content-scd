@@ -318,7 +318,6 @@ export const DUMMY_BRAND_VOICE: BrandVoice = {
   styleNotes:
     "Avoid overly corporate language. Speak like a brilliant friend who happens to be a marketing expert. Use em dashes, short punchy sentences, and occasional rhetorical questions.",
   primaryColor: "#6366f1",
-  secondaryColor: "#f59e0b",
   createdAt: new Date(Date.now() - 7 * 24 * 60 * 60 * 1000),
   updatedAt: new Date(Date.now() - 2 * 24 * 60 * 60 * 1000),
 }

@@ -1,5 +1,25 @@
 const BrandVoice = require('../models/BrandVoice')
-const { ok, notFound } = require('../utils/apiResponse')
+const { cloudinary } = require('../middleware/upload.middleware')
+const logger = require('../utils/logger')
+const { ok, badRequest, error } = require('../utils/apiResponse')
+
+// ─── Logo ─────────────────────────────────────────────────────────────────────
+
+const LOGO_DATA_URL = /^data:image\/(png|jpe?g|webp|svg\+xml);base64,[a-z0-9+/=]+$/i
+const MAX_LOGO_CHARS = 4 * 1024 * 1024
+
+/** Stored as a PNG, so an SVG cannot carry scripts and every flyer can draw it. */
+const uploadLogo = (dataUrl) => cloudinary.uploader.upload(dataUrl, {
+  folder: 'postflow/brand',
+  format: 'png',
+  transformation: [{ width: 600, height: 600, crop: 'limit' }],
+})
+
+const removeLogo = (publicId) => {
+  cloudinary.uploader.destroy(publicId).catch((err) => logger.warn('Old logo not deleted', { publicId, err: err.message }))
+}
+
+// ─── Brand voice ──────────────────────────────────────────────────────────────
 
 const getBrandVoice = async (req, res) => {
   const doc = await BrandVoice.findOne({ user: req.user._id })
@@ -17,16 +37,41 @@ const saveBrandVoice = async (req, res) => {
     if (req.body.voiceProfile?.[f] !== undefined) update[`voiceProfile.${f}`] = req.body.voiceProfile[f]
   })
 
+  const { brandColor, logoUrl } = req.body
+  if (brandColor !== undefined) {
+    if (brandColor && !/^#[0-9a-f]{6}$/i.test(brandColor)) return badRequest(res, 'Pick a valid brand colour')
+    update.brandColor = brandColor.toLowerCase()
+  }
+
+  // A new logo arrives as image data, and clearing it as an empty string. Any
+  // other address is ignored: only our own copy may be stored.
+  const before = await BrandVoice.findOne({ user: req.user._id }).select('logoPublicId')
+  const isNewLogo = typeof logoUrl === 'string' && logoUrl.startsWith('data:')
+  if (isNewLogo) {
+    if (logoUrl.length > MAX_LOGO_CHARS || !LOGO_DATA_URL.test(logoUrl)) return badRequest(res, 'Use a PNG, JPG, WebP or SVG logo under 3 MB')
+    try {
+      const file = await uploadLogo(logoUrl)
+      Object.assign(update, { logoUrl: file.secure_url, logoPublicId: file.public_id })
+    } catch (err) {
+      logger.warn('Logo upload failed', { status: err.http_code, err: err.message })
+      return error(res, 'Your logo could not be saved. Try another file, or remove it and save again.', 502)
+    }
+  } else if (logoUrl === '') {
+    Object.assign(update, { logoUrl: '', logoPublicId: '' })
+  }
+
   const doc = await BrandVoice.findOneAndUpdate(
     { user: req.user._id },
     { user: req.user._id, ...update },
     { upsert: true, new: true }
   )
+  if (before?.logoPublicId && before.logoPublicId !== doc.logoPublicId) removeLogo(before.logoPublicId)
   ok(res, { brandVoice: doc }, 'Brand voice saved')
 }
 
 const deleteBrandVoice = async (req, res) => {
-  await BrandVoice.findOneAndDelete({ user: req.user._id })
+  const doc = await BrandVoice.findOneAndDelete({ user: req.user._id })
+  if (doc?.logoPublicId) removeLogo(doc.logoPublicId)
   ok(res, {}, 'Brand voice deleted')
 }
 

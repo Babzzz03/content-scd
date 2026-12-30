@@ -39,8 +39,8 @@ const initAgenda = async () => {
   }
 
   /** Jobs of this name that are waiting to run or running right now. */
-  const pendingJobs = (name) => agenda.jobs({
-    name,
+  const pendingJobs = (...names) => agenda.jobs({
+    name: { $in: names },
     $or: [{ nextRunAt: { $ne: null } }, { lockedAt: { $ne: null } }],
   })
 
@@ -61,10 +61,13 @@ const initAgenda = async () => {
         // A failed attempt leaves the post "scheduled". With no retry coming,
         // the minute sweep would pick it straight back up, so close it out.
         const Post = require('../models/Post')
-        await Post.updateOne(
-          { _id: postId, status: 'scheduled' },
-          { status: 'failed', automationError: err.message }
-        )
+        const { explainFailure } = require('../services/posting.service')
+        const post = await Post.findOne({ _id: postId, status: 'scheduled' })
+        if (post) {
+          post.status = 'failed'
+          post.automationError = explainFailure(err, post.platform)
+          await post.save()
+        }
       }
       throw err
     }
@@ -74,12 +77,23 @@ const initAgenda = async () => {
   defineBrowserJob('engage', { concurrency: 2 }, async (job) => {
     const AutomationHub = require('../../automation')
     const { attempt = 0, ...payload } = job.attrs.data
+    const health = require('../services/accountHealth.service')
+    const isInstagram = payload.platform === 'instagram'
+    let account
+    let hasStarted = false
     try {
       const PlatformAccount = require('../models/PlatformAccount')
       const { decryptObject } = require('../services/encryption.service')
-      const account = await PlatformAccount.findOne({ _id: payload.platformAccountId, isActive: true })
+      account = await PlatformAccount.findOne({ _id: payload.platformAccountId, isActive: true })
         .select('+encryptedCredentials')
       if (!account) throw new Error('No active platform account found for this engagement')
+
+      if (isInstagram) {
+        await health.assertUsable(account._id, { kind: 'comment', siblings: await health.findSiblings(account.platform, account.username) })
+        await health.recordSessionStart(account)
+        hasStarted = true
+        payload.guard = require('../services/outreachComments.service').guardFor(account)
+      }
 
       // Read here, not when queued, so a comment always uses the latest brand voice
       const BrandVoice = require('../models/BrandVoice')
@@ -93,7 +107,12 @@ const initAgenda = async () => {
         username: account.username,
         sessionFile: account.sessionFile ? path.resolve(sessionsDir, account.sessionFile) : null,
       })
+      if (hasStarted) await health.recordSuccess(account)
     } catch (err) {
+      if (hasStarted) await health.recordFailure(account, err)
+      // Instagram is never tried again by itself. After a warning that makes things
+      // worse, and the user can simply start another run
+      if (isInstagram) throw err
       const retryDisabled = process.env.DISABLE_AUTO_RETRY === 'true'
       if (!retryDisabled && attempt < 2) {
         const delayMs = (attempt + 1) * 3 * 60 * 1000  // 3 min, 6 min
@@ -104,13 +123,27 @@ const initAgenda = async () => {
     }
   })
 
+  // ── Publish through an official connection. No browser involved ───────────
+  agenda.define('publish-direct', { concurrency: 2 }, async (job) => {
+    const { publishDirect } = require('../services/social.service')
+    await publishDirect(job.attrs.data.postId)
+  })
+
+  agenda.define('check-direct-posts', { concurrency: 1 }, async () => {
+    const { checkDirectPosts } = require('../services/social.service')
+    await checkDirectPosts()
+  })
+
   // ── Check and queue due scheduled posts ──────────────────────────────────
-  defineBrowserJob('check-scheduled-posts', { concurrency: 1 }, async () => {
+  // Runs everywhere. A post that needs a browser waits in the queue for an
+  // instance that has one, the others go out from here.
+  agenda.define('check-scheduled-posts', { concurrency: 1 }, async () => {
+    const { publishJobFor } = require('../services/social.service')
     const Post = require('../models/Post')
     const { SCHEDULER_BATCH_SIZE } = require('../config/constants')
     // A post waiting its turn, or waiting out a retry delay, is still
     // "scheduled". Queueing it again would publish early or skip the backoff.
-    const queued = (await pendingJobs('publish-post')).map((job) => job.attrs.data.postId)
+    const queued = (await pendingJobs('publish-post', 'publish-direct')).map((job) => job.attrs.data.postId)
     const duePosts = await Post.find({
       _id: { $nin: queued },
       status: 'scheduled',
@@ -119,10 +152,10 @@ const initAgenda = async () => {
       .sort({ scheduledAt: 1 })
       .limit(SCHEDULER_BATCH_SIZE)
       .lean()
-      .select('_id')
+      .select('platformAccountId')
 
-    for (const { _id } of duePosts) {
-      await agenda.now('publish-post', { postId: _id })
+    for (const post of duePosts) {
+      await agenda.now(await publishJobFor(post), { postId: post._id })
     }
 
     if (duePosts.length > 0) {
@@ -401,6 +434,12 @@ const initAgenda = async () => {
     logger.info('Daily post counts reset')
   })
 
+  // ── Hourly: end paid plans that ran out ───────────────────────────────────
+  agenda.define('expire-plans', { concurrency: 1 }, async () => {
+    const { expirePlans } = require('../services/paystack.service')
+    await expirePlans()
+  })
+
   // ── Delete finished one-off jobs to keep MongoDB clean ────────────────────
   // "complete" also fires after every run of a repeating job, successful or not.
   // Removing those would end the schedule after its first run.
@@ -423,15 +462,17 @@ const initAgenda = async () => {
   // Schedule recurring jobs (idempotent — Agenda skips if already scheduled)
   // Only schedule the browser-dependent sweeps where a browser can actually run
   if (browserJobsEnabled()) {
-    await agenda.every('1 minute', 'check-scheduled-posts', {}, { skipImmediate: true })
     await agenda.every('10 minutes', 'dispatch-dm-queue', {}, { skipImmediate: true })
     await agenda.every('30 minutes', 'check-lead-replies', {}, { skipImmediate: true })
   } else {
     logger.info('Browser jobs disabled on this instance (ENABLE_BROWSER_JOBS=false)')
   }
+  await agenda.every('1 minute', 'check-scheduled-posts', {}, { skipImmediate: true })
+  await agenda.every('1 minute', 'check-direct-posts', {}, { skipImmediate: true })
   await agenda.every('1 day', 'reset-daily-counts', {}, { skipImmediate: true })
   await agenda.every('30 seconds', 'whatsapp:drain-queue', {}, { skipImmediate: true })
   await agenda.every('1 hour', 'prepare-followups', {}, { skipImmediate: true })
+  await agenda.every('1 hour', 'expire-plans', {}, { skipImmediate: true })
 
   logger.info('Agenda job queue started')
   return agenda

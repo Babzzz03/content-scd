@@ -11,7 +11,12 @@ const platformAccountSchema = new mongoose.Schema(
 
     // Encrypted session cookie — decrypted only in automation service
     // Shape (pre-encryption): { cookieName, cookieValue }
-    encryptedCredentials: { type: String, required: true, select: false },
+    // Missing when the account was only connected by signing in on the platform
+    encryptedCredentials: { type: String, default: null, select: false },
+
+    // The official connection, used for publishing when it is there
+    externalAccountId: { type: String, default: null },
+    needsReconnect:    { type: Boolean, default: false },
 
     // Cached Playwright storageState path — reused across runs to avoid re-injecting the cookie
     sessionFile: { type: String, default: null },
@@ -59,5 +64,10 @@ const platformAccountSchema = new mongoose.Schema(
 )
 
 platformAccountSchema.index({ user: 1, platform: 1, username: 1 }, { unique: true })
+// One real account can never publish for two customers
+platformAccountSchema.index(
+  { externalAccountId: 1 },
+  { unique: true, partialFilterExpression: { externalAccountId: { $type: 'string' } } }
+)
 
 module.exports = mongoose.model('PlatformAccount', platformAccountSchema)

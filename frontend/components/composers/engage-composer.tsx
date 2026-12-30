@@ -210,7 +210,7 @@ export function EngageComposer({ platform, open, onClose }: EngageComposerProps)
     new Promise<void>((resolve) => setTimeout(resolve, Math.min(ms, 2000)))
 
   const handleStartAutomation = async () => {
-    if (!isTargetValid || !account.connected || !account.accountId) return
+    if (!isTargetValid || !account.cookieAccountId) return
     stopRef.current = false
     setIsAutomating(true)
     setAutomationStatus("running")
@@ -253,7 +253,7 @@ export function EngageComposer({ platform, open, onClose }: EngageComposerProps)
     try {
       await postsApi.engage({
         platform,
-        platformAccountId: account.accountId,
+        platformAccountId: account.cookieAccountId,
         topic,
         replyText,
         repeatCount: actionsPerRun,
@@ -507,11 +507,13 @@ export function EngageComposer({ platform, open, onClose }: EngageComposerProps)
             ) : (
               <div className="space-y-4">
                 {/* Connection warning */}
-                {!account.connected && (
+                {!account.cookieAccountId && (
                   <div className="flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 dark:border-amber-800 dark:bg-amber-950/30 px-4 py-3">
                     <AlertTriangle className="size-3.5 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
                     <p className="text-xs text-amber-700 dark:text-amber-300">
-                      Connect your {PLATFORM_LABELS[platform]} account in Settings first
+                      {account.connected
+                        ? `Automatic comments need your ${PLATFORM_LABELS[platform]} session cookie. Add it in Settings first`
+                        : `Connect your ${PLATFORM_LABELS[platform]} account in Settings first`}
                     </p>
                   </div>
                 )}
@@ -663,7 +665,7 @@ export function EngageComposer({ platform, open, onClose }: EngageComposerProps)
                 <Button
                   className="w-full"
                   onClick={handleStartAutomation}
-                  disabled={!isTargetValid || !account.connected || isAutomating}
+                  disabled={!isTargetValid || !account.cookieAccountId || isAutomating}
                 >
                   <Play className="size-3.5 mr-2" />
                   Start Automation

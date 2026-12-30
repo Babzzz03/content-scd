@@ -8,14 +8,27 @@ export interface PlatformAccount {
   profileImageUrl: string | null
   isActive: boolean
   isVerified: boolean
+  hasCookie: boolean
+  isDirect: boolean
+  needsReconnect: boolean
   dailyPostCount: number
   lastPostedAt: string | null
   createdAt: string
 }
 
+interface AccountList {
+  data: { accounts: PlatformAccount[]; directPlatforms: PlatformAccount['platform'][] }
+}
+
 export const platformApi = {
-  list: () =>
-    get<{ data: { accounts: PlatformAccount[] } }>('/platforms'),
+  list: () => get<AccountList>('/platforms'),
+
+  /** Where to sign in on the platform, or connected: true when nothing is left to do */
+  connectDirect: (platform: PlatformAccount['platform']) =>
+    post<{ data: { authUrl: string | null; connected: boolean } }>(`/platforms/connect/${platform}`, {}),
+
+  /** Reads what is really connected, after coming back from the platform */
+  sync: () => post<AccountList>('/platforms/sync', {}),
 
   connect: (body: {
     platform: string

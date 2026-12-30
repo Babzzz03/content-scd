@@ -1,3 +1,5 @@
+const { canRun, findSiblings } = require('../services/accountHealth.service')
+const { DAILY_LIMIT, leftToday } = require('../services/outreachComments.service')
 const Post = require('../models/Post')
 const { publishPost } = require('../services/posting.service')
 const { ok, created, notFound, badRequest, forbidden } = require('../utils/apiResponse')
@@ -17,14 +19,30 @@ const PLATFORM_LABELS = { x: 'X', linkedin: 'LinkedIn', instagram: 'Instagram' }
 const resolveAccountId = async (userId, platform, accountId) => {
   const filter = { user: userId, platform, isActive: true }
   if (accountId) filter._id = accountId
-  const accounts = await PlatformAccount.find(filter).select('_id').limit(2).lean()
-  return accounts.length === 1 ? accounts[0]._id : null
+  const accounts = await PlatformAccount.find(filter).select('externalAccountId').lean()
+  // A cookie for one handle and an official connection for another may both be
+  // there. The official one is the one meant for publishing
+  const official = accounts.filter((a) => a.externalAccountId)
+  const choices = official.length ? official : accounts
+  return choices.length === 1 ? choices[0]._id : null
 }
 
 const noAccountMessage = (platform) =>
   `Connect your ${PLATFORM_LABELS[platform]} account in Settings before scheduling or publishing.`
 
-const NO_SCHEDULING = 'Scheduling is not included in your plan. Upgrade to schedule posts, or save this as a draft.'
+/** The rest describe what really happened to a post, so only the server sets them. */
+const USER_STATUSES = ['draft', 'scheduled']
+
+/** A post the user sends again starts over, with its old failure cleared. */
+const clearFailure = (post) => {
+  post.automationAttempts = 0
+  post.automationError = null
+  post.submittedAt = null
+  post.publishKey = null
+  post.externalPostId = null
+}
+
+const NO_SCHEDULING = 'Your plan does not include scheduling or publishing. Upgrade to send posts, or save this as a draft.'
 
 // ── List posts ────────────────────────────────────────────────────────────────
 
@@ -67,15 +85,14 @@ const createPost = async (req, res) => {
 
   // Honour explicit status from body; fall back to scheduledAt heuristic
   const explicitStatus = req.body.status
-  const validStatuses = ['draft', 'scheduled', 'publishing', 'published', 'failed']
-  const status = validStatuses.includes(explicitStatus)
+  const status = USER_STATUSES.includes(explicitStatus)
     ? explicitStatus
     : (scheduledAt ? 'scheduled' : 'draft')
 
   // Refuse now rather than say "scheduled" and fail silently when the time comes
   let accountId = platformAccountId
   if (status === 'scheduled') {
-    const canSchedule = !scheduledAt || hasFeature(req.user, 'scheduling')
+    const canSchedule = hasFeature(req.user, 'scheduling')
     accountId = canSchedule && await resolveAccountId(req.user._id, platform, platformAccountId)
     if (!accountId) {
       // The upload has already reached Cloudinary by this point
@@ -124,6 +141,18 @@ const updatePost = async (req, res) => {
     return badRequest(res, 'Cannot edit a published post')
   }
 
+  // The user looked and found the post we could not confirm
+  if (req.body.status === 'published' && post.status === 'failed' && post.submittedAt) {
+    post.status = 'published'
+    post.publishedAt = post.submittedAt
+    post.automationError = null
+    await post.save()
+    return ok(res, { post }, 'Post marked as published')
+  }
+  if (req.body.status !== undefined && !USER_STATUSES.includes(req.body.status)) {
+    return badRequest(res, 'Invalid status')
+  }
+
   const allowed = ['content', 'hashtags', 'scheduledAt', 'status', 'postType', 'threadParts', 'platformAccountId']
   allowed.forEach((field) => {
     if (req.body[field] !== undefined) post[field] = req.body[field]
@@ -131,10 +160,11 @@ const updatePost = async (req, res) => {
   if (req.body.scheduledAt) post.scheduledAt = new Date(req.body.scheduledAt)
 
   if (post.status === 'scheduled') {
-    if (post.scheduledAt && !hasFeature(req.user, 'scheduling')) return forbidden(res, NO_SCHEDULING)
+    if (!hasFeature(req.user, 'scheduling')) return forbidden(res, NO_SCHEDULING)
     post.platformAccountId = await resolveAccountId(req.user._id, post.platform, post.platformAccountId)
     if (!post.platformAccountId) return badRequest(res, noAccountMessage(post.platform))
   }
+  if (post.isModified('status')) clearFailure(post)
 
   await post.save()
   ok(res, { post }, 'Post updated')
@@ -167,16 +197,20 @@ const publishNow = async (req, res) => {
   const post = await Post.findOne({ _id: req.params.id, user: req.user._id })
   if (!post) return notFound(res, 'Post not found')
   if (post.status === 'published') return badRequest(res, 'Post is already published')
+  if (post.status === 'publishing') return badRequest(res, 'This post is already being published')
 
   const accountId = await resolveAccountId(req.user._id, post.platform, post.platformAccountId)
   if (!accountId) return badRequest(res, noAccountMessage(post.platform))
-  if (String(post.platformAccountId) !== String(accountId)) {
-    post.platformAccountId = accountId
-    await post.save()
+  post.platformAccountId = accountId
+  if (post.status === 'failed') {
+    post.status = 'scheduled'
+    clearFailure(post)
   }
+  await post.save()
 
   const { getAgenda } = require('../jobs/agenda')
-  await getAgenda().now('publish-post', { postId: post._id })
+  const { publishJobFor } = require('../services/social.service')
+  await getAgenda().now(await publishJobFor(post), { postId: post._id })
   ok(res, { message: 'Publishing queued' }, 'Publishing in progress')
 }
 
@@ -194,9 +228,16 @@ const engageNow = async (req, res) => {
   try {
     cookie = decryptObject(account.encryptedCredentials)
   } catch {
-    return badRequest(res, 'No session cookie found — reconnect your account in Settings')
+    return badRequest(res, "Commenting on other people's posts needs your session cookie. Add it in Settings, then try again")
   }
-  if (!cookie) return badRequest(res, 'No session cookie found — reconnect your account in Settings')
+  if (!cookie) return badRequest(res, "Commenting on other people's posts needs your session cookie. Add it in Settings, then try again")
+
+  // Said now rather than left to fail in the queue, where nobody would see why
+  if (platform === 'instagram') {
+    const verdict = canRun(account, { kind: 'comment', siblings: await findSiblings(platform, account.username) })
+    if (!verdict.ok) return badRequest(res, verdict.reason)
+    if (!(await leftToday(account._id))) return badRequest(res, `You have reached today's limit of ${DAILY_LIMIT} comments. It protects your account.`)
+  }
 
   const BrandVoice = require('../models/BrandVoice')
   const brandVoiceDoc = await BrandVoice.findOne({ user: req.user._id }).lean()
@@ -225,12 +266,13 @@ const engageNow = async (req, res) => {
 
 const getStats = async (req, res) => {
   const userId = req.user._id
-  const [scheduled, drafts, published] = await Promise.all([
+  const [scheduled, drafts, published, failed] = await Promise.all([
     Post.countDocuments({ user: userId, status: 'scheduled' }),
     Post.countDocuments({ user: userId, status: 'draft' }),
     Post.countDocuments({ user: userId, status: 'published' }),
+    Post.countDocuments({ user: userId, status: 'failed' }),
   ])
-  ok(res, { scheduled, drafts, published, total: scheduled + drafts + published })
+  ok(res, { scheduled, drafts, published, failed, total: scheduled + drafts + published + failed })
 }
 
 module.exports = { listPosts, createPost, getPost, updatePost, deletePost, publishNow, engageNow, getStats }

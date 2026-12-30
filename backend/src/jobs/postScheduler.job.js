@@ -2,19 +2,31 @@ const Post = require('../models/Post')
 const logger = require('../utils/logger')
 
 /**
- * Reset "publishing" posts stuck from a previous crashed run.
- * Called once at startup before Agenda initializes.
+ * Deal with posts a crash left as "publishing". Called once at startup, before
+ * Agenda. Only a post that was never submitted may be sent again. For the rest
+ * nobody can tell from here whether it went out, so the user is asked to check.
+ *
+ * Posts with a publishKey are left out: checkDirectPosts can ask what happened.
  */
 const recoverStuckPosts = async () => {
-  // When DISABLE_AUTO_RETRY=true, mark stuck posts as failed instead of re-queuing them
+  const { maybeLive } = require('../services/posting.service')
+
+  const submitted = await Post.find({ status: 'publishing', publishKey: null, submittedAt: { $ne: null } })
+  for (const post of submitted) {
+    post.status = 'failed'
+    post.automationError = maybeLive(post.platform)
+    await post.save()
+  }
+
   const retryDisabled = process.env.DISABLE_AUTO_RETRY === 'true'
-  const newStatus = retryDisabled ? 'failed' : 'scheduled'
-  const result = await Post.updateMany(
-    { status: 'publishing' },
-    { status: newStatus }
+  const { modifiedCount } = await Post.updateMany(
+    { status: 'publishing', publishKey: null, submittedAt: null },
+    retryDisabled
+      ? { status: 'failed', automationError: 'Posting was interrupted before it was sent. Try again.' }
+      : { status: 'scheduled' }
   )
-  if (result.modifiedCount > 0) {
-    logger.info(`Recovered ${result.modifiedCount} stuck "publishing" post(s) → marked as "${newStatus}"`)
+  if (submitted.length || modifiedCount) {
+    logger.info('Recovered interrupted posts', { needChecking: submitted.length, [retryDisabled ? 'failed' : 'rescheduled']: modifiedCount })
   }
 }
 

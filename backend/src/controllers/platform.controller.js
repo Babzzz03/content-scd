@@ -1,7 +1,7 @@
 const PlatformAccount = require('../models/PlatformAccount')
 const { encryptObject, decryptObject } = require('../services/encryption.service')
-const { ok, created, notFound, badRequest, forbidden } = require('../utils/apiResponse')
-const { PLANS } = require('../config/constants')
+const { ok, created, notFound, badRequest, forbidden, error: apiError } = require('../utils/apiResponse')
+const social = require('../services/social.service')
 const AutomationHub = require('../../automation')
 const accountHealth = require('../services/accountHealth.service')
 const logger = require('../utils/logger')
@@ -15,10 +15,56 @@ const PLATFORM_COOKIE_NAME = {
 
 // ── List connected accounts ───────────────────────────────────────────────────
 
+/** What the browser may know: that a cookie or connection exists, never its value. */
+const toPublic = ({ encryptedCredentials, externalAccountId, sessionFile, ...account }) => ({
+  ...account,
+  hasCookie: Boolean(encryptedCredentials),
+  isDirect: Boolean(externalAccountId),
+})
+
 const listAccounts = async (req, res) => {
   const accounts = await PlatformAccount.find({ user: req.user._id, isActive: true })
-    .select('-encryptedCredentials')
-  ok(res, { accounts })
+    .select('+encryptedCredentials').lean()
+  // The first account of a platform is the one posts go out from
+  accounts.sort((a, b) => Boolean(b.externalAccountId) - Boolean(a.externalAccountId))
+  ok(res, { accounts: accounts.map(toPublic), directPlatforms: social.directPlatforms() })
+}
+
+// ── Connect by signing in on the platform ─────────────────────────────────────
+
+/**
+ * Problems at the provider are ours, not the customer's. They are never asked
+ * for a card. Only people listed in BILLING_MANAGER_USER_IDS see what to do.
+ */
+const providerProblem = (req, res, err) => {
+  if (err.statusCode) return apiError(res, err.message, err.statusCode)
+  logger.error('Posting provider problem', { userId: req.user._id, code: err.code, status: err.httpStatus, err: err.message, details: err.details })
+  if (err.httpStatus !== 402) {
+    return apiError(res, 'We could not reach the connection service. Please try again in a moment.', 503)
+  }
+  const managers = (process.env.BILLING_MANAGER_USER_IDS || '').split(',').map((id) => id.trim())
+  const details = managers.includes(String(req.user._id))
+    ? { nextAction: err.details?.nextAction, dashboardUrl: err.details?.dashboardUrl }
+    : null
+  return apiError(res, 'New connections are paused for a short while. Please try again later.', 503, details)
+}
+
+const connectDirect = async (req, res) => {
+  try {
+    const authUrl = await social.connect(req.user, req.params.platform)
+    ok(res, { authUrl, connected: !authUrl })
+  } catch (err) {
+    providerProblem(req, res, err)
+  }
+}
+
+const syncAccounts = async (req, res) => {
+  try {
+    await social.syncAccounts(req.user)
+  } catch (err) {
+    return providerProblem(req, res, err)
+  }
+  return listAccounts(req, res)
 }
 
 // ── Connect / update a platform account (cookie-based) ────────────────────────
@@ -29,14 +75,7 @@ const connectAccount = async (req, res) => {
   if (!PLATFORM_COOKIE_NAME[platform]) return badRequest(res, 'Invalid platform')
   if (!username || !cookie) return badRequest(res, 'username and cookie are required')
 
-  // Enforce plan platform limit (skipped when DISABLE_PLAN_CHECKS=true)
-  if (process.env.DISABLE_PLAN_CHECKS !== 'true') {
-    const existingCount = await PlatformAccount.countDocuments({ user: req.user._id, isActive: true })
-    const limit = PLANS[req.user.plan]?.platforms || 1
-    if (existingCount >= limit) {
-      return forbidden(res, `Your plan allows ${limit} connected platform(s). Upgrade to add more.`)
-    }
-  }
+  if (!(await social.hasRoomFor(req.user, platform))) return forbidden(res, social.noRoomMessage(req.user))
 
   const cookieName = PLATFORM_COOKIE_NAME[platform]
   const encryptedCredentials = encryptObject({ cookieName, cookieValue: cookie })
@@ -57,9 +96,7 @@ const connectAccount = async (req, res) => {
     { upsert: true, new: true }
   )
 
-  const safe = account.toObject()
-  delete safe.encryptedCredentials
-  created(res, { account: safe }, 'Account connected')
+  created(res, { account: toPublic({ ...account.toObject(), encryptedCredentials }) }, 'Account connected')
 }
 
 // ── Update cookie ─────────────────────────────────────────────────────────────
@@ -72,9 +109,8 @@ const updateCredentials = async (req, res) => {
   const { cookie } = req.body
   if (!cookie) return badRequest(res, 'cookie is required')
 
-  const existing = decryptObject(account.encryptedCredentials)
   account.encryptedCredentials = encryptObject({
-    cookieName:  existing.cookieName,
+    cookieName:  PLATFORM_COOKIE_NAME[account.platform],
     cookieValue: cookie,
   })
   // Invalidate cached session — next automation run will re-inject
@@ -94,12 +130,18 @@ const updateCredentials = async (req, res) => {
 // ── Disconnect account ────────────────────────────────────────────────────────
 
 const disconnectAccount = async (req, res) => {
-  const account = await PlatformAccount.findOneAndUpdate(
-    { _id: req.params.id, user: req.user._id },
-    { isActive: false, sessionFile: null },
-    { new: true }
-  )
+  const account = await PlatformAccount.findOne({ _id: req.params.id, user: req.user._id })
   if (!account) return notFound(res, 'Account not found')
+  try {
+    await social.disconnect(account)
+  } catch (err) {
+    return providerProblem(req, res, err)
+  }
+  // The cookie goes too. Nobody expects a disconnected account to stay usable
+  Object.assign(account, {
+    isActive: false, sessionFile: null, encryptedCredentials: null, externalAccountId: null, needsReconnect: false,
+  })
+  await account.save()
   ok(res, {}, 'Account disconnected')
 }
 
@@ -193,5 +235,5 @@ const clearAccountHealth = async (req, res) => {
 
 module.exports = {
   listAccounts, connectAccount, updateCredentials, disconnectAccount,
-  verifyCookie, clearAccountHealth,
+  verifyCookie, clearAccountHealth, connectDirect, syncAccounts,
 }

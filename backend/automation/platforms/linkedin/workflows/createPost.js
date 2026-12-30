@@ -13,7 +13,7 @@ const { sleep, actionDelay, randInt } = require('../../../utils/random')
 const logger = require('../../../../src/utils/logger')
 const path = require('path')
 
-const createPost = async (page, human, { content, hashtags = [], mediaUrls = [] }) => {
+const createPost = async (page, human, { content, hashtags = [], mediaUrls = [], onSubmit }) => {
   // Navigate to feed if not already there
   if (!page.url().includes('linkedin.com/feed')) {
     await human.goto(sel.HOME_URL)
@@ -103,6 +103,8 @@ const createPost = async (page, human, { content, hashtags = [], mediaUrls = [] 
 
   if (!postButton) throw new Error('LinkedIn: Post button not found in modal')
 
+  // Last step that can be undone. If this fails, nothing has been posted.
+  await onSubmit?.()
   await postButton.click()
   logger.info('LinkedIn: Post button clicked')
 

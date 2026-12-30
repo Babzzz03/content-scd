@@ -1,5 +1,6 @@
 "use client"
 
+import { Suspense } from "react"
 import { Settings } from "lucide-react"
 import { ConnectedAccounts } from "@/components/settings/connected-accounts"
 import { AIProviders } from "@/components/settings/ai-providers"
@@ -27,7 +28,9 @@ export default function SettingsPage() {
             <AIProviders />
           </section>
           <section>
-            <ConnectedAccounts />
+            <Suspense>
+              <ConnectedAccounts />
+            </Suspense>
           </section>
         </div>
       </div>

@@ -27,5 +27,7 @@ export const subscriptionApi = {
     post<{ data: { authorizationUrl: string; reference: string } }>('/subscription/checkout', { planId }),
 
   verifyPayment: (reference: string) =>
-    get<{ data: { transaction: unknown } }>(`/subscription/verify/${reference}`),
+    get<{ data: { plan: string; subscriptionExpiresAt: string | null } }>(
+      `/subscription/verify/${encodeURIComponent(reference)}`
+    ),
 }

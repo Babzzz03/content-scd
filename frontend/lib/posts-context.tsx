@@ -51,27 +51,48 @@ export function PostsProvider({ children }: { children: React.ReactNode }) {
   const [scheduledPosts, setScheduledPosts] = useState<ScheduledPost[]>([])
   const [isLoading, setIsLoading] = useState(false)
 
-  const refresh = useCallback(async () => {
+  const load = useCallback(async () => {
     if (!getAccessToken()) {
       setScheduledPosts([])
       return
     }
 
-    setIsLoading(true)
     try {
       const res = await postsApi.list()
       setScheduledPosts(res.data.posts.map(apiPostToScheduled))
     } catch {
-      // Not authenticated yet — leave list empty
+      // Not signed in yet, or the server is away: keep what is on screen
+    }
+  }, [])
+
+  const refresh = useCallback(async () => {
+    try {
+      setIsLoading(true)
+      await load()
     } finally {
       setIsLoading(false)
     }
-  }, [])
+  }, [load])
 
   useEffect(() => {
     if (!getAccessToken()) return
     refresh()
   }, [refresh])
+
+  // Publishing happens on the server and takes a minute or more. Without asking
+  // again, a post would read "publishing" for as long as the page stays open.
+  const isPublishing = scheduledPosts.some((p) => p.status === "publishing")
+  useEffect(() => {
+    if (!isPublishing) return
+    const timer = setInterval(load, 15_000)
+    return () => clearInterval(timer)
+  }, [isPublishing, load])
+
+  // Scheduled posts go out while nobody is looking
+  useEffect(() => {
+    window.addEventListener("focus", load)
+    return () => window.removeEventListener("focus", load)
+  }, [load])
 
   const addScheduledPost = async (payload: NewPostPayload): Promise<ScheduledPost> => {
     const formData = new FormData()

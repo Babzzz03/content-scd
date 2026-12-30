@@ -24,7 +24,7 @@ require.cache[agendaPath] = { id: agendaPath, filename: agendaPath, loaded: true
 const { initAgenda } = require('../agenda')
 
 const NEEDS_BROWSER = [
-  'publish-post', 'engage', 'check-scheduled-posts', 'discover-leads',
+  'publish-post', 'engage', 'discover-leads',
   'send-lead-dm', 'dispatch-dm-queue', 'check-lead-replies',
 ]
 
@@ -44,6 +44,9 @@ test('an instance without a browser never registers browser jobs', async () => {
   const agenda = await boot('false')
   for (const name of NEEDS_BROWSER) assert.ok(!agenda.defined.includes(name), name)
   assert.ok(agenda.defined.includes('whatsapp:drain-queue'))
+  // Official connections need no browser, so these posts must go out from here
+  assert.ok(agenda.defined.includes('publish-direct'))
+  for (const name of ['check-scheduled-posts', 'check-direct-posts']) assert.ok(agenda.repeating.includes(name), name)
   assert.ok(agenda.defined.includes('prepare-followups'))
 })
 

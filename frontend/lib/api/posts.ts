@@ -10,6 +10,10 @@ export interface ApiPost {
   status: 'draft' | 'scheduled' | 'publishing' | 'published' | 'failed'
   scheduledAt?: string
   publishedAt?: string
+  /** Why a failed post did not go out, in plain words */
+  automationError?: string | null
+  /** Set once "Post" was pressed, so a failed post may be live after all */
+  submittedAt?: string | null
   engagement: { likes: number; comments: number; shares: number; reach: number }
   createdAt: string
 }
@@ -21,7 +25,7 @@ export const postsApi = {
   },
 
   getStats: () =>
-    get<{ data: { scheduled: number; drafts: number; published: number } }>('/posts/stats'),
+    get<{ data: { scheduled: number; drafts: number; published: number; failed: number } }>('/posts/stats'),
 
   create: (formData: FormData) => postForm<{ data: { post: ApiPost } }>('/posts', formData),
 

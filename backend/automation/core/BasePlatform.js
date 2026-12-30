@@ -85,8 +85,12 @@ class BasePlatform {
 
       // Cache the fresh storageState for next run
       const filename  = SessionManager.buildFilename(this.platformId, username || 'account')
-      const savedPath = await saveSession(filename)
-      result.sessionFile = savedPath
+      try {
+        result.sessionFile = await saveSession(filename)
+      } catch (err) {
+        // The post or message is already out. Failing here would send it again.
+        logger.warn(`${this.platformId}: could not cache the session`, { err: err.message })
+      }
 
       if (payload.task) {
         logger.info(`${this.platformId}: task complete`, { task: payload.task })

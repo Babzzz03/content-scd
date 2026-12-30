@@ -33,6 +33,15 @@ const postSchema = new mongoose.Schema(
     // ── Automation result ─────────────────────────────────────────────────
     automationAttempts: { type: Number, default: 0 },
     automationError: { type: String, default: null },
+    // Set just before the platform's "Post" button is pressed. From then on the
+    // post may be live even if we never saw it confirmed, so it is never retried
+    // without the user checking first.
+    submittedAt: { type: Date, default: null },
+    // Direct posts only. The key makes asking twice safe, see social.service.js
+    publishKey: { type: String, default: null },
+    claimedAt: { type: Date, default: null },
+    externalPostId: { type: String, default: null },
+    postUrl: { type: String, default: null },
     platformPostId: { type: String, default: null },  // ID returned by the platform
 
     // ── Engagement (updated by a separate analytics sync) ─────────────────

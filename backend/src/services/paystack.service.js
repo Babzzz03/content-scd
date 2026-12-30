@@ -1,11 +1,19 @@
 const axios = require('axios')
 const crypto = require('crypto')
+const mongoose = require('mongoose')
 const User = require('../models/User')
 const Subscription = require('../models/Subscription')
 const { PLANS } = require('../config/constants')
 const logger = require('../utils/logger')
 
-const PAYSTACK_BASE = 'https://api.paystack.co'
+// Overridable so the whole flow can be tested without touching Paystack
+const PAYSTACK_BASE = process.env.PAYSTACK_BASE_URL || 'https://api.paystack.co'
+
+/** Days a paid plan stays on after its end date, while a renewal is still being tried. */
+const GRACE_DAYS = 3
+const DAY_MS = 24 * 60 * 60 * 1000
+
+const fail = (message, statusCode) => Object.assign(new Error(message), { statusCode })
 
 const http = axios.create({
   baseURL: PAYSTACK_BASE,
@@ -43,8 +51,11 @@ const getPlans = () =>
  */
 const initializeSubscription = async (user, planId) => {
   const plan = PLANS[planId]
-  if (!plan || planId === 'free') throw new Error('Invalid plan')
-  if (!plan.paystackPlanCode) throw new Error(`No Paystack plan code configured for ${planId}`)
+  if (!plan || planId === 'free') throw fail('Invalid plan', 400)
+  if (!plan.paystackPlanCode) {
+    logger.error('No Paystack plan code configured', { planId })
+    throw fail('This plan cannot be bought yet. Please contact support.', 503)
+  }
 
   let customerId = user.paystackCustomerId
 
@@ -75,27 +86,118 @@ const initializeSubscription = async (user, planId) => {
   }
 }
 
-// ─── Verify transaction ───────────────────────────────────────────────────────
+// ─── Who paid, and for what ───────────────────────────────────────────────────
 
-const verifyTransaction = async (reference) => {
-  const { data } = await http.get(`/transaction/verify/${reference}`)
-  return data.data
+/** Paystack returns metadata as an object, a JSON string, "", 0 or null. */
+const readMetadata = (metadata) => {
+  if (metadata && typeof metadata === 'object') return metadata
+  try { return JSON.parse(metadata) || {} } catch { return {} }
+}
+
+/**
+ * Only the first payment is sure to carry our metadata. Renewals are charged by
+ * Paystack itself, so those are matched by the customer code saved at checkout.
+ */
+const findPayer = async (data) => {
+  const { userId } = readMetadata(data.metadata)
+  if (mongoose.isValidObjectId(userId)) {
+    const user = await User.findById(userId)
+    if (user) return user
+  }
+  const code = data.customer?.customer_code
+  return code ? User.findOne({ paystackCustomerId: code }) : null
+}
+
+const planFromCode = (code) =>
+  code ? Object.keys(PLANS).find((id) => PLANS[id].paystackPlanCode === code) : undefined
+
+/**
+ * The plan code is what Paystack really billed, so it wins. Without one, the
+ * plan we asked for only counts when the amount covers its price.
+ */
+const paidPlan = (data) => {
+  const billed = planFromCode(data.plan?.plan_code || data.plan_object?.plan_code)
+  if (billed) return billed
+  const { planId } = readMetadata(data.metadata)
+  const price = PLANS[planId]?.priceMonthly
+  return price && data.currency === 'NGN' && data.amount >= price * 100 ? planId : undefined
+}
+
+/** One calendar month on. 31 January becomes the last day of February, not 3 March. */
+const addMonth = (date) => {
+  const next = new Date(date)
+  const day = next.getUTCDate()
+  next.setUTCMonth(next.getUTCMonth() + 1)
+  if (next.getUTCDate() !== day) next.setUTCDate(0)
+  return next
+}
+
+/**
+ * Turn a successful payment into a month of the plan.
+ *
+ * Paystack can send one event several times, and the page the customer returns
+ * to confirms the same payment too. The end date is counted from when the
+ * payment was made, so repeats change nothing, and a payment older than the last
+ * one is ignored so a late repeat cannot undo an upgrade.
+ */
+const applyPayment = async (user, data) => {
+  const plan = paidPlan(data)
+  if (!plan) {
+    logger.warn('Payment does not match any plan', { userId: user._id, reference: data.reference })
+    return null
+  }
+  const paidAt = new Date(data.paid_at || data.paidAt || Date.now())
+  const expiresAt = addMonth(paidAt)
+
+  const updated = await User.findOneAndUpdate(
+    { _id: user._id, $or: [{ lastPaymentAt: null }, { lastPaymentAt: { $lte: paidAt } }] },
+    { plan, subscriptionStatus: 'active', subscriptionExpiresAt: expiresAt, lastPaymentAt: paidAt },
+    { new: true }
+  )
+  if (!updated) {
+    logger.info('Older payment ignored, a newer one is already applied', { userId: user._id, reference: data.reference })
+    return null
+  }
+  await Subscription.updateOne(
+    { user: user._id, plan, status: { $in: ['active', 'past_due'] } },
+    { status: 'active', currentPeriodEnd: expiresAt }
+  )
+  logger.info('Payment applied', { userId: user._id, plan, expiresAt })
+  return updated
+}
+
+// ─── Confirm a payment when the customer comes back ───────────────────────────
+
+/**
+ * The webhook does the same work, but it may arrive late or not at all, so the
+ * return page must not depend on it.
+ */
+const confirmPayment = async (user, reference) => {
+  const { data } = await http.get(`/transaction/verify/${encodeURIComponent(reference)}`)
+  const payment = data.data
+
+  const payer = await findPayer(payment)
+  if (!payer || String(payer._id) !== String(user._id)) throw fail('Payment not found', 404)
+  if (payment.status !== 'success') throw fail('This payment was not completed.', 402)
+
+  await applyPayment(user, payment)
+  const fresh = await User.findById(user._id)
+  return { plan: fresh.plan, subscriptionExpiresAt: fresh.subscriptionExpiresAt }
 }
 
 // ─── Webhook handler ──────────────────────────────────────────────────────────
 
-/**
- * Verifies Paystack webhook signature and processes the event.
- * Call this from the webhook route BEFORE parsing req.body so the raw body
- * is available. (Pass raw body buffer as `rawBody`.)
- */
-const processWebhook = async (rawBody, signature) => {
-  const expectedSig = crypto
-    .createHmac('sha512', process.env.PAYSTACK_WEBHOOK_SECRET)
-    .update(rawBody)
-    .digest('hex')
+/** Paystack signs the raw body with the account's secret key. */
+const isSigned = (rawBody, signature) => {
+  const expected = Buffer.from(
+    crypto.createHmac('sha512', process.env.PAYSTACK_SECRET_KEY).update(rawBody).digest('hex')
+  )
+  const given = Buffer.from(String(signature))
+  return given.length === expected.length && crypto.timingSafeEqual(given, expected)
+}
 
-  if (expectedSig !== signature) throw new Error('Webhook signature mismatch')
+const processWebhook = async (rawBody, signature) => {
+  if (!rawBody || !signature || !isSigned(rawBody, signature)) throw fail('Invalid signature', 401)
 
   const event = JSON.parse(rawBody)
   logger.info('Paystack webhook', { event: event.event })
@@ -107,12 +209,14 @@ const processWebhook = async (rawBody, signature) => {
     case 'subscription.create':
       await handleSubscriptionCreate(event.data)
       break
-    case 'subscription.disable':
     case 'subscription.not_renew':
-      await handleSubscriptionEnd(event.data)
+      await markSubscription(event.data.subscription_code, 'non-renewing')
+      break
+    case 'subscription.disable':
+      await markSubscription(event.data.subscription_code, 'cancelled')
       break
     case 'invoice.payment_failed':
-      await handlePaymentFailed(event.data)
+      await markSubscription(event.data.subscription?.subscription_code, 'past_due')
       break
     default:
       logger.debug('Unhandled Paystack event', { event: event.event })
@@ -122,69 +226,101 @@ const processWebhook = async (rawBody, signature) => {
 // ─── Private event handlers ───────────────────────────────────────────────────
 
 const handleChargeSuccess = async (data) => {
-  const { metadata, plan } = data
-  if (!metadata?.userId || !metadata?.planId) return
+  const user = await findPayer(data)
+  if (!user) {
+    logger.error('Payment received but no user matches it', { reference: data.reference })
+    return
+  }
+  await applyPayment(user, data)
+}
 
-  const planId = metadata.planId
-  const now = new Date()
-  const expiresAt = new Date(now.getTime() + 30 * 24 * 60 * 60 * 1000) // +30 days
-
-  await User.findByIdAndUpdate(metadata.userId, {
-    plan: planId,
-    subscriptionStatus: 'active',
-    subscriptionExpiresAt: expiresAt,
-  })
-  logger.info('Subscription activated', { userId: metadata.userId, plan: planId })
+/** Stop an old subscription, or an upgraded customer is billed for both plans. */
+const stopBilling = async (code) => {
+  const { data } = await http.get(`/subscription/${encodeURIComponent(code)}`)
+  if (['cancelled', 'complete', 'completed', 'non-renewing'].includes(data.data.status)) return
+  await http.post('/subscription/disable', { code, token: data.data.email_token })
 }
 
 const handleSubscriptionCreate = async (data) => {
-  const userId = data.metadata?.userId
-  if (!userId) return
+  const user = await findPayer(data)
+  const plan = planFromCode(data.plan?.plan_code)
+  if (!user || !plan) {
+    logger.error('Subscription created but not matched', { code: data.subscription_code, user: Boolean(user), plan })
+    return
+  }
 
-  await Subscription.findOneAndUpdate(
-    { paystackSubscriptionCode: data.subscription_code },
+  const startedAt = new Date(data.createdAt || data.created_at || Date.now())
+  const code = data.subscription_code
+  await Subscription.updateOne(
+    { paystackSubscriptionCode: code },
     {
-      user: userId,
-      plan: data.plan?.plan_code,
-      paystackSubscriptionCode: data.subscription_code,
-      paystackCustomerCode: data.customer?.customer_code,
-      paystackPlanCode: data.plan?.plan_code,
-      status: 'active',
-      currentPeriodStart: new Date(data.created_at),
-      currentPeriodEnd: new Date(data.next_payment_date),
+      // Only on the first delivery: a repeat must not revive a cancelled one
+      $setOnInsert: {
+        user: user._id,
+        plan,
+        paystackCustomerCode: data.customer?.customer_code,
+        paystackPlanCode: data.plan.plan_code,
+        status: 'active',
+        currentPeriodStart: startedAt,
+        currentPeriodEnd: data.next_payment_date ? new Date(data.next_payment_date) : addMonth(startedAt),
+      },
     },
-    { upsert: true, new: true }
+    { upsert: true }
   )
-  await User.findByIdAndUpdate(userId, {
-    paystackSubscriptionCode: data.subscription_code,
+
+  const newest = await Subscription.findOne({ user: user._id }).sort({ currentPeriodStart: -1 })
+  await User.updateOne({ _id: user._id }, { paystackSubscriptionCode: newest.paystackSubscriptionCode })
+
+  const older = await Subscription.find({
+    user: user._id,
+    paystackSubscriptionCode: { $ne: newest.paystackSubscriptionCode },
+    status: { $in: ['active', 'past_due'] },
   })
+  for (const sub of older) {
+    // Marked only once Paystack agrees. If this fails the event is sent again.
+    await stopBilling(sub.paystackSubscriptionCode)
+    await markSubscription(sub.paystackSubscriptionCode, 'cancelled')
+    logger.info('Old subscription stopped after a plan change', { userId: user._id, code: sub.paystackSubscriptionCode })
+  }
 }
 
-const handleSubscriptionEnd = async (data) => {
-  const sub = await Subscription.findOne({
-    paystackSubscriptionCode: data.subscription_code,
-  })
-  if (!sub) return
-  sub.status = 'cancelled'
-  sub.cancelledAt = new Date()
-  await sub.save()
-  await User.findByIdAndUpdate(sub.user, {
-    plan: 'free',
-    subscriptionStatus: 'inactive',
-    paystackSubscriptionCode: null,
-  })
-  logger.info('Subscription ended', { userId: sub.user })
+const USER_STATUS = { 'non-renewing': 'cancelled', cancelled: 'cancelled', past_due: 'past_due' }
+
+/**
+ * None of these events take the plan away. The customer has paid up to
+ * subscriptionExpiresAt, and expirePlans ends the plan after that date.
+ */
+const markSubscription = async (code, status) => {
+  if (!code) return
+  const update = status === 'cancelled' ? { status, cancelledAt: new Date() } : { status }
+  await Subscription.updateOne({ paystackSubscriptionCode: code }, update)
+  // Matched by code, so ending an old subscription leaves the new plan alone
+  const { modifiedCount } = await User.updateOne(
+    { paystackSubscriptionCode: code },
+    { subscriptionStatus: USER_STATUS[status] }
+  )
+  logger.info('Subscription changed', { code, status, current: modifiedCount > 0 })
 }
 
-const handlePaymentFailed = async (data) => {
-  const sub = await Subscription.findOne({
-    paystackSubscriptionCode: data.subscription?.subscription_code,
-  })
-  if (!sub) return
-  sub.status = 'past_due'
-  await sub.save()
-  await User.findByIdAndUpdate(sub.user, { subscriptionStatus: 'past_due' })
-  logger.warn('Payment failed', { userId: sub.user })
+// ─── End plans that ran out ───────────────────────────────────────────────────
+
+/**
+ * Plans with no end date were given by hand and are left alone. A cancelled plan
+ * ends on its date. Others get a few days, because a failed card is tried again.
+ */
+const expirePlans = async (now = new Date()) => {
+  const { modifiedCount } = await User.updateMany(
+    {
+      plan: { $ne: 'free' },
+      $or: [
+        { subscriptionStatus: 'cancelled', subscriptionExpiresAt: { $ne: null, $lte: now } },
+        { subscriptionExpiresAt: { $ne: null, $lte: new Date(now - GRACE_DAYS * DAY_MS) } },
+      ],
+    },
+    { plan: 'free', subscriptionStatus: 'inactive', paystackSubscriptionCode: null }
+  )
+  if (modifiedCount) logger.info(`Ended ${modifiedCount} plan(s) that ran out`)
+  return modifiedCount
 }
 
-module.exports = { getPlans, initializeSubscription, verifyTransaction, processWebhook }
+module.exports = { getPlans, initializeSubscription, confirmPayment, processWebhook, expirePlans }

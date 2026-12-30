@@ -19,7 +19,7 @@ const { extractJson, asList } = require('../utils/helpers')
 const { pickAngles, describeAngles, attachStrategies } = require('./marketingAngles')
 const { FLYER_MOOD_RULE, cleanMood, CAROUSEL_DESIGN_RULES, flyerDesignRule, cleanDesign, designSlides, flyerDesign } = require('./slideDesigns')
 const { FLYER_LOOKS } = require('./brandLook.service')
-const { REPLY_VOICE, KINDNESS_RULE, SKIP_RULE, TRUTH_RULE, pickLength, pickMove, findHabits, tidyReply, isSkip, isTooShort } = require('./replyVoice')
+const { OWN_COMMENT_VOICE, OWN_TRUTH_RULE, findScript, REPLY_VOICE, KINDNESS_RULE, SKIP_RULE, TRUTH_RULE, pickLength, pickMove, findHabits, tidyReply, isSkip, isTooShort } = require('./replyVoice')
 const logger = require('../utils/logger')
 
 const client = new OpenAI({
@@ -433,7 +433,7 @@ ${HONESTY_RULES}
 
 CRITICAL RULES:
 - First line must hook the reader BEFORE the "more" cutoff (≤ 125 characters)
-- Use 8-15 hashtags: mix popular (#Motivation - 200M+), medium (#EntrepreneurLife - 5M+), and niche tags
+- Use 3-5 hashtags that say exactly what this post is about. No broad tags like #Motivation
 - Add emojis naturally, following the brand's emoji guidance if given
 - End with a question or CTA to drive comments
 - Vary sentence length for rhythm
@@ -454,7 +454,7 @@ Return a JSON array of exactly ${count} elements. Each element has:
   "strategyId": "...",
   "caption": "...",           // full caption with \\n line breaks and emojis, WITHOUT hashtags
   "firstLine": "...",         // the hook (≤125 chars, shown before 'more')
-  "hashtags": [...],          // 8-15 hashtag strings without # symbol
+  "hashtags": [...],          // 3-5 hashtag strings without # symbol
   "callToAction": "...",      // the closing CTA
   "suggestedEmojis": [...],   // 5-8 emojis that fit the post
   "flyerHeadline": "...",     // 3-6 word bold headline for a visual flyer — punchy, uppercase-friendly, no hashtags
@@ -479,7 +479,7 @@ ${isCarousel ? CAROUSEL_RULES : ''}
 const PLATFORM_STYLE = {
   x: 'X: one post of 180 to 230 characters. The single sharpest version of the idea. 1-2 hashtags.',
   linkedin: 'LinkedIn: 700 to 1200 characters. Short paragraphs with blank lines. The professional or practical side of the idea. Few or no emojis. 3-5 hashtags.',
-  instagram: 'Instagram: 400 to 800 characters. The first line must hook within 125 characters. Warm and visual, with line breaks and a few emojis. 8-10 hashtags.',
+  instagram: 'Instagram: 400 to 800 characters. The first line must hook within 125 characters. Warm and visual, with line breaks and a few emojis. 3-5 hashtags.',
 }
 
 /**
@@ -958,6 +958,74 @@ This time: ${pickMove(engagementType)}, in ${pickLength()}. If the post calls fo
   return reply.text
 }
 
+// ─── Answers under the business's own posts ─────────────────────────────────
+
+/** The profile, plus the site: "it's on our website" is only honest when there is one. */
+const businessFacts = (brandVoice, siteText) => [
+  buildVoiceContext(brandVoice) || 'BRAND PROFILE: nothing is known about it.',
+  `- Website: ${brandVoice?.websiteUrl ? brandVoice.websiteUrl.replace(/^https?:\/\/|\/$/g, '') : 'none, so never mention one'}`,
+  siteText && `\nWEBSITE TEXT:\n${siteText.slice(0, 14000)}`,
+].filter(Boolean).join('\n')
+
+const findWrongAnswers = async (texts, { postText, comment, brandVoice, platform, siteText, kind }) => {
+  const raw = await chat(
+    OWN_TRUTH_RULE,
+    `${businessFacts(brandVoice, siteText)}\n\nThe post:\n"${postText}"\n\nThe comment:\n"${comment}"\n\nThe answers:\n${JSON.stringify(texts)}`,
+    { temperature: 0, maxTokens: 400, timeoutMs: 30000 }
+  )
+  const verdicts = toList(extractJson(raw))
+  if (verdicts.length !== texts.length) throw new Error('The answer check gave an unexpected result')
+  return texts.map((text, i) => [...findScript(text, { platform, kind }), ...(verdicts[i]?.ok === true ? [] : [String(verdicts[i]?.why || 'not backed by the profile')])])
+}
+
+/**
+ * Answers to one comment on the business's own post, for the owner to choose from.
+ * `known` is false when the profile does not hold the answer, so the owner is
+ * warned to fill it in. An empty list means the comment is best left alone.
+ *
+ * The profile is a summary, so prices and supported tools are often missing from
+ * it. `readSite` is only called then, because most comments do not need it.
+ */
+const generateCommentAnswers = async ({ postText, comment, thread = [], platform = 'instagram', brandVoice, readSite }) => {
+  let siteText = ''
+  const ask = `
+The post:
+"${String(postText).slice(0, 2500)}"
+
+The comment:
+"${comment}"
+${thread.length ? `\nAlready said under it:\n${thread.slice(-6).map((t) => `- ${t}`).join('\n')}\n` : ''}
+Write 2 different answers. The first is the shortest one that does the job.
+{ "kind": "...", "known": true, "answers": ["...", "..."] }
+`.trim()
+
+  let notes = ''
+  let best = null
+  for (let round = 0; round < 3; round++) {
+    const system = `${OWN_COMMENT_VOICE}\n\n${businessFacts(brandVoice, siteText)}\n\nReturn ONLY valid JSON.`
+    const parsed = extractJson(await chat(system, ask + notes, { temperature: 0.9, maxTokens: 400, timeoutMs: 30000 }))
+    const kind = String(parsed?.kind || 'other').toLowerCase()
+    if (kind === 'skip') return { kind, known: true, answers: [] }
+    // It does not always admit it is unsure, and an accusation deserves the site's own policy
+    const isUnsure = parsed?.known === false || kind === 'doubt' ||
+      (kind !== 'complaint' && /\b(check|confirm|not sure|get back to)\b/i.test([parsed?.answers].flat().join(' ')))
+    if (isUnsure && readSite) {
+      siteText = await readSite()
+      readSite = null
+      if (siteText) { round--; continue }
+    }
+    const texts = [...new Set((Array.isArray(parsed?.answers) ? parsed.answers : []).map(tidyReply).filter(Boolean))].slice(0, 2)
+    if (!texts.length) continue
+    const problems = await findWrongAnswers(texts, { postText, comment, brandVoice, platform, siteText, kind })
+    const good = texts.filter((_, i) => !problems[i].length)
+    if (good.length > (best?.answers.length || 0)) best = { kind, known: parsed.known !== false, answers: good }
+    if (best?.answers.length === 2) break
+    notes = `\n\nThese were turned down, so write new ones without the problem:\n${texts.map((t, i) => problems[i].length && `- "${t}": ${problems[i].join(', ')}`).filter(Boolean).join('\n')}`
+  }
+  if (!best) throw new Error('No good answer was found. Please write this one yourself.')
+  return best
+}
+
 // ─── Reply copy ───────────────────────────────────────────────────────────────
 
 const generateReply = async ({ originalPost, replyIntent, platform, brandVoice, topComments = [] }) => {
@@ -1379,6 +1447,7 @@ module.exports = {
   generateEngagements,
   generateReply,
   generateContextualReply,
+  generateCommentAnswers,
   generateNicheTrendingHashtags,
   expandLeadQueries,
   qualifyLead,

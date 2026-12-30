@@ -21,6 +21,7 @@ import {
 import { XIcon, LinkedInIcon, InstagramIcon } from "@/components/ui/platform-icons"
 import { Button } from "@/components/ui/button"
 import { ScrollArea } from "@/components/ui/scroll-area"
+import { FailedPosts } from "@/components/dashboard/failed-posts"
 import { PostWizard } from "@/components/post-wizard/post-wizard"
 import { usePostsContext } from "@/lib/posts-context"
 import { useUser } from "@/lib/user-context"
@@ -296,6 +297,8 @@ function DashboardContent() {
               </Button>
             </div>
           </div>
+
+          <FailedPosts />
 
           {/* ── Stat chips ───────────────────────────────────────────────────── */}
           <div className="grid grid-cols-3 gap-2.5" data-tour="page-dashboard">

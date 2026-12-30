@@ -41,11 +41,10 @@ function SubscriptionContent() {
     setVerifying(true)
     subscriptionApi
       .verifyPayment(ref)
-      .then(() => {
+      .then((res) => {
         setSuccessMsg("Payment confirmed! Your plan has been upgraded.")
-        return subscriptionApi.getCurrentSubscription()
+        setCurrentPlan(res.data.plan)
       })
-      .then((res) => setCurrentPlan(res.data.plan))
       .catch(() => setError("Payment verification failed. Contact support if you were charged."))
       .finally(() => setVerifying(false))
   }, [searchParams])
@@ -74,8 +73,8 @@ function SubscriptionContent() {
     postsPerMonth: "Posts / month",
     aiGenerations: "AI generations",
     platforms: "Connected platforms",
-    scheduling: "Post scheduling",
-    automation: "Auto-publishing",
+    scheduling: "Scheduling and publishing",
+    automation: "Automatic comments",
     brandVoice: "Brand voice AI",
   }
 

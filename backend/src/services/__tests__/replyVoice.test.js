@@ -2,7 +2,7 @@ const { test } = require('node:test')
 const assert = require('node:assert/strict')
 
 process.env.DEEPSEEK_API_KEY ||= 'test'
-const { findHabits, tidyReply, isTooShort } = require('../replyVoice')
+const { findHabits, findScript, tidyReply, isTooShort } = require('../replyVoice')
 
 test('replies a person would type are left alone', () => {
   for (const reply of ['congratulations!! how are the legs now', 'and they send the brief on Friday evening', 'So sorry for your loss.', 'we do those, happy to help', 'you woke up to catch am before e go 😂']) {
@@ -46,4 +46,14 @@ test('posts with nothing in them are not answered', () => {
   assert.equal(isTooShort('monday.'), true)
   assert.equal(isTooShort('#lagos #cake https://x.co/a'), true)
   assert.equal(isTooShort('New apartment, no furniture'), false)
+})
+
+test('on its own page a business may say "we" and "DM us", but not read a script', () => {
+  for (const reply of ['Yes, Webflow sites work.', 'Sorry about that. Send us a DM with the link', 'thank you 😋', 'Free to start. Try it at stylelift.org']) {
+    assert.deepEqual(findScript(reply), [], reply)
+  }
+  for (const reply of ['Thank you for reaching out!', 'Great question! Yes we do', 'We apologise for any inconvenience caused', 'Feel free to visit us', 'ha, we hear that a lot']) {
+    assert.ok(findScript(reply).length, reply)
+  }
+  assert.ok(findScript('Thanks! Give it a try', { kind: 'praise' }).length)
 })

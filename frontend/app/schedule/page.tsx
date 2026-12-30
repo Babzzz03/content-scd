@@ -33,6 +33,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import { ScrollArea } from "@/components/ui/scroll-area"
+import { FailedPosts } from "@/components/dashboard/failed-posts"
 import { PostWizard, type PostWizardPrefill } from "@/components/post-wizard/post-wizard"
 import { ScheduleDatePicker } from "@/components/post-wizard/schedule-date-picker"
 import { generateVideoPrompt } from "@/lib/ai-mock"
@@ -211,6 +212,7 @@ function ScheduledPostCard({
             )}
           >
             <Clock className="size-2.5" />
+            {post.status === "failed" && "Did not go out · "}
             {post.status === "published"
               ? post.scheduledAt.toLocaleDateString("en-US", { month: "short", day: "numeric" })
               : post.scheduledAt.toLocaleString("en-US", {
@@ -473,6 +475,10 @@ function ScheduleContent() {
             ))}
           </DropdownMenuContent>
         </DropdownMenu>
+      </div>
+
+      <div className="px-4 pt-4 sm:px-6 sm:pt-6 empty:hidden">
+        <FailedPosts />
       </div>
 
       <div className="p-4 sm:p-6 flex flex-col gap-4 sm:gap-6 lg:flex-row">

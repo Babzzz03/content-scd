@@ -26,6 +26,8 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
+import { FailedPosts } from "@/components/dashboard/failed-posts"
+import { PostComments } from "@/components/platform/post-comments"
 import { PostWizard } from "@/components/post-wizard/post-wizard"
 import { ReplyComposer } from "@/components/composers/reply-composer"
 import { EngageComposer } from "@/components/composers/engage-composer"
@@ -373,6 +375,10 @@ export function PlatformDashboardPage({ platform }: { platform: Platform }) {
       {/* ── Body ── */}
       <div className="p-4 sm:p-6 max-w-7xl mx-auto">
 
+        <div className="mb-6 empty:hidden">
+          <FailedPosts platform={platform} />
+        </div>
+
         {/* Stats row */}
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-6">
           <StatMini label="Scheduled" value={stats.scheduledCount} icon={Clock} />
@@ -402,7 +408,7 @@ export function PlatformDashboardPage({ platform }: { platform: Platform }) {
                 <ActionTile
                   icon={MessageCircleReply}
                   title="Reply to Posts"
-                  description="Generate smart, on-brand replies to posts in your niche or from your audience."
+                  description="Write replies to other people's posts in your niche."
                   buttonLabel="Write Reply"
                   onClick={() => setOpenDialog("reply")}
                   variant="outline"
@@ -417,6 +423,8 @@ export function PlatformDashboardPage({ platform }: { platform: Platform }) {
                 />
               </div>
             </div>
+
+            <PostComments key={platform} platform={platform} />
 
             {/* Platform tips — visible on mobile below actions, hidden on desktop (shown in right col) */}
             <div className="lg:hidden">

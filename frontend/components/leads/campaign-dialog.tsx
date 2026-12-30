@@ -103,18 +103,18 @@ export function CampaignDialog({ open, onClose, onCreated, editing = null }: Cam
   }, [open, editing])
 
   const canSave = name.trim().length > 0 && niches.length > 0 &&
-    (isEdit || Boolean(instagram?.accountId))
+    (isEdit || Boolean(instagram?.cookieAccountId))
 
   const handleSave = async () => {
-    if (!isEdit && !instagram?.accountId) {
-      toast.error("Connect an Instagram account in Settings first")
+    if (!isEdit && !instagram?.cookieAccountId) {
+      toast.error("Add your Instagram session cookie in Settings first")
       return
     }
     setSaving(true)
     try {
       const payload = {
         name: name.trim(),
-        platformAccountId: instagram?.accountId,
+        platformAccountId: instagram?.cookieAccountId,
         search: { niches, locations, extraHashtags: [], generatedQueries: [] },
         filters: {
           requireNoWebsite, requireBusinessAccount, requireContactInfo,
@@ -395,9 +395,9 @@ export function CampaignDialog({ open, onClose, onCreated, editing = null }: Cam
         </Tabs>
 
         <DialogFooter className="gap-2">
-          {!isEdit && !instagram?.accountId && (
+          {!isEdit && !instagram?.cookieAccountId && (
             <p className="mr-auto text-xs text-destructive">
-              Connect an Instagram account in Settings first
+              Add your Instagram session cookie in Settings first
             </p>
           )}
           <Button variant="outline" onClick={onClose} disabled={saving}>Cancel</Button>

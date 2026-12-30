@@ -21,7 +21,8 @@ router.post(
 
 router.patch('/:id',         w(ctrl.updatePost))
 router.delete('/:id',        w(ctrl.deletePost))
-router.post('/:id/publish',  requireFeature('automation'), w(ctrl.publishNow))
+// Any plan that can schedule can also publish. "automation" is for comments.
+router.post('/:id/publish',  requireFeature('scheduling'), w(ctrl.publishNow))
 router.post('/engage',       requireFeature('automation'), w(ctrl.engageNow))
 
 module.exports = router

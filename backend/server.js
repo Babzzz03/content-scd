@@ -32,7 +32,12 @@ app.use(cors({
 }))
 
 // ─── Body parsing ─────────────────────────────────────────────────────────────
-app.use(express.json({ limit: '10mb' }))
+// Webhook signatures cover the exact bytes that were sent, and those are gone
+// once the body is parsed, so they are kept for webhook routes only.
+const keepRawBody = (req, _res, buf) => {
+  if (req.originalUrl.includes('/webhook')) req.rawBody = buf
+}
+app.use(express.json({ limit: '10mb', verify: keepRawBody }))
 app.use(express.urlencoded({ extended: true, limit: '10mb' }))
 
 // ─── HTTP logging ─────────────────────────────────────────────────────────────

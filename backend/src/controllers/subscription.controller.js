@@ -1,5 +1,6 @@
 const paystackService = require('../services/paystack.service')
 const { ok, error: apiError } = require('../utils/apiResponse')
+const logger = require('../utils/logger')
 
 const getPlans = async (req, res) => {
   const plans = paystackService.getPlans()
@@ -14,8 +15,8 @@ const initializeCheckout = async (req, res) => {
 
 const verifyPayment = async (req, res) => {
   const { reference } = req.params
-  const data = await paystackService.verifyTransaction(reference)
-  ok(res, { transaction: data })
+  const result = await paystackService.confirmPayment(req.user, reference)
+  ok(res, result)
 }
 
 const getCurrentSubscription = async (req, res) => {
@@ -30,18 +31,16 @@ const getCurrentSubscription = async (req, res) => {
 }
 
 /**
- * Paystack webhook — raw body is needed for signature verification.
- * Make sure to add express.raw() BEFORE this route in the router.
+ * Paystack webhook. Paystack sends an event again until it gets a 200, so a
+ * failure on our side must not be answered with one.
  */
 const handleWebhook = async (req, res) => {
-  const signature = req.headers['x-paystack-signature']
-  if (!signature) return res.status(400).send('Missing signature')
-
   try {
-    await paystackService.processWebhook(req.rawBody || req.body, signature)
+    await paystackService.processWebhook(req.rawBody, req.headers['x-paystack-signature'])
     res.sendStatus(200)
   } catch (err) {
-    apiError(res, err.message, 400)
+    logger.error('Paystack webhook failed', { err: err.message, code: err.code })
+    apiError(res, err.statusCode ? err.message : 'Could not process the event', err.statusCode || 500)
   }
 }
 

@@ -18,7 +18,7 @@ const dismissAutocomplete = async (page) => {
   } catch { /* no autocomplete */ }
 }
 
-const createPost = async (page, human, { content, hashtags = [], mediaUrls = [], threadParts = [], postType }) => {
+const createPost = async (page, human, { content, hashtags = [], mediaUrls = [], threadParts = [], postType, onSubmit }) => {
   const alreadyOnCompose = page.url().includes('x.com/compose')
 
   if (!alreadyOnCompose) {
@@ -188,6 +188,8 @@ const createPost = async (page, human, { content, hashtags = [], mediaUrls = [],
 
   const postBtn = page.locator(sel.postSubmitButton).last()
   await postBtn.waitFor({ state: 'visible', timeout: 15000 })
+  // Last step that can be undone. If this fails, nothing has been posted.
+  await onSubmit?.()
   await postBtn.click({ force: true })
   logger.info('X: Post button clicked')
 

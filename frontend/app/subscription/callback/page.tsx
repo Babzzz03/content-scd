@@ -21,7 +21,6 @@ function CallbackContent() {
 
     subscriptionApi
       .verifyPayment(reference)
-      .then(() => subscriptionApi.getCurrentSubscription())
       .then((res) => {
         setPlan(res.data.plan)
         setStatus("success")

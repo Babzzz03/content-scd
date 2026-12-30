@@ -34,6 +34,10 @@ const userSchema = new mongoose.Schema(
       default: 'inactive',
     },
     subscriptionExpiresAt: { type: Date, default: null },
+    lastPaymentAt: { type: Date, default: null },
+
+    /** This customer's profile at the posting provider. Holds only their accounts. */
+    socialProfileId: { type: String, default: null },
 
     isVerified: { type: Boolean, default: false },
     isActive: { type: Boolean, default: true },

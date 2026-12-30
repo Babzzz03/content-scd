@@ -68,19 +68,55 @@ const resolveMediaUrls = async (urls = [], options) => {
   return { localPaths: results.map((r) => r.value), cleanup }
 }
 
+// ─── What to tell the user ────────────────────────────────────────────────────
+
+const PLATFORM_LABELS = { x: 'X', linkedin: 'LinkedIn', instagram: 'Instagram' }
+
+/** Raw browser errors mean nothing to a user. The log keeps the original. */
+const explainFailure = (err, platform) => {
+  const label = PLATFORM_LABELS[platform] || 'The platform'
+  const message = err.message || ''
+  if (/cookie is invalid or expired|decrypt/i.test(message)) return `Your ${label} connection has expired. Reconnect it in Settings, then try again.`
+  if (/daily posting limit/i.test(message)) return `You have reached today's posting limit for ${label}. Try again tomorrow.`
+  if (/captcha|checkpoint|challenge/i.test(message)) return `${label} wants you to confirm it is you. Open ${label}, clear the check, then try again.`
+  if (/media/i.test(message)) return 'The picture or video could not be loaded. Try again in a moment.'
+  return `${label} did not accept the post. Try again in a moment.`
+}
+
+const maybeLive = (platform) => {
+  const label = PLATFORM_LABELS[platform]
+  return `We pressed Post but could not confirm it. Check ${label} first, because it may already be live.`
+}
+
 // ─── Main publish ─────────────────────────────────────────────────────────────
 
-const publishPost = async (postId) => {
-  const post = await Post.findById(postId)
-  if (!post) throw new Error(`Post ${postId} not found`)
-  if (!['scheduled', 'draft'].includes(post.status)) {
-    logger.warn('publishPost called on non-publishable post', { postId, status: post.status })
+const SAVE_TRIES = 5
+
+/** The post is out and only the record is missing, so this must not give up early. */
+const saveSurely = async (doc, { retryDelay = 2000 } = {}) => {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await doc.save()
+    } catch (err) {
+      if (attempt >= SAVE_TRIES) throw err
+      logger.warn('Could not save a published post, trying again', { attempt, err: err.message })
+      await new Promise((resolve) => setTimeout(resolve, retryDelay * attempt))
+    }
+  }
+}
+
+const publishPost = async (postId, options) => {
+  // Claimed in one step. Reading first and saving after would let "Publish now"
+  // and the scheduler both take the same post and send it twice.
+  const post = await Post.findOneAndUpdate(
+    { _id: postId, status: { $in: ['scheduled', 'draft'] } },
+    { $set: { status: 'publishing', submittedAt: null, publishKey: null }, $inc: { automationAttempts: 1 } },
+    { new: true }
+  )
+  if (!post) {
+    logger.warn('publishPost: post is gone, already sent or being sent', { postId })
     return
   }
-
-  post.status = 'publishing'
-  post.automationAttempts += 1
-  await post.save()
 
   const account = await PlatformAccount.findOne({
     _id: post.platformAccountId,
@@ -89,13 +125,16 @@ const publishPost = async (postId) => {
     isActive: true,
   }).select('+encryptedCredentials')
 
-  if (!account) return markFailed(post, 'No active platform account found for this post')
+  if (!account) {
+    return markFailed(post, `Your ${PLATFORM_LABELS[post.platform]} account is not connected. Connect it in Settings, then try again.`)
+  }
 
   let cookie
   try {
     cookie = decryptObject(account.encryptedCredentials)
   } catch (err) {
-    return markFailed(post, `Failed to decrypt cookie: ${err.message}`)
+    logger.error('Failed to decrypt cookie', { postId, err: err.message })
+    return markFailed(post, explainFailure(new Error('decrypt'), post.platform))
   }
 
   const sessionsDir = path.resolve(process.env.SESSIONS_DIR || './automation/sessions')
@@ -125,32 +164,26 @@ const publishPost = async (postId) => {
     postType:    post.postType,
     threadParts: post.threadParts || [],
     dailyPostCount: account.dailyPostCount || 0,
+    // Saved before the click, so even a crash one moment later leaves a trace.
+    // If this save fails the click never happens, which is the safe way round.
+    onSubmit: async () => {
+      post.submittedAt = new Date()
+      await post.save()
+    },
   }
 
+  let result
   try {
-    const result = await AutomationHub.publish(payload)
-
-    post.status      = 'published'
-    post.publishedAt = new Date()
-    post.platformPostId = result.postId || null
-
-    if (result.sessionFile) {
-      account.sessionFile = path.relative(sessionsDir, result.sessionFile)
-    }
-    account.lastUsedAt    = new Date()
-    account.dailyPostCount = (account.dailyPostCount || 0) + 1
-    account.lastError     = null
-    await account.save()
-    await post.save()
-
-    logger.info('Post published', { postId, platform: post.platform })
+    result = await AutomationHub.publish(payload)
   } catch (err) {
-    logger.error('Automation failed', { postId, err: err.message })
+    logger.error('Automation failed', { postId, submitted: Boolean(post.submittedAt), err: err.message })
     account.lastError = err.message
-    await account.save()
+    await account.save().catch((e) => logger.warn('Could not save the account error', { postId, err: e.message }))
 
+    // Sending again is only safe while nothing was submitted
+    if (post.submittedAt) return markFailed(post, maybeLive(post.platform))
     if (post.automationAttempts >= AUTOMATION.maxRetries) {
-      return markFailed(post, err.message)
+      return markFailed(post, explainFailure(err, post.platform))
     }
     post.status = 'scheduled'
     await post.save()
@@ -158,6 +191,22 @@ const publishPost = async (postId) => {
   } finally {
     cleanup()
   }
+
+  post.status      = 'published'
+  post.publishedAt = new Date()
+  post.platformPostId = result.postId || null
+  post.automationError = null
+  await saveSurely(post, options)
+  logger.info('Post published', { postId, platform: post.platform })
+
+  if (result.sessionFile) {
+    account.sessionFile = path.relative(sessionsDir, result.sessionFile)
+  }
+  account.lastUsedAt    = new Date()
+  account.dailyPostCount = (account.dailyPostCount || 0) + 1
+  account.lastError     = null
+  // The post is out. A failure here must not reach the job, which would retry it.
+  await account.save().catch((err) => logger.error('Could not update the account after posting', { postId, err: err.message }))
 }
 
 const markFailed = async (post, reason) => {
@@ -167,4 +216,4 @@ const markFailed = async (post, reason) => {
   logger.error('Post permanently failed', { postId: post._id, reason })
 }
 
-module.exports = { publishPost, resolveMediaUrls }
+module.exports = { publishPost, resolveMediaUrls, explainFailure, maybeLive, markFailed, PLATFORM_LABELS }

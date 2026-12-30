@@ -102,24 +102,55 @@ const likeOpenPost = async (page) => {
 }
 
 /**
- * Post a comment on the currently open post.
+ * Instagram asking for proof of identity, or refusing the action. Both end the
+ * whole run: carrying on is what turns a warning into a lost account. The words
+ * in the errors are the ones accountHealth looks for.
  */
+const stopIfWarned = async (page) => {
+  const warning = await page.evaluate(() => {
+    const isCheckpoint = /^\/(challenge|accounts\/suspended)/.test(location.pathname) || /confirm that it'?s you|help us confirm/i.test(document.title)
+    // Only dialogs are read. A caption may well say "try again later"
+    const dialogs = [...document.querySelectorAll('[role="dialog"]')].map((d) => d.innerText || '').join(' ')
+    if (isCheckpoint || /confirm that it'?s you|we need to confirm|help us confirm/i.test(dialogs)) return 'checkpoint'
+    return /try again later|we (restrict|limit) (certain|how often)|action (was )?blocked|temporarily blocked/i.test(dialogs) ? 'blocked' : ''
+  })
+  if (!warning) return
+  throw Object.assign(
+    new Error(warning === 'checkpoint'
+      ? 'Instagram checkpoint: this account must confirm its identity before it can be used.'
+      : 'Instagram rate limit: it refused the comment and asked to try again later.'),
+    { code: warning === 'checkpoint' ? 'CHECKPOINT' : 'ACTION_BLOCKED' }
+  )
+}
+
+/** The box empties and the words appear on the page once Instagram has taken the comment. */
+const isCommentShown = (page, commentText) => page.waitForFunction(
+  ([box, text]) => {
+    const input = document.querySelector(box)
+    const isEmpty = !input || !input.value.trim()
+    return isEmpty && [...document.querySelectorAll('[dir="auto"], span')].some((el) => el.textContent.trim() === text)
+  },
+  [sel.commentInput, commentText],
+  { timeout: 12000 }
+).then(() => true, () => false)
+
+/** @returns {Promise<'failed'|'sent'|'confirmed'>} "failed" only when nothing was sent */
 const postComment = async (page, commentText) => {
   try {
-    const textarea = await page.waitForSelector(sel.commentInput, { timeout: 10000 })
-    await textarea.click()
+    // By locator, because the box is drawn again after the click
+    await page.locator(sel.commentInput).first().click({ timeout: 10000 })
     await sleep(randInt(400, 700))
     await page.keyboard.type(commentText, { delay: randInt(30, 70) })
     await sleep(randInt(800, 1500))
-    // Submit with Enter
-    await page.keyboard.press('Enter')
-    await sleep(randInt(1000, 2000))
-    logger.debug('Instagram: comment posted')
-    return true
   } catch (err) {
-    logger.warn('Instagram: could not post comment', { err: err.message })
-    return false
+    logger.warn('Instagram: could not write the comment', { err: err.message })
+    return 'failed'
   }
+  await page.keyboard.press('Enter')
+  const isShown = await isCommentShown(page, commentText)
+  await stopIfWarned(page)
+  if (!isShown) logger.warn('Instagram: comment sent but not seen on the page')
+  return isShown ? 'confirmed' : 'sent'
 }
 
 /**
@@ -321,7 +352,10 @@ const engageWithPosts = async (page, {
   brandVoice,
   repeatCount = 1,
   delayBetween = 5000,
+  guard,
 }) => {
+  // Without it nothing would stop the same person being commented on again
+  if (!guard) throw new Error('Instagram: commenting needs its limits')
   const count = Math.min(Number(repeatCount), 10)
   const postUrls = await collectPostUrls(page, { targetType, topic, niche }, count)
 
@@ -339,6 +373,7 @@ const engageWithPosts = async (page, {
       logger.info(`Instagram: opening post ${engaged + 1}/${count}`, { url })
       await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 30000 })
       await sleep(randInt(1500, 2500))
+      await stopIfWarned(page)
 
       // ── Recency check — skip posts older than 3 days ──────────────────────
       const postDate = await getPostDate(page)
@@ -384,23 +419,28 @@ const engageWithPosts = async (page, {
 
       if (!commentText) { logger.info('Instagram: leaving this post alone', { url }); continue }
 
+      if (!(await guard.claim(url))) { logger.info('Instagram: commented here before, or the daily limit is reached', { url }); continue }
+
       // Like the post first, then comment
       await likeOpenPost(page)
       await sleep(randInt(500, 1200))
-      if (!(await postComment(page, commentText))) continue
+      const outcome = await postComment(page, commentText)
+      if (outcome === 'failed') { await guard.release(url); continue }
+      await guard.confirm(url, commentText, outcome === 'confirmed')
 
       sent.push(commentText)
       engaged++
       logger.info(`Instagram: engagement ${engaged} complete`)
       await sleep(delayBetween + randInt(-1000, 1000))
     } catch (err) {
+      if (err.code === 'CHECKPOINT' || err.code === 'ACTION_BLOCKED') throw err
       logger.warn(`Instagram: engagement ${engaged + 1} failed — ${err.message}`)
       await sleep(randInt(2000, 4000))
     }
   }
 
   logger.info(`Instagram: finished engaging with ${engaged} posts`)
-  return { postId: null }
+  return { postId: null, engaged }
 }
 
 module.exports = { engageWithPosts }

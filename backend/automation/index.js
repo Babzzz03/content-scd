@@ -35,6 +35,7 @@ const PLATFORM_MAP = {
  * @param {string[]} [payload.mediaUrls]  - absolute local file paths
  * @param {string} [payload.postType]     - 'standard' | 'thread' | 'reply'
  * @param {string[]} [payload.threadParts] - additional thread tweets
+ * @param {Function} [payload.onSubmit]   - awaited just before the final "Post" click
  * @param {number} [payload.dailyPostCount] - current count for limit check
  * @returns {Promise<{ postId: string|null, sessionFile: string|null }>}
  */

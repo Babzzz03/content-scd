@@ -33,7 +33,7 @@ const clickFirstVisible = async (page, selectors, timeout = 10000) => {
   return false
 }
 
-const createPost = async (page, human, { content, hashtags = [], mediaUrls = [] }) => {
+const createPost = async (page, human, { content, hashtags = [], mediaUrls = [], onSubmit }) => {
   if (!mediaUrls || mediaUrls.length === 0) {
     throw new Error('Instagram requires at least one image or video file path')
   }
@@ -315,6 +315,8 @@ const createPost = async (page, human, { content, hashtags = [], mediaUrls = [] 
     .filter({ hasText: /^Share$/ })
     .last()
   await shareBtn.waitFor({ state: 'visible', timeout: 15000 })
+  // Last step that can be undone. If this fails, nothing has been posted.
+  await onSubmit?.()
   await shareBtn.click()
   logger.info('Instagram: Share clicked')
 
@@ -336,7 +338,8 @@ const createPost = async (page, human, { content, hashtags = [], mediaUrls = [] 
       await page.waitForSelector(sel.shareSuccess, { timeout: 30000 })
       logger.info('Instagram: success banner detected')
     } catch {
-      logger.warn('Instagram: could not confirm post share — proceeding anyway')
+      // Saying "published" here would be a guess. The user is asked to check.
+      throw new Error('Instagram did not confirm that the post was shared')
     }
   }
 

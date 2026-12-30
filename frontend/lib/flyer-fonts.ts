@@ -4,6 +4,7 @@ import {
   Bricolage_Grotesque,
   DM_Serif_Display,
   Instrument_Serif,
+  JetBrains_Mono,
   Plus_Jakarta_Sans,
 } from "next/font/google"
 
@@ -15,6 +16,7 @@ const archivo = Archivo({ axes: ["wdth"], display: "swap", preload: false })
 const bricolage = Bricolage_Grotesque({ display: "swap", preload: false })
 const dmSerif = DM_Serif_Display({ weight: "400", display: "swap", preload: false })
 const instrumentSerif = Instrument_Serif({ weight: "400", display: "swap", preload: false })
+const jetbrains = JetBrains_Mono({ display: "swap", preload: false })
 const jakarta = Plus_Jakarta_Sans({ display: "swap", preload: false })
 
 // Plain family names, not CSS variables: html-to-image matches fonts by name
@@ -26,6 +28,7 @@ export const FLYER_FONT = {
   display: dmSerif.style.fontFamily,
   serif: instrumentSerif.style.fontFamily,
   sans: jakarta.style.fontFamily,
+  mono: jetbrains.style.fontFamily,
 } as const
 
 // "default" keeps the font each template was designed around.
@@ -37,4 +40,5 @@ export const FLYER_FONTS = [
   { id: "display",   name: "DM Serif",  css: FLYER_FONT.display },
   { id: "serif",     name: "Instrument", css: FLYER_FONT.serif },
   { id: "sans",      name: "Jakarta",   css: FLYER_FONT.sans },
+  { id: "mono",      name: "JetBrains", css: FLYER_FONT.mono },
 ] as const

@@ -3,7 +3,6 @@
  *
  * targetType: 'hashtag' | 'explore' | 'account'
  * topic:      hashtag (without #), username, or keyword
- * content:    fallback comment text if AI fails
  * tone:       AI tone for generated comment
  * repeatCount: how many posts to engage with
  */
@@ -116,8 +115,10 @@ const postComment = async (page, commentText) => {
     await page.keyboard.press('Enter')
     await sleep(randInt(1000, 2000))
     logger.debug('Instagram: comment posted')
+    return true
   } catch (err) {
     logger.warn('Instagram: could not post comment', { err: err.message })
+    return false
   }
 }
 
@@ -316,8 +317,8 @@ const engageWithPosts = async (page, {
   targetType = 'hashtag',
   topic,
   niche,
-  content,
   tone,
+  brandVoice,
   repeatCount = 1,
   delayBetween = 5000,
 }) => {
@@ -331,6 +332,7 @@ const engageWithPosts = async (page, {
   logger.info(`Instagram: found ${postUrls.length} posts, engaging with ${Math.min(count, postUrls.length)}`)
 
   let engaged = 0
+  const sent = []
   for (const url of postUrls) {
     if (engaged >= count) break
     try {
@@ -366,10 +368,11 @@ const engageWithPosts = async (page, {
         try {
           commentText = await generateContextualReply({
             tweetText: caption,
-            topic,
             tone,
             comments: topComments,
+            brandVoice,
             platform: 'instagram',
+            previous: sent,
           })
           logger.info(`Instagram: AI comment: "${commentText}"`)
         } catch (aiErr) {
@@ -379,13 +382,14 @@ const engageWithPosts = async (page, {
         logger.warn('Instagram: caption empty or too short, skipping this post')
       }
 
-      if (!commentText) continue
+      if (!commentText) { logger.info('Instagram: leaving this post alone', { url }); continue }
 
       // Like the post first, then comment
       await likeOpenPost(page)
       await sleep(randInt(500, 1200))
-      await postComment(page, commentText)
+      if (!(await postComment(page, commentText))) continue
 
+      sent.push(commentText)
       engaged++
       logger.info(`Instagram: engagement ${engaged} complete`)
       await sleep(delayBetween + randInt(-1000, 1000))

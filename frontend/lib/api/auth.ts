@@ -6,6 +6,7 @@ export interface AuthUser {
   email: string
   plan: 'free' | 'starter' | 'pro' | 'agency'
   avatarUrl: string | null
+  createdAt: string
   usage: { postsThisMonth: number; aiGenerationsThisMonth: number }
   subscriptionStatus: string
 }
@@ -29,6 +30,11 @@ export const authApi = {
 
   logout: async () => {
     try { await post('/auth/logout') } finally { clearTokens() }
+  },
+
+  changePassword: async (currentPassword: string, newPassword: string) => {
+    const res = await post<AuthResponse>('/auth/password', { currentPassword, newPassword })
+    setTokens(res.data.accessToken, res.data.refreshToken)
   },
 
   me: async () => {

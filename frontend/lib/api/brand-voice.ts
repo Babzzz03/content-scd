@@ -16,6 +16,8 @@ interface ApiBrandVoice {
   styleNotes?: string
   logoUrl?: string
   brandColor?: string
+  flyerLook?: string
+  flyerFont?: string
   voiceProfile?: {
     taglineSuggestion?: string
     aboutBrandSummary?: string
@@ -81,6 +83,8 @@ export function createEmptyBrandVoice(): BrandVoice {
     styleNotes: "",
     primaryColor: "",
     logoUrl: "",
+    flyerLook: "",
+    flyerFont: "",
     createdAt: now,
     updatedAt: now,
   }
@@ -117,6 +121,8 @@ function mapApiBrandVoice(doc: ApiBrandVoice | null): BrandVoice {
     platformNotes: doc.voiceProfile?.platformNotes ?? {},
     primaryColor: doc.brandColor ?? "",
     logoUrl: doc.logoUrl ?? "",
+    flyerLook: doc.flyerLook ?? "",
+    flyerFont: doc.flyerFont ?? "",
     createdAt: doc.createdAt ? new Date(doc.createdAt) : new Date(),
     updatedAt: doc.updatedAt ? new Date(doc.updatedAt) : new Date(),
   }
@@ -136,6 +142,8 @@ function toApiPayload(brand: Partial<BrandVoice>) {
     styleNotes: brand.styleNotes ?? "",
     brandColor: brand.primaryColor ?? "",
     logoUrl: brand.logoUrl ?? "",
+    flyerLook: brand.flyerLook ?? "",
+    flyerFont: brand.flyerFont ?? "",
     voiceProfile: {
       personalityAdjectives: brand.personalityAdjectives ?? [],
       languageToUse: brand.languageToUse ?? [],
@@ -168,15 +176,17 @@ export const brandVoiceApi = {
       data: {
         url: string
         brand: Partial<BrandVoice> & { inferred?: (keyof BrandVoice)[] }
-        look?: { logo: string | null; main: string | null; colors: string[] }
+        look?: { logo: string | null; main: string | null; colors: string[]; look?: string; font?: string }
       }
     }>("/generate/brand-voice/website", { url })
     const { inferred = [], ...brand } = res.data.brand
-    const { logo = null, main = null, colors = [] } = res.data.look ?? {}
+    const { logo = null, main = null, colors = [], look = "", font = "" } = res.data.look ?? {}
     const fromLogo = logo ? await logoColor(logo).catch(() => null) : null
     const options = [...new Set([fromLogo, ...colors].filter((c): c is string => !!c))]
     return {
-      brand: { ...brand, websiteUrl: res.data.url, logoUrl: logo ?? "", primaryColor: fromLogo ?? main ?? "" },
+      brand: { ...brand, websiteUrl: res.data.url, logoUrl: logo ?? "", primaryColor: fromLogo ?? main ?? "",
+        // How the site is designed says more than the kind of business it is
+        flyerLook: look || brand.flyerLook || "", flyerFont: font },
       inferred,
       colors: options.slice(0, 6),
     }

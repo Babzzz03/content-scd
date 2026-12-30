@@ -80,4 +80,21 @@ const logout = async (userId) => {
   await User.findByIdAndUpdate(userId, { refreshTokenHash: null })
 }
 
-module.exports = { register, login, refreshTokens, logout }
+/** Ends every other session too: someone changing a password may be locking a stranger out. */
+const changePassword = async (userId, { currentPassword, newPassword }) => {
+  const user = await User.findById(userId).select('+password')
+  // 400 and not 401: the session is fine, and a 401 would sign the user out
+  if (!(await user.comparePassword(currentPassword))) throw Object.assign(new Error('Your current password is not correct'), { statusCode: 400 })
+
+  user.password = newPassword
+  // Token times are whole seconds, so round down or the new token is refused too
+  user.passwordChangedAt = new Date(Math.floor(Date.now() / 1000) * 1000)
+  const accessToken = signAccessToken(user._id)
+  const refreshToken = signRefreshToken(user._id)
+  user.refreshTokenHash = hashToken(refreshToken)
+  await user.save()
+  logger.info('Password changed', { userId: user._id })
+  return { accessToken, refreshToken }
+}
+
+module.exports = { register, login, refreshTokens, logout, changePassword }

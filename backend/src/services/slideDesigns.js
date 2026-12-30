@@ -54,6 +54,16 @@ ${shapes.map((id) => `                               // "${id}": ${DESIGN_FOR_ST
                                // any other strategyId: null`
 }
 
+// Keep in step with FlyerMood in frontend/lib/types.ts, which picks a style from it
+const FLYER_MOODS = ['bold', 'playful', 'elegant', 'clean', 'modern', 'serious']
+
+const FLYER_MOOD_RULE = 'how the picture should feel. Go by what the BUSINESS sells first and the post second, so a bakery stays playful or elegant even in a list of tips. Vary it between variations when two fit. One of: "elegant" (beauty, weddings, fine food, fashion), "playful" (children, snacks, treats, fun), "modern" (apps, tech, online money), "clean" (health, learning, homes, services), "bold" (offers, events, sport), "serious" (warnings, law, safety)'
+
+const cleanMood = (mood) => {
+  const word = String(mood ?? '').trim().toLowerCase()
+  return FLYER_MOODS.includes(word) ? word : ''
+}
+
 // ─── Checking the answer ──────────────────────────────────────────────────────
 
 const text = (v, max) => (['string', 'number'].includes(typeof v) ? String(v).trim().slice(0, max) : '')
@@ -140,4 +150,4 @@ const flyerDesign = (strategyId, raw) => {
   return layout ? cleanDesign(layout, raw?.[strategyId] || raw) : null
 }
 
-module.exports = { CAROUSEL_DESIGN_RULES, flyerDesignRule, DESIGN_FOR_STRATEGY, cleanDesign, designSlides, flyerDesign }
+module.exports = { FLYER_MOOD_RULE, cleanMood, CAROUSEL_DESIGN_RULES, flyerDesignRule, DESIGN_FOR_STRATEGY, cleanDesign, designSlides, flyerDesign }

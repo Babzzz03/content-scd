@@ -81,9 +81,14 @@ const initAgenda = async () => {
         .select('+encryptedCredentials')
       if (!account) throw new Error('No active platform account found for this engagement')
 
+      // Read here, not when queued, so a comment always uses the latest brand voice
+      const BrandVoice = require('../models/BrandVoice')
+      const brandVoice = await BrandVoice.findOne({ user: account.user }).lean()
+
       const sessionsDir = path.resolve(process.env.SESSIONS_DIR || './automation/sessions')
       await AutomationHub.publish({
         ...payload,
+        brandVoice,
         cookie: decryptObject(account.encryptedCredentials),
         username: account.username,
         sessionFile: account.sessionFile ? path.resolve(sessionsDir, account.sessionFile) : null,

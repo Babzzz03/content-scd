@@ -38,6 +38,8 @@ const userSchema = new mongoose.Schema(
     isVerified: { type: Boolean, default: false },
     isActive: { type: Boolean, default: true },
     lastLoginAt: { type: Date, default: null },
+    // Tokens issued before this are refused
+    passwordChangedAt: { type: Date, default: null },
 
     // Refresh-token hash for rotation
     refreshTokenHash: { type: String, default: null, select: false },

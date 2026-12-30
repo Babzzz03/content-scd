@@ -14,6 +14,7 @@ import {
   Newspaper,
   BookOpen,
   UserCircle,
+  LogOut,
   ChevronUp,
   PlayCircle,
   Radar,
@@ -47,6 +48,7 @@ import {
 import { Badge } from "@/components/ui/badge"
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar"
 import { useUser, getInitials, PLAN_COLORS, PLAN_LABELS } from "@/lib/user-context"
+import { usePostsContext } from "@/lib/posts-context"
 import { cn } from "@/lib/utils"
 
 const PLATFORM_ITEMS = [
@@ -56,7 +58,6 @@ const PLATFORM_ITEMS = [
     icon: XIcon,
     href: "/x",
     color: "text-sky-500",
-    scheduledCount: 3,
   },
   {
     id: "linkedin",
@@ -64,7 +65,6 @@ const PLATFORM_ITEMS = [
     icon: LinkedInIcon,
     href: "/linkedin",
     color: "text-blue-600",
-    scheduledCount: 2,
   },
   {
     id: "instagram",
@@ -72,7 +72,6 @@ const PLATFORM_ITEMS = [
     icon: InstagramIcon,
     href: "/instagram",
     color: "text-pink-500",
-    scheduledCount: 5,
   },
 ]
 
@@ -136,7 +135,10 @@ const NAV_ITEMS = [
 
 function AppSidebarInner() {
   const pathname = usePathname()
-  const { user } = useUser()
+  const { user, signOut } = useUser()
+  const { scheduledPosts } = usePostsContext()
+  const waitingOn = (platform: string) =>
+    scheduledPosts.filter((p) => p.platform === platform && p.status === "scheduled").length
   const { start: startTour } = useTour()
 
   const isActive = (href: string, exact = false) => {
@@ -194,12 +196,12 @@ function AppSidebarInner() {
                     <Link href={platform.href}>
                       <platform.icon className={platform.color} />
                       <span>{platform.label}</span>
-                      {platform.scheduledCount > 0 && (
+                      {waitingOn(platform.id) > 0 && (
                         <Badge
                           variant="secondary"
                           className="ml-auto text-xs"
                         >
-                          {platform.scheduledCount}
+                          {waitingOn(platform.id)}
                         </Badge>
                       )}
                     </Link>
@@ -277,8 +279,9 @@ function AppSidebarInner() {
               </Link>
             </DropdownMenuItem>
             <DropdownMenuSeparator />
-            <DropdownMenuItem className="text-muted-foreground text-xs">
-              Signed in as {user.email}
+            <DropdownMenuItem className="text-muted-foreground" onClick={signOut}>
+              <LogOut className="size-3.5" />
+              Sign Out
             </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>

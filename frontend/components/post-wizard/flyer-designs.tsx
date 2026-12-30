@@ -1,7 +1,8 @@
 "use client"
 
 import { useContext, type ComponentType, type CSSProperties, type ReactNode } from "react"
-import { Brand, FitText, FlyerBrandContext, Rings, Subtext, resolve, tagText, type LayoutProps } from "@/components/post-wizard/flyer-layouts"
+import { Backdrop, Brand, FitText, FlyerBrandContext, FramedPhoto, Rings, Subtext, resolve, tagText, type LayoutProps, type SlidePage } from "@/components/post-wizard/flyer-layouts"
+import { AuraShapes, BauhausShapes, BentoShapes, CutoutShapes, GlassShapes, GridShapes, LuxeShapes, MinimalShapes, NeonShapes, PopShapes, RetroShapes, ScrapShapes, SoftShapes, SwissShapes, pressed, raised, type ShapesProps } from "@/components/post-wizard/flyer-shapes"
 import { FLYER_FONT } from "@/lib/flyer-fonts"
 import { INK, PAPER, alpha, legibleOn, mix, readableOn } from "@/lib/flyer-color"
 import { filledLines } from "@/lib/slide-designs"
@@ -12,16 +13,8 @@ import type { FlyerLayout, SlideDesign, SlideLayout, SlideSide } from "@/lib/typ
 // template picked for the cover, so a whole set reads as one piece.
 // Inline styles only, for the same reason as flyer-layouts.tsx.
 
-export interface SlidePage {
-  index: number
-  total: number
-  /** Swiped as a set, so slides show progress. Pictures in a thread stand alone. */
-  swipe: boolean
-}
-
 export interface DesignProps extends LayoutProps {
   design: SlideDesign
-  page?: SlidePage
 }
 
 // ─── Theme ────────────────────────────────────────────────────────────────────
@@ -32,6 +25,24 @@ interface Theme {
   type: CSSProperties
   /** Inner slides alternate, so no two neighbours look the same */
   surfaces: [Surface, Surface]
+  /** Page colours, when they are not simply tints of the accent */
+  bases?: (accent: string) => { paper?: string; dark?: string }
+  /** The surface for big numbers and the closing. Accent unless set. */
+  loud?: Surface
+  Shapes?: ComponentType<ShapesProps>
+  /** Rows and columns that sit on the page */
+  card?: (colors: Palette) => CSSProperties
+  /** Added to every filled block, such as cards, bubbles and buttons */
+  block?: CSSProperties
+  tag?: (colors: Palette) => CSSProperties
+  /** Where outlines do the separating, the accent need not be darkened to stand out */
+  isOutlined?: boolean
+  /** Room for a soft shadow around rows, which the text fitter would cut off */
+  spread?: number
+  /** Space above and below the content, where it sits inside a drawn panel */
+  bodyPad?: number
+  /** Quieter styles use smaller headlines */
+  scale?: number
 }
 
 const THEMES: Record<FlyerLayout, Theme> = {
@@ -43,7 +54,119 @@ const THEMES: Record<FlyerLayout, Theme> = {
   "badge":         { surfaces: ["paper", "dark"],  type: { fontFamily: FLYER_FONT.sans, fontWeight: 800, lineHeight: 1.08, letterSpacing: "-.035em" } },
   "gradient-text": { surfaces: ["dark", "paper"],  type: { fontFamily: FLYER_FONT.grotesque, fontWeight: 700, lineHeight: 1.02, letterSpacing: "-.04em" } },
   "story":         { surfaces: ["dark", "paper"],  type: { fontFamily: FLYER_FONT.grotesque, fontWeight: 800, lineHeight: 1.04, letterSpacing: "-.03em" } },
+  "swiss": {
+    surfaces: ["paper", "dark"], Shapes: SwissShapes,
+    type: { fontFamily: FLYER_FONT.wide, fontWeight: 800, lineHeight: 0.98, letterSpacing: "-.035em", wordSpacing: ".05em" },
+    bases: () => ({ paper: "#f3f2ee", dark: "#141414" }),
+    card: (c) => ({ background: "transparent", borderRadius: 0, borderTop: `2px solid ${alpha(c.ink, 0.85)}`, paddingLeft: 0, paddingRight: 0 }),
+    block: { borderRadius: 0 },
+    tag: () => ({ border: "none", padding: 0, fontSize: 15, letterSpacing: "-.01em", textTransform: "none" }),
+  },
+  "aura": {
+    surfaces: ["dark", "dark"], loud: "dark", Shapes: AuraShapes,
+    type: { fontFamily: FLYER_FONT.grotesque, fontWeight: 600, lineHeight: 1.02, letterSpacing: "-.04em" },
+    bases: (accent) => ({ dark: mix(accent, "#07070d", 0.92) }),
+    card: () => ({ background: alpha(PAPER, 0.09), border: `1.5px solid ${alpha(PAPER, 0.2)}` }),
+    tag: () => ({ background: alpha(PAPER, 0.1), border: `1.5px solid ${alpha(PAPER, 0.24)}` }),
+  },
+  "cutout": {
+    surfaces: ["paper", "paper"], Shapes: CutoutShapes,
+    type: { fontFamily: FLYER_FONT.display, fontWeight: 400, lineHeight: 1.02, letterSpacing: "-.015em" },
+    bases: (accent) => ({ paper: mix(accent, "#fdf6ea", 0.94) }),
+    card: () => ({ background: PAPER, boxShadow: `0 5px 0 ${alpha(INK, 0.07)}` }),
+    tag: (c) => ({ background: c.block, color: c.onBlock, border: "none", padding: "11px 17px" }),
+  },
+  "luxe": {
+    surfaces: ["dark", "paper"], Shapes: LuxeShapes,
+    type: { fontFamily: FLYER_FONT.serif, fontWeight: 400, lineHeight: 1.02, letterSpacing: "-.015em" },
+    bases: (accent) => ({ paper: mix(accent, "#f8f3ea", 0.95), dark: mix(accent, "#100d0b", 0.9) }),
+    card: (c) => ({ background: "transparent", borderRadius: 0, borderBottom: `1.5px solid ${alpha(c.strong, 0.5)}`, paddingLeft: 0, paddingRight: 0 }),
+    block: { borderRadius: 4 },
+    tag: (c) => ({ border: "none", padding: 0, color: c.strong, letterSpacing: ".2em", fontWeight: 700 }),
+  },
+  "pop": {
+    surfaces: ["paper", "accent"], Shapes: PopShapes, isOutlined: true,
+    type: { fontFamily: FLYER_FONT.wide, fontWeight: 900, fontStretch: "112%", lineHeight: 1, letterSpacing: "-.04em" },
+    bases: (accent) => ({ paper: mix(accent, PAPER, 0.84) }),
+    card: () => ({ background: PAPER, color: INK }),
+    block: { border: `3.5px solid ${INK}`, boxShadow: `5px 5px 0 ${INK}` },
+    tag: () => ({ background: PAPER, color: INK, border: `3px solid ${INK}`, padding: "9px 14px" }),
+  },
+  "glass": {
+    surfaces: ["paper", "paper"], loud: "dark", Shapes: GlassShapes, spread: 10,
+    type: { fontFamily: FLYER_FONT.sans, fontWeight: 700, lineHeight: 1.06, letterSpacing: "-.04em" },
+    bases: (accent) => ({ paper: mix(accent, PAPER, 0.8), dark: mix(accent, "#0b0b16", 0.74) }),
+    card: (c) => (c.ink === INK
+      ? { background: alpha(PAPER, 0.55), border: `1.5px solid ${alpha(PAPER, 0.9)}`, boxShadow: `0 6px 16px ${alpha(INK, 0.07)}` }
+      : { background: alpha(PAPER, 0.13), border: `1.5px solid ${alpha(PAPER, 0.28)}` }),
+    tag: (c) => ({ background: alpha(PAPER, c.ink === INK ? 0.55 : 0.13), border: `1.5px solid ${alpha(PAPER, c.ink === INK ? 0.9 : 0.28)}` }),
+  },
+  "soft": {
+    surfaces: ["paper", "paper"], loud: "paper", Shapes: SoftShapes, spread: 14,
+    type: { fontFamily: FLYER_FONT.grotesque, fontWeight: 700, lineHeight: 1.04, letterSpacing: "-.035em" },
+    bases: (accent) => ({ paper: mix(accent, "#e9ebf0", 0.87) }),
+    card: (c) => ({ background: c.bg, boxShadow: raised(6) }),
+    block: { boxShadow: raised(6) },
+    // The white half of the shadow would glow on the dark half of a myth slide
+    tag: (c) => ({ background: c.ink === INK ? c.bg : c.card, border: "none", padding: "12px 18px", ...(c.ink === INK && { boxShadow: pressed(4) }) }),
+  },
+  "minimal": {
+    surfaces: ["paper", "paper"], Shapes: MinimalShapes, scale: 0.8,
+    type: { fontFamily: FLYER_FONT.sans, fontWeight: 600, lineHeight: 1.12, letterSpacing: "-.045em" },
+    bases: () => ({ paper: "#fafaf8" }),
+    card: (c) => ({ background: "transparent", borderRadius: 0, borderBottom: `1.5px solid ${alpha(c.ink, 0.13)}`, paddingLeft: 0, paddingRight: 0, fontWeight: 600 }),
+    tag: (c) => ({ border: "none", padding: 0, color: c.soft, fontSize: 15, fontWeight: 600, letterSpacing: "-.01em", textTransform: "none" }),
+  },
+  "bento": {
+    surfaces: ["paper", "paper"], Shapes: BentoShapes, bodyPad: 16, scale: 0.92,
+    type: { fontFamily: FLYER_FONT.grotesque, fontWeight: 700, lineHeight: 1.04, letterSpacing: "-.035em" },
+    bases: (accent) => ({ paper: mix(accent, "#eeeef2", 0.88) }),
+    card: (c) => ({ background: c.ink === INK ? c.bg : c.card }),
+    tag: () => ({ border: "none", padding: 0 }),
+  },
+  "grid": {
+    surfaces: ["dark", "dark"], Shapes: GridShapes, scale: 0.94,
+    type: { fontFamily: FLYER_FONT.wide, fontWeight: 600, lineHeight: 1.04, letterSpacing: "-.04em" },
+    bases: (accent) => ({ dark: mix(accent, "#090a0e", 0.95) }),
+    card: (c) => ({ background: mix(c.bg, PAPER, 0.05), border: `1.5px solid ${alpha(c.ink, 0.18)}`, borderRadius: 8 }),
+    block: { borderRadius: 8 },
+    tag: (c) => ({ border: "none", padding: 0, color: c.strong, fontFamily: FLYER_FONT.mono, fontSize: 14, fontWeight: 600, letterSpacing: 0 }),
+  },
+  "retro": {
+    surfaces: ["paper", "paper"], Shapes: RetroShapes,
+    type: { fontFamily: FLYER_FONT.display, fontWeight: 400, lineHeight: 1, letterSpacing: "-.01em" },
+    bases: (accent) => ({ paper: mix(accent, "#f8ecd4", 0.93), dark: mix(accent, "#2a1710", 0.86) }),
+    card: (c) => ({ background: c.ink === INK ? "#fffaf0" : c.card, borderRadius: 100, paddingLeft: ".8em" }),
+    tag: (c) => ({ background: c.block, color: c.onBlock, border: "none", padding: "11px 17px" }),
+  },
+  "neon": {
+    surfaces: ["dark", "dark"], loud: "dark", Shapes: NeonShapes,
+    type: { fontFamily: FLYER_FONT.wide, fontWeight: 800, fontStretch: "108%", lineHeight: 1.02, letterSpacing: "-.035em" },
+    bases: (accent) => ({ dark: mix(accent, "#07060d", 0.95) }),
+    card: (c) => ({ background: alpha(c.block, 0.1), border: `2px solid ${alpha(c.block, 0.75)}`, borderRadius: 14 }),
+    tag: (c) => ({ border: `2px solid ${c.block}`, color: PAPER }),
+  },
+  "scrap": {
+    surfaces: ["paper", "paper"], Shapes: ScrapShapes,
+    type: { fontFamily: FLYER_FONT.serif, fontWeight: 400, lineHeight: 1, letterSpacing: "-.02em" },
+    bases: (accent) => ({ paper: mix(accent, "#fbf8f1", 0.95) }),
+    card: () => ({ background: PAPER, borderRadius: 3, boxShadow: `0 4px 9px ${alpha(INK, 0.11)}` }),
+    block: { borderRadius: 4 },
+    tag: (c) => ({ background: c.block, color: c.onBlock, border: "none", borderRadius: 2 }),
+    spread: 8,
+  },
+  "bauhaus": {
+    surfaces: ["paper", "paper"], Shapes: BauhausShapes,
+    type: { fontFamily: FLYER_FONT.grotesque, fontWeight: 800, lineHeight: 0.98, letterSpacing: "-.04em" },
+    bases: (accent) => ({ paper: mix(accent, "#f6f1e6", 0.94) }),
+    card: () => ({ background: PAPER, borderRadius: 0 }),
+    block: { borderRadius: 0 },
+    tag: () => ({ background: INK, color: PAPER, border: "none", borderRadius: 0 }),
+  },
 }
+
+/** Hard shadows fall outside the box, where the text fitter would cut them off. */
+const SHADOW_ROOM = "0 7px 7px 0"
 
 interface Palette {
   bg: string
@@ -57,20 +180,28 @@ interface Palette {
   onBlock: string
 }
 
-const palette = (surface: Surface, accent: string): Palette => {
+const palette = (surface: Surface, accent: string, bases: { paper?: string; dark?: string } = {}): Palette => {
   if (surface === "accent") {
     const ink = readableOn(accent)
     return { bg: accent, ink, soft: alpha(ink, 0.86), strong: ink, card: alpha(ink, 0.12), block: ink, onBlock: legibleOn(accent, ink) }
   }
   if (surface === "paper") {
-    const bg = mix(accent, PAPER, 0.93)
+    const bg = bases.paper ?? mix(accent, PAPER, 0.93)
     const block = legibleOn(accent, bg, 3)
     return { bg, ink: INK, soft: "#454a55", strong: legibleOn(accent, bg), card: PAPER, block, onBlock: readableOn(block) }
   }
-  const bg = mix(accent, INK, 0.86)
+  const bg = bases.dark ?? mix(accent, INK, 0.86)
   const block = legibleOn(accent, bg, 3)
   return { bg, ink: PAPER, soft: "rgba(255,255,255,.84)", strong: legibleOn(accent, bg), card: alpha(PAPER, 0.09), block, onBlock: readableOn(block) }
 }
+
+/** Space for the shadows of rows, taken back outside so the rows still line up with the headline. */
+const shadowRoom = ({ spread, block }: Theme): { box?: CSSProperties; rows?: CSSProperties } => {
+  if (spread) return { box: { width: `calc(100% + ${spread * 2}px)`, marginInline: -spread }, rows: { padding: spread } }
+  return block?.boxShadow ? { rows: { padding: SHADOW_ROOM } } : {}
+}
+
+const outlined = (theme: Theme, accent: string) => (theme.isOutlined ? { strong: INK, block: accent, onBlock: readableOn(accent) } : {})
 
 // ─── Shared parts ─────────────────────────────────────────────────────────────
 
@@ -86,15 +217,28 @@ function setup(p: DesignProps, forced?: Surface) {
   // The accent surface is loud, so it is kept for big numbers and the closing.
   // Two in a row would cancel each other out.
   const beforeClosing = swipe && index === total - 2
-  const surface = forced ?? (p.design.layout === "stat" && !beforeClosing ? "accent" : theme.surfaces[index % 2])
-  const colors = palette(surface, base.accent)
+  const loud = theme.loud ?? "accent"
+  const usual = theme.surfaces[index % 2]
+  const inner = beforeClosing && usual === loud ? theme.surfaces[(index + 1) % 2] : usual
+  const wanted = forced ?? (p.design.layout === "stat" && !beforeClosing ? "accent" : inner)
+  const surface = wanted === "accent" ? loud : wanted
+  const bases = theme.bases?.(base.accent)
+  const colors = {
+    ...palette(surface, base.accent, bases),
+    ...(surface === "paper" && outlined(theme, base.accent)),
+  }
   return {
     ...base,
+    theme,
+    bases,
+    card: { ...theme.block, ...theme.card?.(colors) } as CSSProperties,
     swipe,
     colors,
     type: { ...theme.type, ...(p.fontFamily && { fontFamily: p.fontFamily }), color: p.headlineColor ?? colors.ink } as CSSProperties,
     /** Height left for the content between the header and footer */
-    room: p.h - 2 * (PAD + base.safe) - HEADER - GAP - (swipe ? FOOTER + GAP : 0),
+    room: p.h - 2 * (PAD + base.safe) - HEADER - GAP - (swipe ? FOOTER + GAP : 0) - 2 * (theme.bodyPad ?? 0),
+    scale: theme.scale ?? 1,
+    shadow: shadowRoom(theme),
   }
 }
 
@@ -110,9 +254,9 @@ const CROSS = "M6.5 6.5l11 11M17.5 6.5l-11 11"
 const ARROW = "M5 12h14M13 6l6 6-6 6"
 
 /** Drawn over the cover, which is a photo template and knows nothing about slides. */
-export function SwipeCue({ w, h, accent }: { w: number; h: number; accent: string }) {
+export function SwipeCue({ w, h, accent, flipped }: { w: number; h: number; accent: string; flipped?: boolean }) {
   return (
-    <div style={{ position: "absolute", right: w * 0.05, top: h * 0.36, width: 58, height: 58, borderRadius: "50%", background: accent, border: `3px solid ${PAPER}`, display: "flex", alignItems: "center", justifyContent: "center" }}>
+    <div style={{ position: "absolute", right: w * 0.05, top: h * (flipped ? 0.7 : 0.36), width: 58, height: 58, borderRadius: "50%", background: accent, border: `3px solid ${PAPER}`, display: "flex", alignItems: "center", justifyContent: "center" }}>
       <Icon d={ARROW} size={28} color={readableOn(accent)} />
     </div>
   )
@@ -136,6 +280,9 @@ function Progress({ page, colors }: { page: SlidePage; colors: Palette }) {
   )
 }
 
+/** These leave the top right empty. The others need calm behind their text. */
+const isOpen = ({ layout, stat = "" }: SlideDesign) => layout === "point" || (layout === "stat" && stat.length < 4)
+
 /** Background, header and footer that every design shares. */
 function Frame({ p, s, photo = "none", justify = "space-between", hideBrand, children }: {
   p: DesignProps
@@ -150,24 +297,27 @@ function Frame({ p, s, photo = "none", justify = "space-between", hideBrand, chi
   // Rings sit on the edge between two slides, so they join up when swiped
   const side = page?.swipe && page.index % 2 === 0 ? "0%" : "100%"
   const showPhoto = photo !== "none" && p.imageUrl
+  const { Shapes } = s.theme
   return (
     <div style={{ width: w, height: h, position: "relative", overflow: "hidden", background: bg }}>
       {showPhoto ? (
         <>
-          <img src={p.imageUrl!} alt="" style={{ position: "absolute", left: 0, top: 0, width: "100%", height: photo === "top" ? "52%" : "100%", objectFit: "cover", objectPosition: "50% 30%" }} />
+          <div style={{ position: "absolute", left: 0, right: 0, top: 0, height: photo === "top" ? "52%" : "100%", overflow: "hidden" }}><Backdrop src={p.imageUrl} accent={s.accent} /></div>
           <div style={{ position: "absolute", left: 0, right: 0, top: 0, height: photo === "top" ? "52.5%" : "100%", background: photo === "top"
             ? `linear-gradient(to bottom, ${alpha(bg, 0.62)} 0%, ${alpha(bg, 0.2)} 34%, ${alpha(bg, 0.8)} 74%, ${bg} 98%)`
             : `linear-gradient(to bottom, ${alpha(bg, 0.7)} 0%, ${alpha(bg, 0.6)} 40%, ${alpha(bg, 0.88)} 100%)` }} />
         </>
       ) : (
-        <Rings color={alpha(strong, 0.3)} cx={side} cy="24%" count={7} step={46} strokeWidth={2} />
+        Shapes
+          ? <Shapes w={w} h={h} accent={s.accent} page={page} bg={bg} ink={ink} strong={strong} quiet={!isOpen(p.design)} />
+          : <Rings color={alpha(strong, 0.3)} cx={side} cy="24%" count={7} step={46} strokeWidth={2} />
       )}
       <div style={{ position: "absolute", inset: 0, padding: `${PAD + s.safe}px ${PAD}px`, display: "flex", flexDirection: "column", gap: GAP }}>
         <div style={{ height: HEADER, flexShrink: 0, display: "flex", alignItems: "center", justifyContent: "space-between", gap: 16 }}>
-          {s.tag ? <span style={{ ...tagText, color: ink, border: `2px solid ${alpha(ink, 0.32)}`, borderRadius: 100, padding: "9px 15px" }}>{s.tag}</span> : <span />}
+          {s.tag ? <span style={{ ...tagText, color: ink, border: `2px solid ${alpha(ink, 0.32)}`, borderRadius: 100, padding: "9px 15px", ...s.theme.tag?.(s.colors) }}>{s.tag}</span> : <span />}
           {!hideBrand && <Brand logoUrl={p.logoUrl} hidden={p.hideLogo} color={ink} size={16} />}
         </div>
-        <div style={{ flex: "1 1 0", minHeight: 0, display: "flex", flexDirection: "column", justifyContent: justify, gap: 16 }}>{children}</div>
+        <div style={{ flex: "1 1 0", minHeight: 0, display: "flex", flexDirection: "column", justifyContent: justify, gap: 16, paddingBlock: s.theme.bodyPad }}>{children}</div>
         {page?.swipe && <Progress page={page} colors={s.colors} />}
       </div>
     </div>
@@ -183,9 +333,7 @@ function Point(p: DesignProps) {
     <Frame p={p} s={s} justify="flex-end">
       {p.imageUrl ? (
         <div style={{ position: "relative", flex: "1 1 0", minHeight: 0 }}>
-          <div style={{ position: "absolute", inset: 0, borderRadius: 24, overflow: "hidden" }}>
-            <img src={p.imageUrl} alt="" style={{ width: "100%", height: "100%", objectFit: "cover", objectPosition: "50% 30%", display: "block" }} />
-          </div>
+          <FramedPhoto src={p.imageUrl} accent={s.accent} frame={{ borderRadius: 24 }} />
           {number && (
             <span style={{ ...s.type, position: "absolute", left: 18, bottom: -22, minWidth: 74, height: 74, padding: "0 14px", borderRadius: 20, background: colors.block, color: colors.onBlock, fontSize: 44, lineHeight: 1, display: "flex", alignItems: "center", justifyContent: "center" }}>{number}</span>
           )}
@@ -196,7 +344,7 @@ function Point(p: DesignProps) {
         <span style={{ width: 84, height: 12, borderRadius: 12, background: colors.block, flexShrink: 0, marginBottom: 8 }} />
       )}
       {p.imageUrl && number && <span style={{ height: 14, flexShrink: 0 }} />}
-      {title && <FitText maxH={room * (p.imageUrl ? 0.3 : number ? 0.36 : 0.56)} max={p.imageUrl ? 58 : number ? 66 : 88} style={s.type}>{title}</FitText>}
+      {title && <FitText maxH={room * (p.imageUrl ? 0.3 : 0.36)} max={(p.imageUrl ? 58 : number ? 66 : 74) * s.scale} style={s.type}>{title}</FitText>}
       <Subtext color={colors.soft} size={22}>{sub}</Subtext>
     </Frame>
   )
@@ -228,13 +376,13 @@ function List(p: DesignProps) {
   return (
     <Frame p={p} s={s} photo="top" justify="flex-end">
       <div style={{ height: head, flexShrink: 0, display: "flex", flexDirection: "column", justifyContent: p.imageUrl ? "flex-end" : "flex-start", gap: 12 }}>
-        {title && <FitText maxH={head * (p.imageUrl ? 0.62 : showSub ? 0.62 : 0.94)} max={64} style={s.type}>{title}</FitText>}
+        {title && <FitText maxH={head * (p.imageUrl ? 0.62 : showSub ? 0.62 : 0.94)} max={64 * s.scale} style={s.type}>{title}</FitText>}
         {showSub && !p.imageUrl && <Subtext color={colors.soft} size={19}>{sub}</Subtext>}
       </div>
-      <FitText maxH={room - head - 16} max={rows.length > 4 ? 24 : 27} min={12} style={{ fontFamily: FLYER_FONT.sans, fontWeight: 700, lineHeight: 1.2, color: colors.ink }}>
-        <div style={{ display: "flex", flexDirection: "column", gap: ".5em" }}>
+      <FitText maxH={room - head - 16} max={rows.length > 4 ? 24 : 27} min={12} style={{ fontFamily: FLYER_FONT.sans, fontWeight: 700, lineHeight: 1.2, color: colors.ink, ...s.shadow.box }}>
+        <div style={{ display: "flex", flexDirection: "column", gap: ".5em", ...s.shadow.rows }}>
           {rows.map((row, i) => (
-            <div key={i} style={{ display: "flex", alignItems: "center", gap: ".68em", background: colors.card, borderRadius: ".7em", padding: ".62em .74em" }}>
+            <div key={i} style={{ display: "flex", alignItems: "center", gap: ".68em", background: colors.card, borderRadius: ".7em", padding: ".62em .74em", ...s.card }}>
               <span style={{ width: "1.6em", height: "1.6em", flexShrink: 0, borderRadius: isMistakes ? "50%" : ".45em", background: isMistakes ? MISS : colors.block, display: "flex", alignItems: "center", justifyContent: "center" }}>
                 <Icon d={isMistakes ? CROSS : TICK} color={isMistakes ? PAPER : colors.onBlock} stroke={3.4} />
               </span>
@@ -255,9 +403,15 @@ function Compare(p: DesignProps) {
   const s = setup(p, p.imageUrl ? "dark" : undefined)
   const { colors, room, title } = s
   const head = room * (p.imageUrl ? 0.4 : 0.32)
+  // Two columns need a filled shape to read as a pair, so a line-only card gets a tint
+  const isLineCard = s.card.background === "transparent"
+  const plain = isLineCard ? alpha(colors.ink, 0.07) : (s.card.background as string | undefined) ?? colors.card
+  // The fitter cannot see one column spilling into the other, so long words are sized here
+  const longest = Math.max(...[p.design.left, p.design.right].flatMap((side) => (side?.title ?? "").split(/\s+/)).map((word) => word.length))
+  const titleSize = `${Math.min(1.3, 11.4 / longest).toFixed(2)}em`
   const column = (side: SlideSide | undefined, bg: string, ink: string) => (
-    <div style={{ flex: "1 1 0", minWidth: 0, background: bg, color: ink, borderRadius: ".95em", padding: "1.25em 1em", display: "flex", flexDirection: "column", gap: ".8em" }}>
-      <div style={{ fontSize: "1.3em", fontWeight: 800, lineHeight: 1.1, letterSpacing: "-.02em", paddingRight: ".4em" }}>{side?.title}</div>
+    <div style={{ flex: "1 1 0", minWidth: 0, borderRadius: ".95em", ...(!isLineCard && { border: s.card.border, boxShadow: s.card.boxShadow }), ...s.theme.block, background: bg, color: ink, padding: "1.25em 1em", display: "flex", flexDirection: "column", gap: ".8em" }}>
+      <div style={{ fontSize: titleSize, fontWeight: 800, lineHeight: 1.1, letterSpacing: "-.02em", paddingRight: ".4em" }}>{side?.title}</div>
       <span style={{ height: 2, background: alpha(ink === PAPER ? PAPER : INK, 0.2) }} />
       {filledLines(side?.items).map((row, i) => (
         <div key={i} style={{ display: "flex", gap: ".55em", lineHeight: 1.25 }}>
@@ -270,13 +424,13 @@ function Compare(p: DesignProps) {
   return (
     <Frame p={p} s={s} photo="top" justify="flex-end">
       <div style={{ height: head, flexShrink: 0, display: "flex", flexDirection: "column", justifyContent: "flex-end" }}>
-        {title && <FitText maxH={head * (p.imageUrl ? 0.62 : 0.96)} max={62} style={s.type}>{title}</FitText>}
+        {title && <FitText maxH={head * (p.imageUrl ? 0.62 : 0.96)} max={62 * s.scale} style={s.type}>{title}</FitText>}
       </div>
-      <FitText maxH={room - head - 16} max={23} min={11} style={{ fontFamily: FLYER_FONT.sans, fontWeight: 600, textWrap: "wrap" }}>
-        <div style={{ position: "relative", display: "flex", alignItems: "stretch", gap: ".7em" }}>
-          {column(p.design.left, colors.card, colors.ink)}
-          {column(p.design.right, colors.block, colors.onBlock)}
-          <span style={{ position: "absolute", left: "50%", top: "1.05em", width: "2.3em", height: "2.3em", marginLeft: "-1.15em", borderRadius: "50%", background: colors.ink, color: colors.bg, display: "flex", alignItems: "center", justifyContent: "center", fontSize: ".78em", fontWeight: 800 }}>vs</span>
+      <FitText maxH={room - head - 16} max={23} min={11} style={{ fontFamily: FLYER_FONT.sans, fontWeight: 600, textWrap: "wrap", ...s.shadow.box }}>
+        <div style={{ position: "relative", display: "flex", alignItems: "stretch", gap: ".7em", ...s.shadow.rows }}>
+          {column(p.design.left, plain, (s.card.color as string | undefined) ?? colors.ink)}
+          {colors.block === plain ? column(p.design.right, INK, PAPER) : column(p.design.right, colors.block, colors.onBlock)}
+          <span style={{ position: "absolute", left: "50%", top: "1.05em", width: "2.3em", height: "2.3em", marginLeft: "-1.15em", borderRadius: "50%", background: colors.ink, color: colors.bg, display: "flex", alignItems: "center", justifyContent: "center", fontSize: ".78em", fontWeight: 800, boxShadow: `0 0 0 .3em ${colors.bg}` }}>vs</span>
         </div>
       </FitText>
     </Frame>
@@ -289,7 +443,8 @@ function Myth(p: DesignProps) {
   const { w, h, page } = p
   const { accent, colors, tag, safe, swipe } = s
   // Neighbouring slides swap, so several myths in a row do not look the same
-  const fact = palette(swipe && page && page.index % 2 === 0 ? "paper" : "accent", accent)
+  const factSurface = swipe && page && page.index % 2 === 0 ? "paper" : "accent"
+  const fact = { ...palette(factSurface, accent, s.bases), ...(factSurface === "paper" && outlined(s.theme, accent)) }
   const split = 0.47
   const slope = 34
   const badge = (label: string, icon: string, bg: string, ink: string): ReactNode => (
@@ -302,15 +457,16 @@ function Myth(p: DesignProps) {
     <div style={{ width: w, height: h, position: "relative", overflow: "hidden", background: colors.bg }}>
       {p.imageUrl && (
         <>
-          <img src={p.imageUrl} alt="" style={{ position: "absolute", left: 0, top: 0, width: "100%", height: top + slope, objectFit: "cover", objectPosition: "50% 25%", filter: "saturate(.35)" }} />
+          <div style={{ position: "absolute", left: 0, top: 0, width: "100%", height: top + slope, overflow: "hidden" }}><Backdrop src={p.imageUrl} accent={accent} filter="saturate(.35)" /></div>
           <div style={{ position: "absolute", left: 0, top: 0, width: "100%", height: top + slope, background: `linear-gradient(to bottom, ${alpha(colors.bg, 0.74)}, ${alpha(colors.bg, 0.88)})` }} />
         </>
       )}
       <svg width={w} height={h} style={{ position: "absolute", inset: 0 }} aria-hidden="true">
         <polygon points={`0,${top + slope} ${w},${top - slope} ${w},${h} 0,${h}`} fill={fact.bg} />
+        {s.theme.isOutlined && <line x1={0} y1={top + slope} x2={w} y2={top - slope} stroke={INK} strokeWidth={5} />}
       </svg>
       <div style={{ position: "absolute", left: PAD, right: PAD, top: PAD + safe, height: HEADER, display: "flex", alignItems: "center", justifyContent: "space-between" }}>
-        {tag ? <span style={{ ...tagText, color: PAPER, border: `2px solid ${alpha(PAPER, 0.34)}`, borderRadius: 100, padding: "9px 15px" }}>{tag}</span> : <span />}
+        {tag ? <span style={{ ...tagText, color: PAPER, border: `2px solid ${alpha(PAPER, 0.34)}`, borderRadius: 100, padding: "9px 15px", ...s.theme.tag?.(colors) }}>{tag}</span> : <span />}
         <Brand logoUrl={p.logoUrl} hidden={p.hideLogo} color={PAPER} size={16} />
       </div>
       <div style={{ position: "absolute", left: PAD, right: PAD, top: PAD + safe + HEADER + GAP, height: top - slope - (PAD + safe + HEADER + GAP) - 4, display: "flex", flexDirection: "column", alignItems: "flex-start", justifyContent: "center", gap: 14 }}>
@@ -338,13 +494,13 @@ function Question(p: DesignProps) {
     <Frame p={p} s={s} photo="full" justify="center">
       <div style={{ alignSelf: "flex-end", width: "90%", display: "flex", flexDirection: "column", alignItems: "flex-end", gap: 10 }}>
         <span style={label}>You asked</span>
-        <div style={{ width: "100%", background: colors.block, borderRadius: "30px 30px 6px 30px", padding: "24px 28px" }}>
+        <div style={{ width: "100%", background: colors.block, borderRadius: "30px 30px 6px 30px", padding: "24px 28px", border: s.theme.block?.border, boxShadow: s.theme.block?.boxShadow }}>
           <FitText maxH={room * 0.32} max={50} style={{ ...s.type, color: colors.onBlock }}>{filledLines(p.design.left?.items)[0] ?? ""}</FitText>
         </div>
       </div>
       <div style={{ alignSelf: "flex-start", width: "90%", display: "flex", flexDirection: "column", gap: 10, marginTop: 6 }}>
         <span style={label}>{name || "Our answer"}</span>
-        <div style={{ width: "100%", background: answerBg, borderRadius: "30px 30px 30px 6px", padding: "24px 28px" }}>
+        <div style={{ width: "100%", background: answerBg, borderRadius: "30px 30px 30px 6px", padding: "24px 28px", border: s.theme.block?.border, boxShadow: s.theme.block?.boxShadow }}>
           <FitText maxH={room * 0.32} max={31} style={{ fontFamily: FLYER_FONT.sans, fontWeight: 700, lineHeight: 1.28, letterSpacing: "-.015em", color: answerInk }}>{filledLines(p.design.right?.items)[0] ?? ""}</FitText>
         </div>
       </div>
@@ -362,14 +518,14 @@ function Closing(p: DesignProps) {
   const stacked = !!button && button.length + website.length > 28
   return (
     <Frame p={p} s={{ ...s, tag: "" }} hideBrand justify="space-between">
-      <div style={{ display: "flex", marginTop: -HEADER - GAP }}><Brand logoUrl={p.logoUrl} hidden={p.hideLogo} color={colors.ink} size={26} /></div>
+      <div style={{ display: "flex", marginTop: -HEADER - GAP - (s.theme.bodyPad ?? 0) }}><Brand logoUrl={p.logoUrl} hidden={p.hideLogo} color={colors.ink} size={26} /></div>
       <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-start", gap: 18 }}>
-        {title && <FitText maxH={room * (stacked ? 0.36 : 0.42)} max={stacked ? 74 : 86} style={s.type}>{title}</FitText>}
+        {title && <FitText maxH={room * (stacked ? 0.36 : 0.42)} max={(stacked ? 74 : 86) * s.scale} style={s.type}>{title}</FitText>}
         <Subtext color={colors.soft} size={23}>{sub}</Subtext>
         {(button || website) && (
           <div style={{ width: "100%", display: "flex", ...(stacked ? { flexDirection: "column", alignItems: "flex-start" } : { alignItems: "center" }), gap: stacked ? 16 : 20, marginTop: 6 }}>
             {button && (
-              <span style={{ display: "inline-flex", alignItems: "center", gap: 12, background: colors.block, color: colors.onBlock, borderRadius: 100, padding: "17px 26px", fontFamily: FLYER_FONT.sans, fontSize: 22, fontWeight: 800, lineHeight: 1, whiteSpace: "nowrap" }}>
+              <span style={{ display: "inline-flex", alignItems: "center", gap: 12, background: colors.block, color: colors.onBlock, borderRadius: 100, padding: "17px 26px", fontFamily: FLYER_FONT.sans, fontSize: 22, fontWeight: 800, lineHeight: 1, whiteSpace: "nowrap", ...s.theme.block }}>
                 {button}<Icon d={ARROW} size={22} color={colors.onBlock} />
               </span>
             )}

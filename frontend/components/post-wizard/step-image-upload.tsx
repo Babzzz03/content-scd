@@ -5,6 +5,9 @@ import { Upload, ImageIcon, X, Sparkles, Info, Plus } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { PhotoSearch } from "./photo-search"
+import { RemoveBackground } from "./remove-background"
+import { usePhotoInfo } from "@/lib/flyer-photo"
+import { cn } from "@/lib/utils"
 import type { FlyerTemplate, Platform, PostType } from "@/lib/types"
 
 // ── Platform-aware dimension specs ────────────────────────────────────────────
@@ -68,6 +71,7 @@ export function StepImageUpload({
   onImagesChange,
 }: StepImageUploadProps) {
   const isCarousel = postType === "carousel"
+  const { isCutout } = usePhotoInfo(imagePreviewUrl)
   const specs = DIMENSION_HINTS[platform]?.[postType ?? ""] ?? []
 
   // ── Single-image handlers (for flyer background) ──────────────────────────
@@ -125,6 +129,9 @@ export function StepImageUpload({
     },
     [imageFiles, imagePreviewUrls, onImagesChange]
   )
+
+  const replaceImage = (idx: number, file: File, url: string) =>
+    onImagesChange(imageFiles.map((f, i) => (i === idx ? file : f)), imagePreviewUrls.map((u, i) => (i === idx ? url : u)))
 
   const addPhoto = (file: File, url: string) => onImagesChange([...imageFiles, file], [...imagePreviewUrls, url])
 
@@ -200,7 +207,7 @@ export function StepImageUpload({
           </label>
         ) : (
           <div className="relative rounded-xl overflow-hidden border">
-            <img src={imagePreviewUrl} alt="Uploaded preview" className="w-full object-cover max-h-64" />
+            <img src={imagePreviewUrl} alt="Uploaded preview" className={cn("max-h-64 w-full", isCutout ? "bg-muted object-contain p-3" : "object-cover")} />
             <Button variant="destructive" size="icon" className="absolute top-2 right-2 size-7" onClick={onImageClear}>
               <X className="size-4" />
             </Button>
@@ -209,6 +216,13 @@ export function StepImageUpload({
                 <ImageIcon className="size-3.5" /> Image uploaded
               </p>
             </div>
+          </div>
+        )}
+
+        {imagePreviewUrl && (
+          <div className="flex flex-col gap-1.5">
+            <RemoveBackground url={imagePreviewUrl} onChange={onImageSelect} className="w-full" />
+            <p className="text-xs text-muted-foreground">Leaves only the person or product, standing on your brand&apos;s artwork. Takes about 20 seconds.</p>
           </div>
         )}
 
@@ -257,6 +271,7 @@ export function StepImageUpload({
                   {imagePreviewUrls.map((url, idx) => (
                     <div key={idx} className="relative aspect-square rounded-lg overflow-hidden border bg-muted">
                       <img src={url} alt={`Slide ${idx + 2} bg`} className="w-full h-full object-cover" />
+                      <RemoveBackground compact url={url} onChange={(file, next) => replaceImage(idx, file, next)} className="absolute top-1 left-1" />
                       <button
                         type="button"
                         onClick={() => removeImage(idx)}

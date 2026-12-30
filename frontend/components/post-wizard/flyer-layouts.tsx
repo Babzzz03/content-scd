@@ -2,6 +2,7 @@
 
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react"
 import { FLYER_FONT } from "@/lib/flyer-fonts"
+import { usePhotoInfo } from "@/lib/flyer-photo"
 import { INK, PAPER, alpha, defaultHeadlineColor, legibleOn, mix, readableOn, shiftHue } from "@/lib/flyer-color"
 import type { FlyerLayout, FlyerTemplate } from "@/lib/types"
 
@@ -10,6 +11,8 @@ import type { FlyerLayout, FlyerTemplate } from "@/lib/types"
 // Sizes are in base pixels (540 wide) and export at 2x.
 
 export interface FlyerBrand {
+  /** One headline font for every style, as a CSS family. Empty keeps each style's own. */
+  font?: string
   /** Printed when there is no logo. Empty prints nothing: our name must never appear on a customer's flyer. */
   name: string
   /** Replaces the template's accent. Empty keeps the template's own. */
@@ -20,7 +23,16 @@ export interface FlyerBrand {
 
 export const FlyerBrandContext = createContext<FlyerBrand>({ name: "", color: "", website: "" })
 
+export interface SlidePage {
+  index: number
+  total: number
+  /** Swiped as a set, so slides show progress. Pictures in a thread stand alone. */
+  swipe: boolean
+}
+
 export interface LayoutProps {
+  /** Where this picture sits in a set, or undefined when it stands alone */
+  page?: SlidePage
   w: number
   h: number
   imageUrl?: string | null
@@ -60,7 +72,7 @@ export function resolve(p: LayoutProps) {
 
 const LINKING_WORDS = /^(a|an|the|and|or|but|of|to|in|on|at|for|from|with|by|is|are|your|my|our|their|too|not|no|vs|that|which|who|when|if|it|this|these|you|we|before|after|without|until|while|because|so|than|as|how|what|why)$/i
 
-function splitText(text: string): [string, string] {
+export function splitText(text: string): [string, string] {
   const words = text.split(/\s+/)
   let mid = Math.ceil(words.length / 2)
   // "Guessing / the size" reads better than "Guessing the / size"
@@ -134,18 +146,59 @@ export const tagText: CSSProperties = {
   textTransform: "uppercase", whiteSpace: "nowrap",
 }
 
+/**
+ * Many logos are saved with a wide empty border, which makes them print tiny.
+ * Null when there is nothing to trim or the pixels cannot be read.
+ */
+function trimMargins(img: HTMLImageElement): string | null {
+  const scale = Math.min(1, 600 / Math.max(img.naturalWidth, img.naturalHeight))
+  const w = Math.round(img.naturalWidth * scale)
+  const h = Math.round(img.naturalHeight * scale)
+  const canvas = document.createElement("canvas")
+  canvas.width = w
+  canvas.height = h
+  const ctx = canvas.getContext("2d", { willReadFrequently: true })
+  if (!ctx || !w || !h) return null
+  ctx.drawImage(img, 0, 0, w, h)
+  try {
+    const { data } = ctx.getImageData(0, 0, w, h)
+    const isEmpty = (i: number) => data[i + 3] < 12 || (data[3] > 250 && [0, 1, 2].every((c) => Math.abs(data[i + c] - data[c]) < 14))
+    let [left, top, right, bottom] = [w, h, -1, -1]
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        if (isEmpty((y * w + x) * 4)) continue
+        left = Math.min(left, x)
+        right = Math.max(right, x)
+        top = Math.min(top, y)
+        bottom = Math.max(bottom, y)
+      }
+    }
+    const [tw, th] = [right - left + 1, bottom - top + 1]
+    if (right < 0 || (tw > w * 0.96 && th > h * 0.96)) return null
+    const out = document.createElement("canvas")
+    out.width = tw
+    out.height = th
+    out.getContext("2d")?.drawImage(canvas, left, top, tw, th, 0, 0, tw, th)
+    return out.toDataURL("image/png")
+  } catch {
+    // Cross-origin image: pixels are unreadable, so it is used as it is
+    return null
+  }
+}
+
 // White logos vanish on a white chip and dark ones on a dark chip, so look at
 // the artwork itself before choosing what to put behind it. A logo saved with a
 // background gets a chip of that colour, or it sits there like a sticker. A square logo is
 // usually a symbol without the name, which few people would recognise alone.
 function useLogoInfo(url?: string | null) {
-  const [info, setInfo] = useState({ chip: PAPER, square: false })
+  const [info, setInfo] = useState({ chip: PAPER, square: false, src: "" })
   useEffect(() => {
     if (!url) return
     let cancelled = false
     const img = new Image()
     img.onload = () => {
       const size = 32
+      const src = trimMargins(img) ?? url
       const canvas = document.createElement("canvas")
       canvas.width = canvas.height = size
       const ctx = canvas.getContext("2d")
@@ -158,7 +211,7 @@ function useLogoInfo(url?: string | null) {
         const isFilled = corners.every((c) => c[3] > 250 && c.every((v, i) => Math.abs(v - corners[0][i]) < 14))
         if (isFilled) {
           const hex = corners[0].slice(0, 3).map((v) => v.toString(16).padStart(2, "0")).join("")
-          setInfo({ square, chip: `#${hex}` })
+          setInfo({ square, src, chip: `#${hex}` })
           return
         }
         let sum = 0
@@ -168,10 +221,10 @@ function useLogoInfo(url?: string | null) {
           sum += (0.2126 * data[i] + 0.7152 * data[i + 1] + 0.0722 * data[i + 2]) * a
           weight += a
         }
-        setInfo({ square, chip: weight > 0 && sum / weight > 190 ? INK : PAPER })
+        setInfo({ square, src, chip: weight > 0 && sum / weight > 190 ? INK : PAPER })
       } catch {
         // Cross-origin image: pixels are unreadable, keep the white chip.
-        setInfo({ square, chip: PAPER })
+        setInfo({ square, src, chip: PAPER })
       }
     }
     img.src = url
@@ -192,8 +245,8 @@ export function Brand({ logoUrl, hidden, color, size = 15 }: { logoUrl?: string 
   if (!logoUrl) return label(color)
   const unit = size / 15
   return (
-    <div style={{ display: "flex", alignItems: "center", gap: 7 * unit, flexShrink: 0, background: logo.chip, borderRadius: 9 * unit, padding: `${6 * unit}px ${10 * unit}px` }}>
-      <img src={logoUrl} alt="" style={{ height: (logo.square ? 21 : 24) * unit, maxWidth: 104 * unit, width: "auto", objectFit: "contain", display: "block" }} />
+    <div style={{ display: "flex", alignItems: "center", gap: 7 * unit, flexShrink: 0, background: logo.chip, borderRadius: 9 * unit, padding: logo.square ? `${4 * unit}px ${name ? 10 * unit : 5 * unit}px ${4 * unit}px ${5 * unit}px` : `${6 * unit}px ${10 * unit}px` }}>
+      <img src={logo.src || logoUrl} alt="" style={{ height: (logo.square ? 34 : 24) * unit, maxWidth: 104 * unit, width: "auto", objectFit: "contain", display: "block" }} />
       {logo.square && name && label(readableOn(logo.chip))}
     </div>
   )
@@ -209,14 +262,64 @@ export function Rings({ color, cx, cy, count = 9, step = 44, strokeWidth = 1.5 }
   )
 }
 
-/** The photo, or artwork built from the accent so a flyer without one still looks finished. */
-function Backdrop({ src, accent, filter }: { src?: string | null; accent: string; filter?: string }) {
-  if (src) {
+/**
+ * The photo, or artwork built from the accent so a flyer without one still looks
+ * finished. A photo with its background removed stands on that artwork.
+ * `floor` is where the words begin, so they never cover the subject. `fade` melts
+ * its lower edge into that colour, or the end of the photo shows as a straight line.
+ */
+export function Backdrop({ src, accent, filter, floor = 100, fade }: { src?: string | null; accent: string; filter?: string; floor?: number; fade?: string }) {
+  const { isCutout, stance } = usePhotoInfo(src)
+  if (src && !isCutout) {
     return <img src={src} alt="" style={{ ...fill, width: "100%", height: "100%", objectFit: "cover", objectPosition: "50% 30%", filter }} />
   }
   return (
+    <>
+      <Artwork accent={accent} isStage={!!src} />
+      {src && <img src={src} alt="" style={{ position: "absolute", left: "7%", width: "86%", top: floor < 100 ? "12%" : "7%", height: `${floor - (floor < 100 ? 12 : 7)}%`, objectFit: "contain", objectPosition: stance, filter }} />}
+      {src && fade && floor < 100 && <div style={{ ...fill, background: `linear-gradient(to top, ${fade} ${100 - floor + 1}%, ${alpha(fade, 0)} ${100 - floor + 24}%)` }} />}
+    </>
+  )
+}
+
+/** Brighter as a stage, because a dark subject would sink into the dark version. */
+export function Artwork({ accent, isStage }: { accent: string; isStage?: boolean }) {
+  return isStage ? (
+    <div style={{ ...fill, background: `radial-gradient(circle at 50% 46%, ${mix(accent, PAPER, 0.58)} 0%, ${mix(accent, PAPER, 0.18)} 48%, ${mix(accent, INK, 0.2)} 100%)` }}>
+      <Rings color={alpha(PAPER, 0.5)} cx="50%" cy="46%" />
+    </div>
+  ) : (
     <div style={{ ...fill, background: `radial-gradient(circle at 78% 18%, ${mix(accent, INK, 0.25)} 0%, ${mix(accent, INK, 0.68)} 42%, ${mix(accent, INK, 0.9)} 100%)` }}>
       <Rings color={alpha(mix(accent, PAPER, 0.4), 0.45)} cx="78%" cy="18%" />
+    </div>
+  )
+}
+
+/**
+ * A photo in a shaped frame. A subject without background rises a little out of
+ * the top of the frame. It is drawn twice for that: once cut to the frame, and
+ * once for the upper part only, so its feet still follow the frame's corners.
+ */
+export function FramedPhoto({ src, accent, frame, style }: { src?: string | null; accent: string; frame?: CSSProperties; style?: CSSProperties }) {
+  const { isCutout, stance } = usePhotoInfo(src)
+  const rise = 9
+  const visible = 50
+  const subject = (height: string, top: string): CSSProperties => ({ position: "absolute", left: "6%", width: "88%", top, height, objectFit: "contain", objectPosition: stance })
+  return (
+    <div style={{ ...fill, ...style }}>
+      <div style={{ ...fill, overflow: "hidden", ...frame }}>
+        {src && isCutout ? (
+          <>
+            <Artwork accent={accent} isStage />
+            <img src={src} alt="" style={subject(`${100 + rise}%`, `-${rise}%`)} />
+          </>
+        ) : <Backdrop src={src} accent={accent} />}
+      </div>
+      {src && isCutout && (
+        <div style={{ position: "absolute", left: 0, right: 0, top: `-${rise}%`, height: `${visible + rise}%`, overflow: "hidden" }}>
+          <img src={src} alt="" style={subject(`${((100 + rise) / (visible + rise)) * 100}%`, "0")} />
+        </div>
+      )}
     </div>
   )
 }
@@ -233,7 +336,7 @@ function Breaking(p: LayoutProps) {
   const { accent, headline, tag, title, sub, wide, safe } = resolve(p)
   return (
     <div style={{ width: w, height: h, position: "relative", overflow: "hidden", background: INK }}>
-      <Backdrop src={imageUrl} accent={accent} />
+      <Backdrop fade={INK} floor={wide ? 100 : 60} src={imageUrl} accent={accent} />
       <div style={topScrim} />
       <div style={scrim(wide ? 100 : 82, 0.96)} />
       <div style={{ position: "absolute", top: 28 + safe, right: 30 }}><Brand logoUrl={logoUrl} hidden={hideLogo} color={PAPER} /></div>
@@ -359,7 +462,7 @@ function Impact(p: LayoutProps) {
   const frame = 14
   return (
     <div style={{ width: w, height: h, position: "relative", overflow: "hidden", background: INK }}>
-      <Backdrop src={imageUrl} accent={accent} />
+      <Backdrop fade={INK} floor={wide ? 100 : 60} src={imageUrl} accent={accent} />
       <div style={topScrim} />
       <div style={scrim(wide ? 105 : 88, 0.95)} />
       <div style={{ ...fill, border: `${frame}px solid ${accent}` }} />
@@ -385,7 +488,7 @@ function Dramatic(p: LayoutProps) {
   const deep = mix(accent, INK, 0.82)
   return (
     <div style={{ width: w, height: h, position: "relative", overflow: "hidden", background: deep }}>
-      <Backdrop src={imageUrl} accent={accent} filter="saturate(.55) contrast(1.08)" />
+      <Backdrop fade={deep} floor={wide ? 100 : 62} src={imageUrl} accent={accent} filter="saturate(.55) contrast(1.08)" />
       {/* The tint gathers at the edges and leaves the middle clear, so a face
           keeps its natural skin tone. */}
       <div style={{ ...fill, background: `radial-gradient(ellipse 78% 62% at 50% 34%, ${alpha(accent, 0)} 38%, ${alpha(mix(accent, INK, 0.35), 0.62)} 100%)` }} />
@@ -418,7 +521,7 @@ function BadgeCard(p: LayoutProps) {
   const inset = 22
   return (
     <div style={{ width: w, height: h, position: "relative", overflow: "hidden", background: INK }}>
-      <Backdrop src={imageUrl} accent={accent} />
+      <Backdrop floor={wide ? 100 : 64} src={imageUrl} accent={accent} />
       <div style={{ position: "absolute", left: inset, bottom: inset + safe, right: wide ? "auto" : inset, width: wide ? w * 0.58 : undefined, background: PAPER, borderRadius: 24, padding: tag ? "38px 28px 24px" : "28px 28px 24px", display: "flex", flexDirection: "column", gap: 12 }}>
         {tag && <span style={{ ...tagText, position: "absolute", top: -19, left: 24, fontSize: 14, background: accent, color: readableOn(accent), borderRadius: 100, padding: "12px 19px" }}>{tag}</span>}
         {title && (
@@ -477,7 +580,7 @@ function Story(p: LayoutProps) {
   const bottom = tall ? h * 0.19 : 34
   return (
     <div style={{ width: w, height: h, position: "relative", overflow: "hidden", background: INK }}>
-      <Backdrop src={imageUrl} accent={accent} />
+      <Backdrop fade={INK} floor={wide ? 100 : tall ? 42 : 62} src={imageUrl} accent={accent} />
       <div style={{ ...fill, background: `linear-gradient(to bottom, ${alpha(INK, 0.66)} 0%, ${alpha(INK, 0.38)} 20%, ${alpha(INK, 0)} 36%)` }} />
       <div style={scrim(wide ? 100 : 72, 0.88)} />
       <div style={{ position: "absolute", top, left: 32, right: 32, display: "flex", alignItems: "center", justifyContent: "space-between", gap: 16 }}>
@@ -500,7 +603,8 @@ function Story(p: LayoutProps) {
   )
 }
 
-export const LAYOUT_COMPONENTS: Record<FlyerLayout, React.ComponentType<LayoutProps>> = {
+/** The photo templates. The covers in flyer-covers.tsx complete the set. */
+export const PHOTO_LAYOUTS = {
   "breaking":      Breaking,
   "color-pop":     ColorPop,
   "editorial":     Editorial,
@@ -509,4 +613,4 @@ export const LAYOUT_COMPONENTS: Record<FlyerLayout, React.ComponentType<LayoutPr
   "badge":         BadgeCard,
   "gradient-text": GradientFlow,
   "story":         Story,
-}
+} satisfies Partial<Record<FlyerLayout, React.ComponentType<LayoutProps>>>

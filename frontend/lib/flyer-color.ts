@@ -63,7 +63,7 @@ export const shiftHue = (hex: string, degrees: number) => {
 
 /** Headline color a layout uses until the user overrides it. */
 export const defaultHeadlineColor = (layout: FlyerLayout, accent: string) => {
-  if (layout === "color-pop" || layout === "story") return readableOn(accent)
-  if (layout === "editorial" || layout === "badge") return INK
+  if (layout === "color-pop" || layout === "story" || layout === "bento") return readableOn(accent)
+  if (["editorial", "badge", "swiss", "cutout", "pop", "soft", "minimal", "glass", "retro", "scrap", "bauhaus"].includes(layout)) return INK
   return PAPER
 }

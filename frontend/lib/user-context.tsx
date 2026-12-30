@@ -9,14 +9,9 @@ export type UserPlan = "free" | "starter" | "pro" | "agency"
 export interface UserProfile {
   name: string
   email: string
-  bio: string
   plan: UserPlan
-  timezone: string
   avatarUrl: string | null
-  notifyScheduled: boolean
-  notifyPublished: boolean
-  notifyFailed: boolean
-  joinedAt: Date
+  joinedAt: Date | null
   usage: { postsThisMonth: number; aiGenerationsThisMonth: number }
   subscriptionStatus: string
 }
@@ -25,21 +20,18 @@ interface UserContextValue {
   user: UserProfile
   isLoading: boolean
   isAuthenticated: boolean
-  updateUser: (updates: Partial<UserProfile>) => void
+  /** Rejects when it could not be saved, so nobody is told it was */
+  updateUser: (updates: { name?: string; avatarUrl?: string | null }) => Promise<UserProfile>
+  signOut: () => Promise<void>
   refreshUser: () => Promise<void>
 }
 
 const DEFAULT_USER: UserProfile = {
   name: "",
   email: "",
-  bio: "",
   plan: "free",
-  timezone: "Africa/Lagos",
   avatarUrl: null,
-  notifyScheduled: true,
-  notifyPublished: true,
-  notifyFailed: true,
-  joinedAt: new Date(),
+  joinedAt: null,
   usage: { postsThisMonth: 0, aiGenerationsThisMonth: 0 },
   subscriptionStatus: "inactive",
 }
@@ -48,14 +40,9 @@ function mapApiUser(u: AuthUser): UserProfile {
   return {
     name: u.name,
     email: u.email,
-    bio: "",
     plan: (u.plan as UserPlan) || "free",
-    timezone: "Africa/Lagos",
     avatarUrl: u.avatarUrl,
-    notifyScheduled: true,
-    notifyPublished: true,
-    notifyFailed: true,
-    joinedAt: new Date(),
+    joinedAt: u.createdAt ? new Date(u.createdAt) : null,
     usage: u.usage,
     subscriptionStatus: u.subscriptionStatus,
   }
@@ -86,19 +73,24 @@ export function UserProvider({ children }: { children: React.ReactNode }) {
     }
   }, [refreshUser])
 
-  const updateUser = async (updates: Partial<UserProfile>) => {
-    setUser((prev) => ({ ...prev, ...updates }))
-    // Persist name / avatarUrl to backend
-    const patch: { name?: string; avatarUrl?: string } = {}
-    if (updates.name) patch.name = updates.name
-    if (updates.avatarUrl !== undefined) patch.avatarUrl = updates.avatarUrl ?? ""
-    if (Object.keys(patch).length > 0) {
-      try { await authApi.updateProfile(patch) } catch { /* silently fail */ }
-    }
+  const updateUser = async ({ name, avatarUrl }: { name?: string; avatarUrl?: string | null }) => {
+    const saved = mapApiUser(await authApi.updateProfile({
+      ...(name && { name }),
+      ...(avatarUrl !== undefined && { avatarUrl: avatarUrl ?? "" }),
+    }))
+    setUser(saved)
+    return saved
+  }
+
+  const signOut = async () => {
+    // Signing out must work even when the server cannot be told about it
+    await authApi.logout().catch(() => {})
+    // A full page load, so nothing of this account stays in memory
+    window.location.href = "/login"
   }
 
   return (
-    <UserContext.Provider value={{ user, isLoading, isAuthenticated, updateUser, refreshUser }}>
+    <UserContext.Provider value={{ user, isLoading, isAuthenticated, updateUser, signOut, refreshUser }}>
       {children}
     </UserContext.Provider>
   )
@@ -132,26 +124,3 @@ export const PLAN_COLORS: Record<UserPlan, string> = {
   pro: "bg-violet-100 text-violet-700 dark:bg-violet-900/40 dark:text-violet-300",
   agency: "bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300",
 }
-
-export const TIMEZONES = [
-  "America/New_York",
-  "America/Chicago",
-  "America/Denver",
-  "America/Los_Angeles",
-  "America/Toronto",
-  "America/Sao_Paulo",
-  "Europe/London",
-  "Europe/Paris",
-  "Europe/Berlin",
-  "Europe/Moscow",
-  "Africa/Lagos",
-  "Africa/Nairobi",
-  "Africa/Johannesburg",
-  "Asia/Dubai",
-  "Asia/Kolkata",
-  "Asia/Singapore",
-  "Asia/Tokyo",
-  "Asia/Shanghai",
-  "Australia/Sydney",
-  "Pacific/Auckland",
-]

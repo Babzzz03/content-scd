@@ -20,6 +20,7 @@ import {
   Zap,
 } from "lucide-react"
 import { PhotoSearch } from "@/components/post-wizard/photo-search"
+import { RemoveBackground } from "./remove-background"
 import { FlyerCanvas } from "@/components/post-wizard/flyer-canvas"
 import type { FlyerCanvasHandle } from "@/components/post-wizard/flyer-canvas"
 import { FlyerBrandContext } from "@/components/post-wizard/flyer-layouts"
@@ -45,12 +46,7 @@ import { addHashtags, hasHashtag, removeHashtag } from "@/lib/hashtags"
 import { FLYER_FONTS } from "@/lib/flyer-fonts"
 import { defaultHeadlineColor } from "@/lib/flyer-color"
 
-// Ideal aspect ratio per platform + post type for final exported images
-const PLATFORM_ASPECT: Partial<Record<Platform, Partial<Record<string, FlyerTemplate["aspectRatio"]>>>> = {
-  instagram: { single: "4:5", carousel: "4:5", story: "9:16", reel: "9:16" },
-  x:         { single: "4:5", thread: "4:5", image: "4:5" },
-  linkedin:  { single: "1:1", text: "1:1", image: "1:1", carousel: "1:1", article: "16:9" },
-}
+import { shapedFor } from "@/lib/flyer-style"
 import { toast } from "sonner"
 
 interface StepPreviewProps {
@@ -142,11 +138,7 @@ export function StepPreview({
 
   // Override template aspect ratio to match the target platform + post type so
   // the exported PNG has the correct dimensions for that platform.
-  const effectiveAspectRatio: FlyerTemplate["aspectRatio"] =
-    (state.postType ? PLATFORM_ASPECT[state.platform]?.[state.postType] : undefined) ?? state.selectedFlyer?.aspectRatio ?? "1:1"
-  const effectiveTemplate: FlyerTemplate | null = state.selectedFlyer
-    ? { ...state.selectedFlyer, aspectRatio: effectiveAspectRatio }
-    : null
+  const effectiveTemplate = state.selectedFlyer && shapedFor(state.selectedFlyer, state.platform, state.postType)
 
   // Clamp active index
   const isSlides    = isSlidePost(state)
@@ -481,6 +473,14 @@ export function StepPreview({
                           />
                         </label>
                       )}
+                      {getFlyerBg(activeFlyer, safeIdx) && (
+                        <RemoveBackground
+                          key={`cutout-${activeFlyer.id}`}
+                          url={getFlyerBg(activeFlyer, safeIdx)!}
+                          onChange={(_, url) => onUpdateFlyer(safeIdx, { imageUrl: url })}
+                          className="w-full"
+                        />
+                      )}
                       <PhotoSearch
                         key={activeFlyer.id}
                         suggestion={content.photoQuery}
@@ -548,9 +548,9 @@ export function StepPreview({
                                   ? "bg-primary text-primary-foreground border-primary"
                                   : "border-border hover:border-primary/50 text-muted-foreground hover:text-foreground"
                               )}
-                              style={{ fontFamily: f.css }}
+                              style={{ fontFamily: f.id === "default" ? (brand.font ?? f.css) : f.css }}
                             >
-                              {f.name}
+                              {f.id === "default" && brand.font ? "Your brand font" : f.name}
                             </button>
                           )
                         })}

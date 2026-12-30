@@ -24,10 +24,11 @@ import { Label } from "@/components/ui/label"
 import { Textarea } from "@/components/ui/textarea"
 import { Badge } from "@/components/ui/badge"
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card"
-import { Alert, AlertDescription } from "@/components/ui/alert"
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { analyzeBrandVoice } from "@/lib/ai-mock"
 import { TagListEditor } from "@/components/brand-voice/tag-list-editor"
 import { BrandLookCard } from "@/components/brand-voice/brand-look-card"
+import { FlyerLookCard } from "@/components/brand-voice/flyer-look-card"
 import { WebsiteAutofill } from "@/components/brand-voice/website-autofill"
 import { brandVoiceApi, createEmptyBrandVoice, type WebsiteBrandDraft } from "@/lib/api/brand-voice"
 import type { BrandVoice, ContentTone } from "@/lib/types"
@@ -64,12 +65,14 @@ const FIELD_LABELS: Partial<Record<keyof BrandVoice, string>> = {
   platformNotes: "Platform notes",
   logoUrl: "Logo",
   primaryColor: "Colour",
+  flyerLook: "Flyer style",
+  flyerFont: "Headline font",
 }
 
 // These share one card header, so "Revert" alone would not say what it reverts
 const PROFILE_FIELDS: (keyof BrandVoice)[] = [
   "contentPillars", "personalityAdjectives", "languageToUse", "languageToAvoid",
-  "emojiGuideline", "hashtagStrategy", "platformNotes", "logoUrl", "primaryColor",
+  "emojiGuideline", "hashtagStrategy", "platformNotes", "logoUrl", "primaryColor", "flyerLook", "flyerFont",
 ]
 
 // Style is always the AI's opinion. A wrong guess about these would mislead customers.
@@ -86,6 +89,8 @@ export default function BrandVoicePage() {
   const [isEditing, setIsEditing] = useState(false)
   const [isAnalyzing, setIsAnalyzing] = useState(false)
   const [isLoading, setIsLoading] = useState(true)
+  const [loadError, setLoadError] = useState("")
+  const [loadAttempt, setLoadAttempt] = useState(0)
   const [isSaving, setIsSaving] = useState(false)
   const [newKeyMessage, setNewKeyMessage] = useState("")
   const [newCompetitor, setNewCompetitor] = useState("")
@@ -95,22 +100,22 @@ export default function BrandVoicePage() {
   useEffect(() => {
     const loadBrandVoice = async () => {
       setIsLoading(true)
+      setLoadError("")
       try {
         const data = await brandVoiceApi.get()
         setBrand(data)
         setSavedBrand(data)
-      } catch {
-        const empty = createEmptyBrandVoice()
-        setBrand(empty)
-        setSavedBrand(empty)
-        toast.error("Failed to load brand voice")
+      } catch (err: unknown) {
+        // Never fall back to an empty form. It looks like the saved brand is gone,
+        // and saving it would really wipe it.
+        setLoadError(err instanceof Error ? err.message : "Something went wrong.")
       } finally {
         setIsLoading(false)
       }
     }
 
     loadBrandVoice()
-  }, [])
+  }, [loadAttempt])
 
   const updateBrand = (updates: Partial<BrandVoice>) => {
     setBrand((prev) => ({ ...prev, ...updates }))
@@ -269,6 +274,23 @@ export default function BrandVoicePage() {
     )
   }
 
+  if (loadError) {
+    return (
+      <div className="flex flex-1 items-center justify-center p-6">
+        <Alert className="max-w-md">
+          <RotateCcw />
+          <AlertTitle>We could not load your brand voice</AlertTitle>
+          <AlertDescription>
+            <p>{loadError} Anything you saved is still safe.</p>
+            <Button size="sm" className="mt-2" onClick={() => setLoadAttempt((n) => n + 1)}>
+              Try again
+            </Button>
+          </AlertDescription>
+        </Alert>
+      </div>
+    )
+  }
+
   const RevertButton = ({ field }: { field: keyof BrandVoice }) =>
     isEditing && hasFieldBackup(field) ? (
       <Button
@@ -414,6 +436,13 @@ export default function BrandVoicePage() {
               isEditing={isEditing}
               onChange={updateBrand}
               actions={<><RevertButton field="logoUrl" /><RevertButton field="primaryColor" /></>}
+            />
+
+            <FlyerLookCard
+              brand={brand}
+              isEditing={isEditing}
+              onChange={updateBrand}
+              actions={<><RevertButton field="flyerLook" /><RevertButton field="flyerFont" /></>}
             />
 
             {/* Brand description */}

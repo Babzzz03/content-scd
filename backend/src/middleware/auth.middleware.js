@@ -21,6 +21,7 @@ const authenticate = async (req, res, next) => {
   try {
     const user = await User.findById(payload.id).select('-password -refreshTokenHash')
     if (!user || !user.isActive) return unauthorized(res, 'Account not found or inactive')
+    if (user.passwordChangedAt && payload.iat * 1000 < user.passwordChangedAt.getTime()) return unauthorized(res, 'Password changed, please sign in again')
     req.user = user
   } catch (err) {
     // The token is fine and the database is not. A 401 here would sign the user

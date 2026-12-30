@@ -11,6 +11,7 @@ router.post('/login',    authLimiter, ctrl.loginValidation,    handleValidation,
 router.post('/refresh',  asyncWrap(ctrl.refresh))
 router.post('/logout',   authenticate, asyncWrap(ctrl.logout))
 router.get('/me',        authenticate, asyncWrap(ctrl.me))
+router.post('/password', authenticate, authLimiter, ctrl.passwordValidation, handleValidation, asyncWrap(ctrl.changePassword))
 router.patch('/profile', authenticate, asyncWrap(ctrl.updateProfile))
 
 function asyncWrap(fn) {

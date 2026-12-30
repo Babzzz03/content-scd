@@ -150,7 +150,7 @@ const findColors = (css, themeColor) => {
   return { main: declared.find(usable) || null, colors: picked }
 }
 
-const readColors = async (html, base) => {
+const readStyles = async (html, base) => {
   const links = [...html.matchAll(/<link\b[^>]*>/gi)].map(([tag]) => attributes(tag))
     .filter((a) => /stylesheet/i.test(a.rel || '') && a.href && !/fonts\.googleapis/.test(a.href))
     .slice(0, MAX_STYLESHEETS)
@@ -161,16 +161,74 @@ const readColors = async (html, base) => {
   const inline = [...html.matchAll(/<style\b[^>]*>([\s\S]*?)<\/style>/gi)].map((m) => m[1])
   const css = [...inline, ...sheets.map((s) => s.value || '')].join('\n')
   const theme = [...html.matchAll(/<meta\b[^>]*>/gi)].map(([tag]) => attributes(tag)).find((a) => a.name === 'theme-color')
-  return findColors(css, theme?.content)
+  return { ...findColors(css, theme?.content), ...findDesign(html, css) }
 }
 
-/** @returns {Promise<{ logo: string|null, main: string|null, colors: string[] }>} logo as a data URL */
+// ─── Design style ─────────────────────────────────────────────────────────────
+
+// Keep in step with FLYER_LOOKS in frontend/lib/flyer-style.ts and FLYER_FONTS in frontend/lib/flyer-fonts.ts
+const FLYER_LOOKS = ['glass', 'soft', 'clean', 'elegant', 'bold', 'tech']
+const FLYER_FONTS = ['condensed', 'wide', 'grotesque', 'display', 'serif', 'sans', 'mono']
+
+/** Our closest font for the ones websites use most. Anything unknown keeps the flyer's own font. */
+const FONT_KINDS = [
+  ['mono', /mono\b|courier|space ?mono|fira ?code/],
+  ['condensed', /anton|bebas|oswald|league ?gothic|condensed|teko|fjalla/],
+  ['display', /playfair|abril|dm ?serif|bodoni|didot|yeseva|gloock|prata/],
+  ['serif', /cormorant|lora|merriweather|garamond|georgia|fraunces|instrument ?serif|libre ?baskerville|crimson|tiempos|canela|marcellus|cinzel|newsreader|spectral/],
+  ['grotesque', /bricolage|space ?grotesk|syne|clash|familjen|darker ?grotesque|unbounded/],
+  ['wide', /archivo|helvetica|neue ?haas|work ?sans|public ?sans|\binter\b|geist/],
+  ['sans', /poppins|montserrat|jakarta|dm ?sans|nunito|outfit|manrope|urbanist|quicksand|raleway|figtree|sora|lexend|rubik|satoshi|gilroy/],
+]
+const fontKind = (name = '') => FONT_KINDS.find(([, pattern]) => pattern.test(name.toLowerCase()))?.[0] || ''
+
+const ICON_FONTS = /awesome|icon|material|symbol|emoji|swiper|slick|woocommerce|fallback|dashicons|star/i
+
+/** The heading font when the stylesheet says so, or else the first font the site loads. */
+const findFont = (html, css) => {
+  const heading = [...css.matchAll(/(?:^|[},\s])h[12]\b[^{}]*\{[^}]*?font-family\s*:\s*([^;}]+)/gi)].map((m) => m[1])
+  const named = [...css.matchAll(/--[a-z0-9-]*?font[a-z0-9-]*?(?:head|title|display)[a-z0-9-]*\s*:\s*([^;}]+)/gi)].map((m) => m[1])
+  const loaded = [
+    ...[...css.matchAll(/@font-face\s*\{[^}]*?font-family\s*:\s*([^;}]+)/gi)].map((m) => m[1]),
+    ...[...html.matchAll(/fonts\.googleapis\.com\/css2?\?([^"'\s>]+)/gi)].flatMap((m) => [...m[1].matchAll(/family=([^:&]+)/g)].map((f) => f[1].replace(/\+/g, ' '))),
+  ]
+  return [...named, ...heading, ...loaded].filter((name) => !ICON_FONTS.test(name)).map(fontKind).find(Boolean) || ''
+}
+
+/**
+ * Which flyer look matches how the site itself is designed. Each clue is weak
+ * alone, because every template ships unused styles, so two must agree. Empty
+ * when nothing stands out, and the kind of business decides instead.
+ */
+const findDesign = (html, css) => {
+  const font = findFont(html, css)
+  const count = (pattern) => (css.match(pattern) || []).length
+  const page = css.match(/(?:^|[},\s])(?:body|:root|html)\b[^{}]*\{[^}]*?background(?:-color)?\s*:\s*([^;}]+)/i)?.[1]
+  const base = page && parseColor(page)
+  const isDark = !!base && channels(base).every((v) => v < 60)
+  const radii = [...css.matchAll(/border-radius\s*:\s*([\d.]+)(px|rem)/gi)].map((m) => Number(m[1]) * (m[2].toLowerCase() === 'rem' ? 16 : 1)).filter((r) => r < 100)
+  const share = (test) => (radii.length < 6 ? 0 : radii.filter(test).length / radii.length)
+
+  const scores = {
+    glass: Math.min(count(/backdrop-filter\s*:\s*[^;}]*blur/gi), 3) * 0.7 + (count(/(?:radial|conic)-gradient\(/gi) > 2 ? 0.8 : 0),
+    // A light shadow up and to the left is what makes a shape look raised
+    soft: (count(/box-shadow\s*:[^;}]*-\d+px\s+-\d+px\s+\d+px[^;}]*(?:#fff|255\s*,\s*255\s*,\s*255)/gi) > 1 ? 2.5 : 0) + (share((r) => r >= 18) > 0.4 ? 1 : 0),
+    clean: (share((r) => r <= 4) > 0.75 ? 1 : 0) + (font === 'wide' ? 0.7 : 0),
+    elegant: ['serif', 'display'].includes(font) ? 2.2 : 0,
+    bold: (font === 'condensed' ? 2 : 0) + (count(/box-shadow\s*:\s*-?\d+px\s+-?\d+px\s+0(?:px)?\s+(?:0(?:px)?\s+)?(?:#000|#111|black|rgb\(0)/gi) > 1 ? 2 : 0),
+    tech: (font === 'mono' ? 1.6 : 0) + (isDark ? 1.4 : 0),
+  }
+  const [[look, best]] = Object.entries(scores).sort((a, b) => b[1] - a[1])
+  return { look: best >= 2 ? look : '', font }
+}
+
+/** @returns {Promise<{ logo: string|null, main: string|null, colors: string[], look: string, font: string }>} logo as a data URL */
 const readBrandLook = async ({ html, url }) => {
-  const [logo, { main, colors }] = await Promise.all([
+  const [logo, styles] = await Promise.all([
     readLogo(html, url),
-    readColors(html, url).catch(() => ({ main: null, colors: [] })),
+    readStyles(html, url).catch(() => ({ main: null, colors: [], look: '', font: '' })),
   ])
-  return { logo, main, colors }
+  return { logo, ...styles }
 }
 
-module.exports = { readBrandLook, findLogos, findColors, parseColor }
+module.exports = { readBrandLook, findLogos, findColors, findDesign, parseColor, FLYER_LOOKS, FLYER_FONTS }

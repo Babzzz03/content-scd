@@ -2,7 +2,6 @@
 
 import { useState } from "react"
 import Link from "next/link"
-import { useRouter } from "next/navigation"
 import { Zap, Eye, EyeOff, Check } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -11,7 +10,6 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { authApi } from "@/lib/api/auth"
 
 export default function RegisterPage() {
-  const router = useRouter()
   const [name, setName] = useState("")
   const [email, setEmail] = useState("")
   const [password, setPassword] = useState("")
@@ -42,10 +40,10 @@ export default function RegisterPage() {
     setLoading(true)
     try {
       await authApi.register(name, email, password)
-      router.push("/dashboard")
+      // A full page load, so the name, posts and accounts of this user are fetched
+      window.location.assign("/dashboard")
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : "Registration failed. Please try again.")
-    } finally {
       setLoading(false)
     }
   }

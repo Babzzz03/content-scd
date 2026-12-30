@@ -2,7 +2,7 @@
 
 import { useCallback, useState } from "react"
 import Link from "next/link"
-import { Check, Upload, X, ImageIcon, Maximize2 } from "lucide-react"
+import { ArrowUpDown, Check, RefreshCw, Upload, X, ImageIcon, Maximize2 } from "lucide-react"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
@@ -14,20 +14,20 @@ import {
 import { Label } from "@/components/ui/label"
 import { Switch } from "@/components/ui/switch"
 import { cn } from "@/lib/utils"
-import { FLYER_TEMPLATES } from "@/lib/dummy-data"
+import { canFlip, lookFor, rankStyles, recentStyles, shapedFor, withNextSide } from "@/lib/flyer-style"
 import { FlyerCanvas } from "@/components/post-wizard/flyer-canvas"
-import type { FlyerTemplate, Platform, PostType } from "@/lib/types"
-
-const PLATFORM_ASPECT: Partial<Record<Platform, Partial<Record<string, FlyerTemplate["aspectRatio"]>>>> = {
-  x:         { single: "4:5", thread: "4:5", image: "4:5" },
-  instagram: { single: "4:5", carousel: "4:5", story: "9:16", reel: "9:16" },
-  linkedin:  { single: "1:1", text: "1:1", image: "1:1", carousel: "1:1", article: "16:9" },
-}
+import type { FlyerTemplate, GeneratedPostContent, Platform, PostType } from "@/lib/types"
 
 interface StepFlyerSelectProps {
   platform: Platform
   postType: PostType | null
   selected: FlyerTemplate | null
+  /** The post just written, shown in the chosen style */
+  content: GeneratedPostContent | null
+  /** The style was picked for the user, who has not changed it */
+  isAutoPicked: boolean
+  /** The look saved in Brand Voice, whose styles come first */
+  brandLook?: string
   customFlyerPreviewUrl: string | null
   logoUrl: string | null
   /** The brand colour saved in Brand Voice, or empty */
@@ -40,10 +40,72 @@ interface StepFlyerSelectProps {
   onSkip: () => void
 }
 
+// ─── The chosen style, on the user's own post ─────────────────────────────────
+function PickedStyle({ template, content, isAutoPicked, isSet, brandLook, logoUrl, onNext, onFlip }: {
+  template: FlyerTemplate
+  content: GeneratedPostContent
+  isAutoPicked: boolean
+  isSet: boolean
+  brandLook?: string
+  logoUrl: string | null
+  onNext: () => void
+  onFlip: () => void
+}) {
+  const { flyers, mood } = content
+  const look = lookFor(brandLook)
+  const isOwnLook = look?.layouts.includes(template.layout)
+  const shown = isSet ? flyers.slice(0, 3) : flyers.slice(0, 1)
+  return (
+    <section aria-label="Chosen style" className={cn("flex gap-4 rounded-xl border bg-muted/30 p-4", isSet ? "flex-col" : "flex-col sm:flex-row sm:items-center")}>
+      <div className={cn("grid gap-2", isSet ? "grid-cols-3" : "w-full max-w-44 shrink-0")}>
+        {shown.map((f, i) => (
+          <div key={f.id} className="overflow-hidden rounded-lg border">
+            <FlyerCanvas
+              template={template}
+              text={f.text}
+              subtext={f.subtext}
+              categoryLabel={f.categoryLabel}
+              design={f.design}
+              logoUrl={logoUrl}
+              page={isSet ? { index: i, total: flyers.length, swipe: true } : undefined}
+            />
+          </div>
+        ))}
+      </div>
+      <div className={cn("flex gap-3", isSet ? "flex-wrap items-center justify-between" : "flex-col items-start")}>
+        <div className="flex flex-col gap-1">
+          <div className="flex items-center gap-2">
+            <p className="text-sm font-semibold">{template.name}</p>
+            {isAutoPicked && <Badge variant="secondary">Picked for you</Badge>}
+          </div>
+          <p className="text-xs text-muted-foreground">
+            {isOwnLook ? `Part of your brand's "${look?.name}" look. ` : isAutoPicked && mood ? `This post should feel ${mood}. ` : ""}{template.description}.{template.hasImageSlot ? " You can add a photo next." : ""}
+          </p>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <Button type="button" variant="outline" size="sm" onClick={onNext}>
+            <RefreshCw data-icon="inline-start" />
+            Try another style
+          </Button>
+          {canFlip(template) && (
+            <Button type="button" variant="outline" size="sm" onClick={onFlip}>
+              <ArrowUpDown data-icon="inline-start" />
+              Swap photo and text
+            </Button>
+          )}
+        </div>
+      </div>
+    </section>
+  )
+}
+
 export function StepFlyerSelect({
   platform,
   postType,
   selected,
+  content,
+  isAutoPicked,
+  brandLook,
   customFlyerPreviewUrl,
   logoUrl,
   brandColor,
@@ -55,8 +117,9 @@ export function StepFlyerSelect({
   onSkip,
 }: StepFlyerSelectProps) {
   const [previewTemplate, setPreviewTemplate] = useState<FlyerTemplate | null>(null)
-  const aspectOverride = (postType ? PLATFORM_ASPECT[platform]?.[postType] : undefined) ?? PLATFORM_ASPECT[platform]?.["single"]
-  const applyAspect = (t: FlyerTemplate) => aspectOverride ? { ...t, aspectRatio: aspectOverride } : t
+  // Best match first, and in the same order for as long as the step is open
+  const [ranked] = useState(() => rankStyles({ mood: content?.mood, kind: content?.strategy?.id, postType, look: brandLook, recent: recentStyles() })
+    .map((t) => shapedFor(withNextSide(t), platform, postType)))
 
   const handleFileChange = useCallback(
     (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -86,7 +149,7 @@ export function StepFlyerSelect({
         <div>
           <h3 className="text-base font-semibold">Choose a flyer</h3>
           <p className="text-sm text-muted-foreground mt-1">
-            Pick a premade template or upload your own
+            We match a style to your post. Change it if you prefer another
           </p>
         </div>
         <button
@@ -96,6 +159,19 @@ export function StepFlyerSelect({
           Skip, text only
         </button>
       </div>
+
+      {selected && content && !customFlyerPreviewUrl && (
+        <PickedStyle
+          template={selected}
+          content={content}
+          isAutoPicked={isAutoPicked}
+          isSet={platform === "instagram" && postType === "carousel"}
+          brandLook={brandLook}
+          logoUrl={logoUrl}
+          onFlip={() => onSelect({ ...selected, flipped: !selected.flipped })}
+          onNext={() => onSelect(ranked[(ranked.findIndex((t) => t.id === selected.id) + 1) % ranked.length])}
+        />
+      )}
 
       {/* ── Upload your own ────────────────────────────────────────────────────── */}
       <div className="space-y-2">
@@ -188,8 +264,8 @@ export function StepFlyerSelect({
 
       {/* ── Premade templates — full-preview grid with sample photos ─── */}
       <div className="grid grid-cols-2 gap-3">
-        {FLYER_TEMPLATES.map((template) => {
-          const effective = applyAspect(template)
+        {ranked.map((template) => {
+          const effective = template
           const isSelected = !customFlyerPreviewUrl && selected?.id === template.id
 
           return (

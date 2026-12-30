@@ -2,8 +2,10 @@
 
 import { forwardRef, useContext, useEffect, useImperativeHandle, useRef, useState } from "react"
 import { cn } from "@/lib/utils"
-import { FlyerBrandContext, LAYOUT_COMPONENTS, type LayoutProps } from "@/components/post-wizard/flyer-layouts"
-import { DESIGN_COMPONENTS, SwipeCue, type SlidePage } from "@/components/post-wizard/flyer-designs"
+import { FlyerBrandContext, type LayoutProps, type SlidePage } from "@/components/post-wizard/flyer-layouts"
+import { LAYOUT_COMPONENTS } from "@/components/post-wizard/flyer-covers"
+import { DESIGN_COMPONENTS, SwipeCue } from "@/components/post-wizard/flyer-designs"
+import { readPhoto } from "@/lib/flyer-photo"
 import type { FlyerTemplate, SlideDesign } from "@/lib/types"
 
 const BASE_DIMS: Record<FlyerTemplate["aspectRatio"], { w: number; h: number }> = {
@@ -64,6 +66,11 @@ export const FlyerCanvas = forwardRef<FlyerCanvasHandle, FlyerCanvasProps>(funct
     const source = nativeRef.current
     if (!source) throw new Error("[FlyerCanvas] enableDownload prop must be true")
     const { w: bW, h: bH } = BASE_DIMS[template.aspectRatio]
+    // A post sent right after its photo was added must not miss the glass or the cutout
+    if (imageUrl) {
+      await readPhoto(imageUrl)
+      await new Promise<void>(r => requestAnimationFrame(() => requestAnimationFrame(() => r())))
+    }
 
     // The Dialog uses CSS transform (-translate-x-1/2 -translate-y-1/2) which makes
     // position:fixed children position relative to the dialog, not the viewport.
@@ -126,7 +133,7 @@ export const FlyerCanvas = forwardRef<FlyerCanvasHandle, FlyerCanvasProps>(funct
         return null
       }
     },
-  }), [template.aspectRatio])
+  }), [template.aspectRatio, imageUrl])
 
   const { w: baseW, h: baseH } = BASE_DIMS[template.aspectRatio]
   const scale         = containerWidth > 0 ? containerWidth / baseW : 0
@@ -150,16 +157,16 @@ export const FlyerCanvas = forwardRef<FlyerCanvasHandle, FlyerCanvasProps>(funct
     w: baseW, h: baseH,
     imageUrl: imageUrl ?? (previewMode ? template.demoImage : null), text: displayText,
     subtext: subtext ?? (previewMode ? template.demoSubtext : undefined),
-    template, fontFamily, headlineColor, accentColor: accentColor ?? (brand.color || undefined), categoryLabel, logoUrl,
-    hideTag, hideHeadline, hideSubtext, hideLogo,
+    template, fontFamily: fontFamily ?? brand.font, headlineColor, accentColor: accentColor ?? (brand.color || undefined), categoryLabel, logoUrl,
+    hideTag, hideHeadline, hideSubtext, hideLogo, page,
   }
 
   const Design = design && DESIGN_COMPONENTS[design.layout]
-  const picture = Design ? <Design {...rendererProps} design={design} page={page} /> : (
+  const picture = Design ? <Design {...rendererProps} design={design} /> : (
     <>
       <Renderer {...rendererProps} />
       {page?.swipe && page.index === 0 && page.total > 1 && (
-        <SwipeCue w={baseW} h={baseH} accent={rendererProps.accentColor ?? template.accentColor} />
+        <SwipeCue w={baseW} h={baseH} flipped={template.flipped} accent={rendererProps.accentColor ?? template.accentColor} />
       )}
     </>
   )

@@ -2,7 +2,6 @@
 
 import { useState } from "react"
 import Link from "next/link"
-import { useRouter } from "next/navigation"
 import { Zap, Eye, EyeOff } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -12,7 +11,6 @@ import { authApi } from "@/lib/api/auth"
 import { cn } from "@/lib/utils"
 
 export default function LoginPage() {
-  const router = useRouter()
   const [email, setEmail] = useState("")
   const [password, setPassword] = useState("")
   const [showPassword, setShowPassword] = useState(false)
@@ -25,10 +23,10 @@ export default function LoginPage() {
     setLoading(true)
     try {
       await authApi.login(email, password)
-      router.push("/dashboard")
+      // A full page load, so the name, posts and accounts of this user are fetched
+      window.location.assign("/dashboard")
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : "Login failed. Please try again.")
-    } finally {
       setLoading(false)
     }
   }

@@ -65,12 +65,6 @@ const FEATURES = [
     href: "#marketing-strategy",
     color: "bg-pink-500/10 text-pink-500",
   },
-  {
-    icon: Bot,
-    title: "AI Providers",
-    href: "#ai-providers",
-    color: "bg-sky-500/10 text-sky-500",
-  },
 ]
 
 const GETTING_STARTED_STEPS = [
@@ -91,9 +85,9 @@ const GETTING_STARTED_STEPS = [
   },
   {
     number: "03",
-    title: "Pick an AI Provider",
+    title: "Let the AI Write",
     description:
-      "Go to Settings → AI Providers and paste in your API key for Claude, ChatGPT, or Gemini. Activate the one you want — only one provider is used at a time. All content generation calls go through your key.",
+      "The AI is included in your plan, so there is no key to add. Pick a kind of post, say what it is about, and it writes the text and designs the flyer in your brand's style.",
     icon: Bot,
   },
   {
@@ -580,63 +574,6 @@ export default function HowItWorksPage() {
         </Section>
 
         <Separator />
-
-        {/* ── AI Providers ── */}
-        <Section
-          id="ai-providers"
-          icon={Bot}
-          iconClass="bg-sky-500/10 text-sky-500"
-          title="AI Providers"
-          subtitle="Bring your own API key — choose your AI"
-        >
-          <div className="space-y-4">
-            <p className="text-sm text-muted-foreground leading-relaxed">
-              PostFlow is model-agnostic. Add your API key for Claude (Anthropic), ChatGPT
-              (OpenAI), or Gemini (Google) in Settings → AI Providers. You can only have one
-              provider active at a time. All generation requests go through your key, so you
-              control the cost and usage.
-            </p>
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-              {[
-                {
-                  name: "Claude",
-                  by: "Anthropic",
-                  color: "bg-orange-500/10 text-orange-600",
-                  note: "Strong at nuanced, brand-aligned writing.",
-                },
-                {
-                  name: "ChatGPT",
-                  by: "OpenAI",
-                  color: "bg-green-500/10 text-green-600",
-                  note: "Great general-purpose content and long-form.",
-                },
-                {
-                  name: "Gemini",
-                  by: "Google",
-                  color: "bg-blue-500/10 text-blue-600",
-                  note: "Fast multimodal generation with image support.",
-                },
-              ].map(({ name, by, color, note }) => (
-                <div key={name} className="rounded-xl border bg-card p-4 space-y-2">
-                  <div className="flex items-center justify-between">
-                    <span className="text-sm font-semibold">{name}</span>
-                    <Badge variant="secondary" className={cn("text-[10px]", color)}>
-                      {by}
-                    </Badge>
-                  </div>
-                  <p className="text-xs text-muted-foreground leading-relaxed">{note}</p>
-                </div>
-              ))}
-            </div>
-            <div className="flex items-start gap-2 rounded-lg bg-sky-500/10 border border-sky-500/20 px-3 py-2">
-              <Info className="size-3.5 text-sky-500 shrink-0 mt-0.5" />
-              <p className="text-xs text-sky-600 dark:text-sky-400 leading-relaxed">
-                No API key? PostFlow falls back to mock generation so you can explore the full
-                interface without any setup.
-              </p>
-            </div>
-          </div>
-        </Section>
 
         {/* Footer CTA */}
         <div className="rounded-2xl border bg-linear-to-br from-primary/5 to-background p-8 text-center space-y-3">

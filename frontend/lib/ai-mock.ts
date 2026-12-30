@@ -1,14 +1,14 @@
 /**
  * AI generation bridge — calls the PostFlow backend (DeepSeek).
- * Falls back to local mock if the backend is unreachable (e.g. dev without server).
+ * A failure is always passed on. Sample text shown as an AI answer could be published.
  */
 
 import { generateApi } from "@/lib/api/generate"
-import { ApiError } from "@/lib/api/client"
 import { addHashtags } from "@/lib/hashtags"
 import { PLATFORM_CONFIG } from "@/lib/types"
 import type {
   PostWizardState,
+  FlyerMood,
   GeneratedPostContent,
   FlyerContent,
   ContentIdeasInput,
@@ -101,117 +101,113 @@ export async function generatePostContent(
   state: PostWizardState,
   _provider: AIProviderID | null = null
 ): Promise<GeneratedPostContent> {
-  try {
-    const res = await generateApi.post({
-      platform: state.platform,
-      topic: state.aiInput.topic,
-      postType: state.postType ?? "single",
-      format: state.postType ?? undefined,
-      useBrandVoice: state.aiInput.useBrandVoice,
-      tone: state.aiInput.tone,
-      tonePicked: state.aiInput.tonePicked ?? false,
-      strategyId: state.aiInput.strategyId,
-      additionalContext: state.aiInput.additionalContext || undefined,
-      mediaDescription: state.imageFile ? "The user has uploaded their own image for this post" : undefined,
+  const res = await generateApi.post({
+    platform: state.platform,
+    topic: state.aiInput.topic,
+    postType: state.postType ?? "single",
+    format: state.postType ?? undefined,
+    useBrandVoice: state.aiInput.useBrandVoice,
+    tone: state.aiInput.tone,
+    tonePicked: state.aiInput.tonePicked ?? false,
+    strategyId: state.aiInput.strategyId,
+    additionalContext: state.aiInput.additionalContext || undefined,
+    mediaDescription: state.imageFile ? "The user has uploaded their own image for this post" : undefined,
+  })
+
+  // The API client returns the full envelope: { success, message, data: { posts } }
+  const rawData = res as AnyObj
+  const innerData = rawData?.data as AnyObj | undefined
+  const postsArray = arr(innerData?.posts ?? rawData?.posts)
+
+  const charLimit = PLATFORM_CONFIG[state.platform].charLimit
+
+  // Build a GeneratedPostContent from a single raw post object
+  const buildContent = (raw: AnyObj, idx: number): Omit<GeneratedPostContent, "variations"> => {
+    // Casing is a design decision, so each flyer template applies its own.
+    const flyerHeadline = str(raw.flyerHeadline, state.aiInput.topic)
+    const flyerSubtext  = str(raw.flyerSubtext, "")
+    const slides = arr(raw.slides).map((s) => {
+      const slide = (s ?? {}) as AnyObj
+      // The server has already checked that every part of the design is there
+      return { text: str(slide.headline), subtext: str(slide.text), design: (slide.design ?? undefined) as SlideDesign | undefined }
     })
+    const design = (raw.flyerDesign ?? undefined) as SlideDesign | undefined
 
-    // The API client returns the full envelope: { success, message, data: { posts } }
-    const rawData = res as AnyObj
-    const innerData = rawData?.data as AnyObj | undefined
-    const postsArray = arr(innerData?.posts ?? rawData?.posts)
-
-    const charLimit = PLATFORM_CONFIG[state.platform].charLimit
-
-    // Build a GeneratedPostContent from a single raw post object
-    const buildContent = (raw: AnyObj, idx: number): Omit<GeneratedPostContent, "variations"> => {
-      // Casing is a design decision, so each flyer template applies its own.
-      const flyerHeadline = str(raw.flyerHeadline, state.aiInput.topic)
-      const flyerSubtext  = str(raw.flyerSubtext, "")
-      const slides = arr(raw.slides).map((s) => {
-        const slide = (s ?? {}) as AnyObj
-        // The server has already checked that every part of the design is there
-        return { text: str(slide.headline), subtext: str(slide.text), design: (slide.design ?? undefined) as SlideDesign | undefined }
-      })
-      const design = (raw.flyerDesign ?? undefined) as SlideDesign | undefined
-
-      if (state.platform === "x" && state.postType === "thread") {
-        const threadPosts = [str(raw.content), ...strArr(raw.threadParts)]
-        const last = threadPosts.length - 1
-        threadPosts[last] = addHashtags(threadPosts[last], strArr(raw.hashtags), charLimit)
-        return {
-          caption: str(raw.content, state.aiInput.topic),
-          // One per tweet, in order. A tweet the AI wrote no slide for uses its own opening words
-          flyers: threadPosts.map((tweet, i) => ({
-            id: `f${idx}-${i + 1}`,
-            ...(i === 0
-              ? { text: flyerHeadline, subtext: flyerSubtext }
-              // The list starts at tweet 2, because tweet 1 uses the main flyer text
-              : slides[i - 1]?.text ? slides[i - 1] : { text: firstSentence(tweet), design: slides[i - 1]?.design }),
-          })),
-          imageSuggestion: str(raw.suggestedMediaAlt, `Upload an image that represents ${state.aiInput.topic}`),
-          hashtags: strArr(raw.hashtags),
-          threadPosts,
-        }
-      }
-      if (state.platform === "instagram") {
-        const caption = str(raw.caption ?? raw.content, state.aiInput.topic)
-        const cta = str(raw.callToAction, "Swipe to see more")
-        const cover = { text: flyerHeadline, subtext: flyerSubtext || cta, design }
-        const flyers: FlyerContent[] = (state.postType === "carousel" && slides.length ? slides : [cover])
-          .map((slide, i) => ({ id: `f${idx}-${i + 1}`, ...slide }))
-        return {
-          caption: addHashtags(caption, strArr(raw.hashtags), charLimit),
-          flyers,
-          imageSuggestion: `Upload a warm, authentic image connecting to "${state.aiInput.topic}"`,
-          hashtags: strArr(raw.hashtags),
-        }
-      }
-      if (state.platform === "linkedin") {
-        const content = str(raw.content, state.aiInput.topic)
-        return {
-          caption: addHashtags(content, strArr(raw.hashtags), charLimit),
-          flyers: [{ id: `f${idx}-1`, text: flyerHeadline, subtext: flyerSubtext || str(raw.callToAction, "Read the full post"), design }],
-          imageSuggestion: `Upload a professional image that supports the "${state.aiInput.topic}" narrative`,
-          hashtags: strArr(raw.hashtags),
-        }
-      }
-      // X single (fallback)
+    // The topic is often left empty, so go by what the AI pictured for this post. Empty hides the tip
+    const photoIdea = str(raw.photoQuery)
+    const imageSuggestion = str(raw.suggestedMediaAlt) || (photoIdea && `A real, well lit photo of: ${photoIdea}`)
+    if (state.platform === "x" && state.postType === "thread") {
+      const threadPosts = [str(raw.content), ...strArr(raw.threadParts)]
+      const last = threadPosts.length - 1
+      threadPosts[last] = addHashtags(threadPosts[last], strArr(raw.hashtags), charLimit)
       return {
-        caption: addHashtags(str(raw.content, state.aiInput.topic), strArr(raw.hashtags), charLimit),
-        flyers: [{ id: `f${idx}-1`, text: flyerHeadline, subtext: flyerSubtext || "Read more below", design }],
-        imageSuggestion: `Upload an image related to "${state.aiInput.topic}"`,
+        caption: str(raw.content, state.aiInput.topic),
+        // One per tweet, in order. A tweet the AI wrote no slide for uses its own opening words
+        flyers: threadPosts.map((tweet, i) => ({
+          id: `f${idx}-${i + 1}`,
+          ...(i === 0
+            ? { text: flyerHeadline, subtext: flyerSubtext }
+            // The list starts at tweet 2, because tweet 1 uses the main flyer text
+            : slides[i - 1]?.text ? slides[i - 1] : { text: firstSentence(tweet), design: slides[i - 1]?.design }),
+        })),
+        imageSuggestion,
+        hashtags: strArr(raw.hashtags),
+        threadPosts,
+      }
+    }
+    if (state.platform === "instagram") {
+      const caption = str(raw.caption ?? raw.content, state.aiInput.topic)
+      const cta = str(raw.callToAction)
+      const cover = { text: flyerHeadline, subtext: flyerSubtext || cta, design }
+      const flyers: FlyerContent[] = (state.postType === "carousel" && slides.length ? slides : [cover])
+        .map((slide, i) => ({ id: `f${idx}-${i + 1}`, ...slide }))
+      return {
+        caption: addHashtags(caption, strArr(raw.hashtags), charLimit),
+        flyers,
+        imageSuggestion,
         hashtags: strArr(raw.hashtags),
       }
     }
-
-    const buildVariation = (raw: AnyObj, idx: number) => {
-      const content = buildContent(raw, idx)
-      const strategy = raw.strategy as GeneratedPostContent["strategy"]
-      // Without this the flyer prints its template's sample label, such as "Leadership"
-      const categoryLabel = str(raw.flyerTag).trim().slice(0, 24) || strategy?.tag
+    if (state.platform === "linkedin") {
+      const content = str(raw.content, state.aiInput.topic)
       return {
-        ...content,
-        flyers: content.flyers.map((f) => ({ ...f, categoryLabel })),
-        photoQuery: str(raw.photoQuery).trim().slice(0, 100) || state.aiInput.topic.slice(0, 100),
-        variationId: `v${idx + 1}`,
-        strategy,
+        caption: addHashtags(content, strArr(raw.hashtags), charLimit),
+        flyers: [{ id: `f${idx}-1`, text: flyerHeadline, subtext: flyerSubtext || str(raw.callToAction), design }],
+        imageSuggestion,
+        hashtags: strArr(raw.hashtags),
       }
     }
-
-    const variations = postsArray.map((p, i) => buildVariation((p ?? {}) as AnyObj, i))
-    const result: GeneratedPostContent = {
-      ...variations[0],
-      variations,
+    // X single (fallback)
+    return {
+      caption: addHashtags(str(raw.content, state.aiInput.topic), strArr(raw.hashtags), charLimit),
+      flyers: [{ id: `f${idx}-1`, text: flyerHeadline, subtext: flyerSubtext, design }],
+      imageSuggestion,
+      hashtags: strArr(raw.hashtags),
     }
-    console.log("[GENERATE] variations count:", variations.length, "| first caption:", result.caption?.slice(0, 80))
-    return result
-  } catch (err) {
-    // Re-throw API errors (quota, auth, etc.) so callers can show proper UI
-    if (err instanceof ApiError) throw err
-    // Only fall back to mock for network/offline failures
-    console.error("[GENERATE] network error — falling back to mock:", err)
-    return mockPostContent(state)
   }
+
+  const buildVariation = (raw: AnyObj, idx: number) => {
+    const content = buildContent(raw, idx)
+    const strategy = raw.strategy as GeneratedPostContent["strategy"]
+    // Without this the flyer prints its template's sample label, such as "Leadership"
+    const categoryLabel = str(raw.flyerTag).trim().slice(0, 24) || strategy?.tag
+    return {
+      ...content,
+      flyers: content.flyers.map((f) => ({ ...f, categoryLabel })),
+      mood: (str(raw.flyerMood) || undefined) as FlyerMood | undefined,
+      photoQuery: str(raw.photoQuery).trim().slice(0, 100) || state.aiInput.topic.slice(0, 100),
+      variationId: `v${idx + 1}`,
+      strategy,
+    }
+  }
+
+  const variations = postsArray.map((p, i) => buildVariation((p ?? {}) as AnyObj, i))
+  const result: GeneratedPostContent = {
+    ...variations[0],
+    variations,
+  }
+  console.log("[GENERATE] variations count:", variations.length, "| first caption:", result.caption?.slice(0, 80))
+  return result
 }
 
 // ─── Image Suggestion ─────────────────────────────────────────────────────────
@@ -331,130 +327,125 @@ export async function generateMarketingStrategy(
   input: MarketingStrategyInput,
   _provider: AIProviderID | null = null
 ): Promise<MarketingStrategy> {
-  try {
-    const res = await generateApi.strategy({
-      goals: input.goals.join(", "),
-      budget: input.budget,
-      platforms: input.platforms,
-      useBrandVoice: input.useBrandVoice,
-      timeline: input.timeline,
-      businessStage: input.businessStage,
-      additionalContext: input.additionalContext,
-    })
-    const s = (res.data.strategy ?? {}) as AnyObj
-    const timelineLabel =
-      input.timeline === "1-month"
-        ? "30 days"
-        : input.timeline === "3-months"
-          ? "90 days"
-          : input.timeline === "6-months"
-            ? "6 months"
-            : "1 year"
+  const res = await generateApi.strategy({
+    goals: input.goals.join(", "),
+    budget: input.budget,
+    platforms: input.platforms,
+    useBrandVoice: input.useBrandVoice,
+    timeline: input.timeline,
+    businessStage: input.businessStage,
+    additionalContext: input.additionalContext,
+  })
+  const s = (res.data.strategy ?? {}) as AnyObj
+  const timelineLabel =
+    input.timeline === "1-month"
+      ? "30 days"
+      : input.timeline === "3-months"
+        ? "90 days"
+        : input.timeline === "6-months"
+          ? "6 months"
+          : "1 year"
 
-    return {
-      id: `strategy-${Date.now()}`,
-      overview: str(
-        s.overview ?? s.summary ?? s.executiveSummary,
-        "Your personalised marketing strategy is ready."
-      ),
-      contentPillars: arr(s.contentPillars).map((p) => {
-        const obj = (p ?? {}) as AnyObj
-        const exampleTopics = strArr(obj.exampleTopics)
-        return {
-          name: str(obj.name ?? obj.pillar, "Content Pillar"),
-          description: str(obj.description ?? obj.rationale, ""),
-          exampleFormats: strArr(obj.exampleFormats).length > 0 ? strArr(obj.exampleFormats) : exampleTopics,
-          postingFrequency: str(
-            obj.postingFrequency ??
-              ((s.postingSchedule as AnyObj)?.[input.platforms[0] ?? "x"] as AnyObj)?.frequency ??
-              `Planned across ${timelineLabel}`,
-            "2–3× per week"
-          ),
-        }
-      }),
-      growthTactics: arr(s.growthTactics).map((t) => {
-        const obj = (t ?? {}) as AnyObj
-        const steps = strArr(obj.steps)
-        const expectedOutcome = str(obj.expectedOutcome)
-        const details = [steps.length ? `Steps: ${steps.join(" | ")}` : "", expectedOutcome ? `Outcome: ${expectedOutcome}` : ""]
-          .filter(Boolean)
-          .join("\n\n")
-        return {
-          title: str(obj.title ?? obj.tactic, "Growth Tactic"),
-          description: str(obj.description, details),
-          effort: (str(obj.effort) || "medium") as "low" | "medium" | "high",
-          impact: (str(obj.impact) || "medium") as "low" | "medium" | "high",
-        }
-      }),
-      toolRecommendations: arr(s.toolRecommendations ?? s.tools).map((t) => {
-        const obj = (t ?? {}) as AnyObj
-        return {
-          name: str(obj.name ?? obj.tool, "Tool"),
-          category: str(obj.category ?? obj.purpose, ""),
-          description: str(obj.description ?? obj.purpose, ""),
-          pricing: str(obj.pricing ?? obj.cost, ""),
-        }
-      }),
-      kpis: arr(s.kpis).map((k) => {
-        const obj = (k ?? {}) as AnyObj
-        const targetParts = [
-          obj.target,
-          obj.target30d ? `30d: ${obj.target30d}` : "",
-          obj.target60d ? `60d: ${obj.target60d}` : "",
-          obj.target90d ? `90d: ${obj.target90d}` : "",
-        ].filter(Boolean)
-        return {
-          metric: str(obj.metric, "KPI"),
-          target: str(targetParts.join(" | "), ""),
-          timeframe: str(obj.timeframe, timelineLabel),
-          howToMeasure: str(
-            obj.howToMeasure,
-            "Track progress in your platform analytics and compare against these milestone targets."
-          ),
-        }
-      }),
-      roadmap:
-        arr(s.roadmap ?? s.phases).length > 0
-          ? arr(s.roadmap ?? s.phases).map((r) => {
-              const obj = (r ?? {}) as AnyObj
-              return {
-                phase: str(obj.phase ?? obj.title, "Phase"),
-                timeframe: str(obj.timeframe, ""),
-                focus: str(obj.focus ?? obj.description, ""),
-                actions: strArr(obj.actions),
-              }
-            })
-          : [
-              {
-                phase: "Phase 1 - Foundation",
-                timeframe: "Days 1-30",
-                focus: "Profile setup, first content system, and initial visibility",
-                actions: strArr(s.quickWins),
-              },
-              {
-                phase: "Phase 2 - Traction",
-                timeframe: "Days 31-60",
-                focus: "Double down on winning content pillars and repeatable engagement",
-                actions: arr(s.growthTactics)
-                  .slice(0, 3)
-                  .map((t) => str((t as AnyObj).tactic ?? (t as AnyObj).title))
-                  .filter(Boolean),
-              },
-              {
-                phase: "Phase 3 - Scale",
-                timeframe: "Days 61-90",
-                focus: "Partnerships, optimization, and stronger conversion from profile visits",
-                actions: arr(s.growthTactics)
-                  .slice(3)
-                  .map((t) => str((t as AnyObj).tactic ?? (t as AnyObj).title))
-                  .filter(Boolean),
-              },
-            ],
-      generatedAt: new Date(),
-    }
-  } catch (err) {
-    if (err instanceof ApiError) throw err
-    return mockMarketingStrategy(input)
+  return {
+    id: `strategy-${Date.now()}`,
+    overview: str(
+      s.overview ?? s.summary ?? s.executiveSummary,
+      "Your personalised marketing strategy is ready."
+    ),
+    contentPillars: arr(s.contentPillars).map((p) => {
+      const obj = (p ?? {}) as AnyObj
+      const exampleTopics = strArr(obj.exampleTopics)
+      return {
+        name: str(obj.name ?? obj.pillar, "Content Pillar"),
+        description: str(obj.description ?? obj.rationale, ""),
+        exampleFormats: strArr(obj.exampleFormats).length > 0 ? strArr(obj.exampleFormats) : exampleTopics,
+        postingFrequency: str(
+          obj.postingFrequency ??
+            ((s.postingSchedule as AnyObj)?.[input.platforms[0] ?? "x"] as AnyObj)?.frequency ??
+            `Planned across ${timelineLabel}`,
+          "2–3× per week"
+        ),
+      }
+    }),
+    growthTactics: arr(s.growthTactics).map((t) => {
+      const obj = (t ?? {}) as AnyObj
+      const steps = strArr(obj.steps)
+      const expectedOutcome = str(obj.expectedOutcome)
+      const details = [steps.length ? `Steps: ${steps.join(" | ")}` : "", expectedOutcome ? `Outcome: ${expectedOutcome}` : ""]
+        .filter(Boolean)
+        .join("\n\n")
+      return {
+        title: str(obj.title ?? obj.tactic, "Growth Tactic"),
+        description: str(obj.description, details),
+        effort: (str(obj.effort) || "medium") as "low" | "medium" | "high",
+        impact: (str(obj.impact) || "medium") as "low" | "medium" | "high",
+      }
+    }),
+    toolRecommendations: arr(s.toolRecommendations ?? s.tools).map((t) => {
+      const obj = (t ?? {}) as AnyObj
+      return {
+        name: str(obj.name ?? obj.tool, "Tool"),
+        category: str(obj.category ?? obj.purpose, ""),
+        description: str(obj.description ?? obj.purpose, ""),
+        pricing: str(obj.pricing ?? obj.cost, ""),
+      }
+    }),
+    kpis: arr(s.kpis).map((k) => {
+      const obj = (k ?? {}) as AnyObj
+      const targetParts = [
+        obj.target,
+        obj.target30d ? `30d: ${obj.target30d}` : "",
+        obj.target60d ? `60d: ${obj.target60d}` : "",
+        obj.target90d ? `90d: ${obj.target90d}` : "",
+      ].filter(Boolean)
+      return {
+        metric: str(obj.metric, "KPI"),
+        target: str(targetParts.join(" | "), ""),
+        timeframe: str(obj.timeframe, timelineLabel),
+        howToMeasure: str(
+          obj.howToMeasure,
+          "Track progress in your platform analytics and compare against these milestone targets."
+        ),
+      }
+    }),
+    roadmap:
+      arr(s.roadmap ?? s.phases).length > 0
+        ? arr(s.roadmap ?? s.phases).map((r) => {
+            const obj = (r ?? {}) as AnyObj
+            return {
+              phase: str(obj.phase ?? obj.title, "Phase"),
+              timeframe: str(obj.timeframe, ""),
+              focus: str(obj.focus ?? obj.description, ""),
+              actions: strArr(obj.actions),
+            }
+          })
+        : [
+            {
+              phase: "Phase 1 - Foundation",
+              timeframe: "Days 1-30",
+              focus: "Profile setup, first content system, and initial visibility",
+              actions: strArr(s.quickWins),
+            },
+            {
+              phase: "Phase 2 - Traction",
+              timeframe: "Days 31-60",
+              focus: "Double down on winning content pillars and repeatable engagement",
+              actions: arr(s.growthTactics)
+                .slice(0, 3)
+                .map((t) => str((t as AnyObj).tactic ?? (t as AnyObj).title))
+                .filter(Boolean),
+            },
+            {
+              phase: "Phase 3 - Scale",
+              timeframe: "Days 61-90",
+              focus: "Partnerships, optimization, and stronger conversion from profile visits",
+              actions: arr(s.growthTactics)
+                .slice(3)
+                .map((t) => str((t as AnyObj).tactic ?? (t as AnyObj).title))
+                .filter(Boolean),
+            },
+          ],
+    generatedAt: new Date(),
   }
 }
 
@@ -464,43 +455,38 @@ export async function generatePostIdeas(
   input: PostIdeasInput,
   _provider: AIProviderID | null = null
 ): Promise<PostIdea[]> {
-  try {
-    const res = await generateApi.postIdeas({
-      platform: input.platforms[0],
-      topic: input.topic,
-      count: input.count,
-      useBrandVoice: input.useBrandVoice,
-    })
-    return arr(res.data.ideas).map((idea, i) => {
-      const obj = (idea ?? {}) as AnyObj
-      const platform = normalizePlatform(obj.platform, input.platforms[0] ?? "instagram")
-      const hook = str(obj.hook)
-      const description = str(obj.description ?? obj.caption ?? obj.content ?? obj.contentBrief, "")
-      const whyItWorks = str(obj.whyItWorks ?? obj.angle)
-      const format = str(obj.format)
+  const res = await generateApi.postIdeas({
+    platform: input.platforms[0],
+    topic: input.topic,
+    count: input.count,
+    useBrandVoice: input.useBrandVoice,
+  })
+  return arr(res.data.ideas).map((idea, i) => {
+    const obj = (idea ?? {}) as AnyObj
+    const platform = normalizePlatform(obj.platform, input.platforms[0] ?? "instagram")
+    const hook = str(obj.hook)
+    const description = str(obj.description ?? obj.caption ?? obj.content ?? obj.contentBrief, "")
+    const whyItWorks = str(obj.whyItWorks ?? obj.angle)
+    const format = str(obj.format)
 
-      return {
-        id: `post-idea-${platform}-${i}`,
-        platform,
-        postType: normalizePostType(obj.postType ?? obj.format, platform),
-        title: str(obj.title, `Post Idea ${i + 1}`),
-        caption: [hook, description].filter(Boolean).join("\n\n"),
-        hashtags: strArr(obj.hashtags ?? obj.trendingTags).map((tag) =>
-          tag.startsWith("#") ? tag : `#${tag}`
-        ),
-        tone: (str(obj.tone) || input.tone) as ContentTone,
-        format,
-        hook,
-        whyItWorks,
-        difficulty: normalizeDifficulty(obj.difficulty),
-        imagePrompt: str(obj.imagePrompt, whyItWorks),
-        saved: false,
-      }
-    })
-  } catch (err) {
-    if (err instanceof ApiError) throw err
-    return mockPostIdeas(input)
-  }
+    return {
+      id: `post-idea-${platform}-${i}`,
+      platform,
+      postType: normalizePostType(obj.postType ?? obj.format, platform),
+      title: str(obj.title, `Post Idea ${i + 1}`),
+      caption: [hook, description].filter(Boolean).join("\n\n"),
+      hashtags: strArr(obj.hashtags ?? obj.trendingTags).map((tag) =>
+        tag.startsWith("#") ? tag : `#${tag}`
+      ),
+      tone: (str(obj.tone) || input.tone) as ContentTone,
+      format,
+      hook,
+      whyItWorks,
+      difficulty: normalizeDifficulty(obj.difficulty),
+      imagePrompt: str(obj.imagePrompt, whyItWorks),
+      saved: false,
+    }
+  })
 }
 
 // ─── Video Prompt ─────────────────────────────────────────────────────────────
@@ -565,59 +551,4 @@ export async function analyzeBrandVoice(
     hashtagStrategy: str(profile.hashtagStrategy),
     platformNotes: (profile.platformNotes ?? {}) as Record<string, string>,
   }
-}
-
-// ─── Local fallbacks (used when backend is unreachable) ───────────────────────
-
-function mockPostContent(state: PostWizardState): GeneratedPostContent {
-  const topic = state.aiInput.topic || "your topic"
-  return {
-    caption: `${topic} just changed the game. Here's what nobody's saying about it. Your move 👇`,
-    flyers: [{ id: "f1", text: topic.toUpperCase(), subtext: "The unlock most people miss" }],
-    imageSuggestion: `Upload an image related to "${topic}"`,
-    hashtags: [`#${topic.replace(/\s+/g, "")}`, "#ContentStrategy"],
-  }
-}
-
-function mockMarketingStrategy(input: MarketingStrategyInput): MarketingStrategy {
-  return {
-    id: `strategy-${Date.now()}`,
-    overview: `A targeted growth strategy focused on ${input.goals.join(", ")} across ${input.platforms.join(", ")}.`,
-    contentPillars: [
-      { name: "Authority & Expertise", description: "Demonstrate deep knowledge.", exampleFormats: ["How-to carousels", "Threads"], postingFrequency: "2–3× per week" },
-      { name: "Behind the Brand", description: "Humanise your brand.", exampleFormats: ["BTS videos", "Day-in-the-life"], postingFrequency: "1× per week" },
-    ],
-    growthTactics: [
-      { title: "Consistency Over Volume", description: "Post on a fixed schedule.", effort: "medium", impact: "high" },
-      { title: "First-Hour Engagement", description: "Be active in comments right after posting.", effort: "low", impact: "high" },
-    ],
-    toolRecommendations: [
-      { name: "PostFlow", category: "Content Scheduling", description: "AI post generator + scheduler.", pricing: "Your current plan" },
-    ],
-    kpis: [
-      { metric: "Follower Growth Rate", target: "5–10% MoM", timeframe: "Monthly", howToMeasure: "(New - Lost) / Start × 100" },
-      { metric: "Engagement Rate", target: "3–6%", timeframe: "Per post", howToMeasure: "(Likes + Comments + Saves) / Reach × 100" },
-    ],
-    roadmap: [
-      { phase: "Phase 1 — Foundation", timeframe: "Month 1", focus: "Set up systems", actions: ["Complete brand voice profile", "Set posting schedule"] },
-      { phase: "Phase 2 — Growth", timeframe: "Month 2–3", focus: "Build momentum", actions: ["Launch all content pillars", "Engage in niche communities daily"] },
-    ],
-    generatedAt: new Date(),
-  }
-}
-
-function mockPostIdeas(input: PostIdeasInput): PostIdea[] {
-  const topic = input.topic || "your brand"
-  return input.platforms.flatMap((platform) =>
-    Array.from({ length: Math.min(input.count, 3) }, (_, i) => ({
-      id: `mock-post-idea-${platform}-${i}`,
-      platform,
-      postType: "single" as PostIdea["postType"],
-      title: `Post Idea #${i + 1}: ${topic}`,
-      caption: `Here's something worth knowing about ${topic}. Your audience will love this.`,
-      hashtags: [`#${topic.replace(/\s+/g, "")}`, "#ContentMarketing"],
-      tone: input.tone,
-      saved: false,
-    }))
-  )
 }

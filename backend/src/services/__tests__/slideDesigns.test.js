@@ -1,7 +1,7 @@
 const test = require('node:test')
 const assert = require('node:assert/strict')
 
-const { cleanDesign, designSlides, flyerDesign, flyerDesignRule, DESIGN_FOR_STRATEGY } = require('../slideDesigns')
+const { cleanMood, cleanDesign, designSlides, flyerDesign, flyerDesignRule, DESIGN_FOR_STRATEGY } = require('../slideDesigns')
 const { ANGLES } = require('../marketingAngles')
 
 const two = (left, right) => ({ left, right })
@@ -76,4 +76,10 @@ test('numbers are kept for a list and removed when they only mark the page', () 
   assert.deepEqual(numbers({ number: 1 }, lostMyth, { number: 3 }), [1, 2])
   assert.deepEqual(numbers({ number: 3 }, { number: 5 }), [])
   assert.deepEqual(numbers({ number: 3 }), [])
+})
+
+test('only moods the site can match are passed on', () => {
+  assert.equal(cleanMood(' Elegant '), 'elegant')
+  assert.equal(cleanMood('cozy'), '')
+  assert.equal(cleanMood(undefined), '')
 })

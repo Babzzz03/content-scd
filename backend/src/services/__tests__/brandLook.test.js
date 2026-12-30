@@ -1,7 +1,7 @@
 const test = require('node:test')
 const assert = require('node:assert/strict')
 
-const { findLogos, findColors, parseColor } = require('../brandLook.service')
+const { findLogos, findColors, findDesign, parseColor, FLYER_LOOKS, FLYER_FONTS } = require('../brandLook.service')
 
 const BASE = new URL('https://shop.ng/')
 
@@ -35,4 +35,34 @@ test('named brand colours win, and greys or near repeats are dropped', () => {
 
 test('a common colour is only offered, and website builder colours are left out', () => {
   assert.deepEqual(findColors('a{color:#d20000}b{color:#3898ec}c{color:#00d084}'), { main: null, colors: ['#d20000'] })
+})
+
+// ─── Design style ─────────────────────────────────────────────────────────────
+
+test('a site made of frosted glass, neumorphic shapes or serif headings is recognised', () => {
+  const glass = 'nav{backdrop-filter:blur(12px)}.a{backdrop-filter:blur(8px)}.b{backdrop-filter:blur(20px)}'
+  const soft = '.a{box-shadow:8px 8px 16px #c8ccd4,-8px -8px 16px #ffffff}.b{box-shadow:4px 4px 9px #c8ccd4, -4px -4px 9px rgba(255,255,255,.9)}'
+  const elegant = 'h1,h2{color:#111;font-family:"Playfair Display",serif}'
+  const tech = 'body{background:#0a0a0a}h1{font-family:"JetBrains Mono",monospace}'
+  assert.equal(findDesign('', glass).look, 'glass')
+  assert.equal(findDesign('', soft).look, 'soft')
+  assert.deepEqual(findDesign('', elegant), { look: 'elegant', font: 'display' })
+  assert.deepEqual(findDesign('', tech), { look: 'tech', font: 'mono' })
+})
+
+test('an ordinary site gives no look, so the kind of business can decide', () => {
+  assert.deepEqual(findDesign('', '.nav{backdrop-filter:blur(4px)}.btn{border-radius:6px}'), { look: '', font: '' })
+})
+
+test('the font comes from Google Fonts when the stylesheet is silent, and icon fonts are skipped', () => {
+  const html = '<link href="https://fonts.googleapis.com/css2?family=Material+Icons&family=Bebas+Neue&display=swap" rel="stylesheet">'
+  assert.equal(findDesign(html, '@font-face{font-family:"Font Awesome 5"}').font, 'condensed')
+})
+
+// The website cannot import from the server, so nothing else would notice a mismatch
+test('the looks and fonts match the ones the website offers', () => {
+  const read = (file) => require('node:fs').readFileSync(require('node:path').join(__dirname, '../../../../frontend/lib', file), 'utf8')
+  const ids = (source, name) => [...source.slice(source.indexOf(`export const ${name}`)).split('\n]')[0].matchAll(/\{ id: "([a-z]+)"/g)].map((m) => m[1])
+  assert.deepEqual(ids(read('flyer-style.ts'), 'FLYER_LOOKS').sort(), [...FLYER_LOOKS].sort())
+  assert.deepEqual(ids(read('flyer-fonts.ts'), 'FLYER_FONTS').filter((id) => id !== 'default').sort(), [...FLYER_FONTS].sort())
 })

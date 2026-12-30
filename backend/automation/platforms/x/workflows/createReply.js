@@ -190,17 +190,20 @@ const collectComments = async (page, article) => {
  * payload.tone         — tone for AI reply generation
  * payload.repeatCount  — how many top tweets to reply to (default 1)
  */
-const replyToTopTweets = async (page, { targetType = 'topic', topic, content, tone, repeatCount = 1, delayBetween = 5000 }) => {
+const replyToTopTweets = async (page, { targetType = 'topic', topic, tone, brandVoice, repeatCount = 1, delayBetween = 5000 }) => {
   const tweetSelector = await navigateToTarget(page, { targetType, topic })
 
   const tweets = await page.$$(tweetSelector)
   if (!tweets.length) throw new Error(`X: no tweets found for topic "${topic}"`)
 
   const count = Math.min(repeatCount, tweets.length)
-  logger.info(`X: found ${tweets.length} tweets, replying to top ${count}`)
+  // Some posts are left alone on purpose, so look a little further down for others
+  const maxLooks = Math.min(tweets.length, count * 3)
+  const sent = []
+  logger.info(`X: found ${tweets.length} tweets, replying to up to ${count}`)
 
-  for (let i = 0; i < count; i++) {
-    logger.info(`X: posting reply ${i + 1}/${count}`)
+  for (let i = 0; i < maxLooks && sent.length < count; i++) {
+    logger.info(`X: reading tweet ${i + 1}, ${sent.length}/${count} replies sent`)
     try {
       // Re-query each iteration since DOM shifts after interactions
       const freshTweets = await page.$$(tweetSelector)
@@ -223,14 +226,14 @@ const replyToTopTweets = async (page, { targetType = 'topic', topic, content, to
       let replyText = ''
       if (tweetText) {
         try {
-          replyText = await generateContextualReply({ tweetText, topic, tone, comments })
+          replyText = await generateContextualReply({ tweetText, tone, comments, brandVoice, platform: 'x', previous: sent })
           logger.info(`X: AI reply: "${replyText}"`)
         } catch (aiErr) {
           logger.warn('X: AI reply generation failed, skipping this tweet', { err: aiErr.message })
         }
       }
 
-      if (!replyText) { logger.warn(`X: nothing written for tweet ${i + 1}, skipping`); continue }
+      if (!replyText) { logger.info(`X: leaving tweet ${i + 1} alone`); continue }
 
       // Re-query after navigation back
       const afterBack = await page.$$(tweetSelector)
@@ -263,7 +266,8 @@ const replyToTopTweets = async (page, { targetType = 'topic', topic, content, to
       }
 
       await page.waitForSelector('div[role="dialog"]', { state: 'hidden', timeout: 15000 })
-      logger.info(`X: reply ${i + 1} sent`)
+      sent.push(replyText)
+      logger.info(`X: reply ${sent.length} sent`)
 
       // Like the tweet after replying — re-query since DOM may have shifted
       const afterReply = await page.$$(tweetSelector)

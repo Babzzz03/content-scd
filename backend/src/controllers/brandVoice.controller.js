@@ -1,5 +1,6 @@
 const BrandVoice = require('../models/BrandVoice')
 const { cloudinary } = require('../middleware/upload.middleware')
+const { FLYER_LOOKS, FLYER_FONTS } = require('../services/brandLook.service')
 const logger = require('../utils/logger')
 const { ok, badRequest, error } = require('../utils/apiResponse')
 
@@ -42,6 +43,12 @@ const saveBrandVoice = async (req, res) => {
     if (brandColor && !/^#[0-9a-f]{6}$/i.test(brandColor)) return badRequest(res, 'Pick a valid brand colour')
     update.brandColor = brandColor.toLowerCase()
   }
+
+  const { flyerLook, flyerFont } = req.body
+  if (flyerLook && !FLYER_LOOKS.includes(flyerLook)) return badRequest(res, 'Pick one of the flyer looks')
+  if (flyerFont && !FLYER_FONTS.includes(flyerFont)) return badRequest(res, 'Pick one of the flyer fonts')
+  if (flyerLook !== undefined) update.flyerLook = flyerLook
+  if (flyerFont !== undefined) update.flyerFont = flyerFont
 
   // A new logo arrives as image data, and clearing it as an empty string. Any
   // other address is ignored: only our own copy may be stored.

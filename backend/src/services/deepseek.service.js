@@ -17,7 +17,9 @@
 const { OpenAI } = require('openai')
 const { extractJson, asList } = require('../utils/helpers')
 const { pickAngles, describeAngles, attachStrategies } = require('./marketingAngles')
-const { CAROUSEL_DESIGN_RULES, flyerDesignRule, cleanDesign, designSlides, flyerDesign } = require('./slideDesigns')
+const { FLYER_MOOD_RULE, cleanMood, CAROUSEL_DESIGN_RULES, flyerDesignRule, cleanDesign, designSlides, flyerDesign } = require('./slideDesigns')
+const { FLYER_LOOKS } = require('./brandLook.service')
+const { REPLY_VOICE, KINDNESS_RULE, SKIP_RULE, TRUTH_RULE, pickLength, pickMove, findHabits, tidyReply, isSkip, isTooShort } = require('./replyVoice')
 const logger = require('../utils/logger')
 
 const client = new OpenAI({
@@ -134,25 +136,12 @@ HONESTY:
 const REPLY_HONESTY = `
 ${HONESTY_RULES.trim()}
 - You are writing from the business's own account. Never pose as its customer or fan ("I use", "I like that [brand]", "I switched to"), and never invent a personal story.
-- Mention the business only when it truly answers the post, and then say "we".
-`.trim()
-
-const REPLY_VOICE = `
-HOW IT SHOULD SOUND:
-- Like one person typing on their phone to another. Contractions, plain words, short sentences. Half a sentence is fine.
-- One thought only. Usually 8 to 20 words, never more than 30. Stop as soon as the point is made. This also goes for a tip: give one, not three.
-- React to the person first. If they had a bad day, notice it. If it is good news, be glad with them.
-- If the post is about grief, illness or real trouble, every reply is only kindness: no advice, no tips, no jokes, no business, whatever else is asked for below.
-- Match how they write. If they are casual, be casual. Never force slang or Pidgin they did not use.
-- No labels such as "Tip:", "Honest question:", "Quick one:" or "Worth adding:". No lecturing and no summing up.
-- No slogans, no feature lists, no "that's exactly why we built". A reply that reads like an advert is a failed reply.
-- You are a business, so you have no body, no childhood and no story of your own. Never write "mine", "me too", "I always", "gets me" or "happened to me". Talk about them, not about yourself.
-- Ask about something they would enjoy answering, not a survey question with options.
-- At most one emoji, and only if it adds feeling. None on LinkedIn.
+- Never name or recommend another shop, person, street or place. You do not know them.
+- Leave the business out. The one exception is a post that asks where to buy or how to do exactly what it does. Then one short friendly line with "we", such as "we do those, happy to help". No contact details, no list of features, no "order".
 `.trim()
 
 // Stock photos of screens show some other company's app, often a rival's
-const PHOTO_QUERY_RULE = '1-3 plain English words to find a fitting stock photo of a person, place or object, e.g. "birthday cake" or "woman laptop cafe". Never a screen, app, website, document or logo. No brand names'
+const PHOTO_QUERY_RULE = '2-3 plain English words to find a fitting stock photo: the main person or object first, then one detail you could point at, e.g. "birthday cake candles" or "woman laptop cafe". Only things a camera can see: no feelings, no ideas such as "trust" or "growth". No country, city or nationality: stock libraries answer those with animals and landscapes. Never a screen, app, website, document or logo, and never a bed, bath or swimwear. No brand names'
 
 const FLYER_TAG_RULE = '1-2 word label printed on EVERY picture of this post, so it must be true beside each headline, e.g. "Cake tips" or "Myth busted". Never "Myth" alone'
 
@@ -179,7 +168,7 @@ const writePosts = async ({ systemPrompt, userPrompt, maxTokens, count, angles, 
     if (list.length < count) logger.warn('AI returned too few posts', { label, attempt, got: answer.length, wanted: count })
   }
   if (!list.length) throw new Error(`Unexpected format for ${label}`)
-  const posts = list.slice(0, count).map((post) => ({ ...post, flyerTag: safeFlyerTag(post.flyerTag) }))
+  const posts = list.slice(0, count).map((post) => ({ ...post, flyerTag: safeFlyerTag(post.flyerTag), flyerMood: cleanMood(post.flyerMood) }))
   return attachStrategies(cleanTextFields(posts), angles)
     .map((post) => ({ ...post, flyerDesign: flyerDesign(post.strategy?.id, post.flyerDesign) }))
 }
@@ -335,6 +324,7 @@ Return a JSON array of exactly ${count} elements. Each element has:
   "flyerHeadline": "...",   // 3-6 word bold headline for a visual flyer — punchy, uppercase-friendly, no hashtags
   "photoQuery": "...",       // ${PHOTO_QUERY_RULE}
   "flyerTag": "...",         // ${FLYER_TAG_RULE}
+  "flyerMood": "...",        // ${FLYER_MOOD_RULE}
   "flyerSubtext": "...",    // 1 short sentence (max 12 words) that supports the headline on the flyer
   "slides": [{ "tweet": 2, "headline": "...", "text": "...", "number": 1 }],  // a picture for EVERY tweet in threadParts, numbered from tweet 2. headline: 2-6 words with that tweet's point. text: max 14 words. number: only when the tweets are a numbered list of tips or mistakes. The LAST one has "button" instead: a 2-4 word invitation
   "suggestedMediaAlt": "...",
@@ -356,6 +346,7 @@ Return a JSON array of exactly ${count} elements. Each element has:
   "flyerHeadline": "...",   // 3-6 word bold headline for a visual flyer — punchy, uppercase-friendly, no hashtags
   "photoQuery": "...",       // ${PHOTO_QUERY_RULE}
   "flyerTag": "...",         // ${FLYER_TAG_RULE}
+  "flyerMood": "...",        // ${FLYER_MOOD_RULE}
   "flyerSubtext": "...",    // 1 short sentence (max 12 words) that supports the headline on the flyer
   "flyerDesign": ${flyerDesignRule(angles)}
   "suggestedMediaAlt": "...",
@@ -413,6 +404,7 @@ Return a JSON array of exactly ${count} elements. Each element has:
   "flyerHeadline": "...",    // 3-6 word bold headline for a visual flyer — punchy, uppercase-friendly, no hashtags
   "photoQuery": "...",       // ${PHOTO_QUERY_RULE}
   "flyerTag": "...",         // ${FLYER_TAG_RULE}
+  "flyerMood": "...",        // ${FLYER_MOOD_RULE}
   "flyerSubtext": "...",     // 1 short sentence (max 12 words) that supports the headline on the flyer
   "flyerDesign": ${flyerDesignRule(angles)}
 }
@@ -468,6 +460,7 @@ Return a JSON array of exactly ${count} elements. Each element has:
   "flyerHeadline": "...",     // 3-6 word bold headline for a visual flyer — punchy, uppercase-friendly, no hashtags
   "photoQuery": "...",       // ${PHOTO_QUERY_RULE}
   "flyerTag": "...",         // ${FLYER_TAG_RULE}
+  "flyerMood": "...",        // ${FLYER_MOOD_RULE}
   "flyerSubtext": "..."${isCarousel ? `,
   "slides": [{ "layout": "...", "headline": "...", "text": "...", "number": 1, "stat": "...", "items": [...], "left": {...}, "right": {...}, "button": "..." }]   // 5 to 7 slides, with only the fields each layout uses` : `,
   "flyerDesign": ${flyerDesignRule(angles)}`}
@@ -693,6 +686,7 @@ const normalizeBrandProfile = (parsed) => {
   for (const f of BRAND_TEXT_FIELDS) profile[f] = text(parsed[f])
   for (const f of BRAND_LIST_FIELDS) profile[f] = list(parsed[f])
   profile.tone = profile.tone.map((t) => t.toLowerCase()).filter((t) => BRAND_TONES.includes(t))
+  profile.flyerLook = FLYER_LOOKS.includes(parsed.flyerLook) ? parsed.flyerLook : ''
   profile.platformNotes = Object.fromEntries(['x', 'linkedin', 'instagram'].map((p) => [p, text(parsed.platformNotes?.[p])]))
   // Lets the form tell the user which answers came from the site and which to check
   profile.inferred = list(parsed.inferred).filter((f) => f in profile)
@@ -745,6 +739,7 @@ Return one JSON object:
   "emojiGuideline": "...",
   "hashtagStrategy": "...",
   "platformNotes": { "x": "...", "linkedin": "...", "instagram": "..." },
+  "flyerLook": "...",               // how its pictures should look, by what it sells. One of: "glass" (apps, online money, modern services), "soft" (children, snacks, wellness, friendly everyday brands), "clean" (health, learning, homes, professional services), "elegant" (beauty, weddings, fashion, fine food), "bold" (fast food, events, sport, big offers), "tech" (software, developers, engineering)
   "inferred": [...]                 // names of the fields above that are your judgement, not stated on the site
 }
 `.trim()
@@ -810,12 +805,20 @@ Return 4-5 content pillars, 4-5 growth tactics, 3-4 tools, 4-5 KPIs. Be specific
 
 // ─── Engagement copy ──────────────────────────────────────────────────────────
 
+const OWN_POST_TYPES = {
+  'question': 'a question the business posts to its own followers',
+  'conversation-starter': 'a short post the business puts on its own page to get people talking',
+}
+const COMMENT_TYPES = {
+  'comment': "a comment the business leaves under someone else's post",
+  'insight': "a comment with one small useful detail, left under someone else's post",
+}
+
 const generateEngagements = async ({ platform, topic, tone, engagementType, count = 4, brandVoice }) => {
-  const voiceCtx = buildVoiceContext(brandVoice)
+  const isOwnPost = engagementType in OWN_POST_TYPES
   const systemPrompt = `
-You write short, authentic social-media engagement copy that sounds human.
-Never use em dashes (—) in your writing. Use commas or short sentences instead.
-${voiceCtx}
+You run the social media page of a small business and write the way its owner would.
+${buildVoiceContext(brandVoice)}
 
 ${REPLY_VOICE}
 
@@ -825,144 +828,188 @@ Return ONLY valid JSON.
 `.trim()
 
   const userPrompt = `
-Generate ${count} "${engagementType}" engagement texts for ${platform} about: "${topic}"
-Tone: ${tone || 'professional'}
+Write ${count} short texts for ${platform} about: "${topic}"
+Each one is ${OWN_POST_TYPES[engagementType] || COMMENT_TYPES[engagementType] || COMMENT_TYPES.comment}.
+Tone: ${tone || 'casual'}
 
-Each item is a comment left under someone else's post on this topic, so it has to make sense on its own.
-Make them clearly different from each other: a small observation, a feeling, a question, a useful detail.
-At most ONE of them may mention the business. The others must not mention it or its features at all.
-Each item must be under 160 characters and contain no em dashes (—).
+${isOwnPost
+    ? 'Ask or say one thing people can answer in a few words without thinking hard, from their own week. Something specific beats something broad.'
+    : 'You cannot see the post, so write what would fit most posts on this topic. Do not pretend to know a detail of it.'}
+These are only there to talk with people. Say nothing about the business, what it sells, its prices, its limits or how it can help.
+Lengths, in order: ${Array.from({ length: count }, pickLength).join(' | ')}.
+Start each one differently. No two may make the same point.
 
-Return JSON array:
-[{ "text": "...", "type": "${engagementType}", "characterCount": 0 }]
+Return a JSON array: [{ "text": "..." }]
 `.trim()
 
-  const raw = await chat(systemPrompt, userPrompt, { temperature: 0.9 })
-  const parsed = extractJson(raw)
-  return (Array.isArray(parsed) ? parsed : []).map((item, i) => {
-    const text = (item.text || '').replace(/—/g, ',')
-    return {
-      id: `eng-${Date.now()}-${i}`,
-      text,
-      type: item.type || engagementType,
-      characterCount: text.length,
+  const parsed = toList(extractJson(await chat(systemPrompt, userPrompt, { temperature: 1.1 })))
+  const texts = parsed.map((item) => tidyReply(typeof item === 'string' ? item : item?.text)).filter(Boolean).slice(0, count)
+  if (!texts.length) throw new Error('Nothing was written. Please try again.')
+  return (await humanise(texts, { platform, noPitch: true, brandName: brandVoice?.brandName })).map(({ text }, i) => ({
+    id: `eng-${Date.now()}-${i}`,
+    text,
+    type: engagementType || 'comment',
+    characterCount: text.length,
+  }))
+}
+
+// ─── Making replies sound human ───────────────────────────────────────────────
+
+/** The model sometimes wraps the list in an object, or sends a single item on its own. */
+const toList = (answer) => (Array.isArray(answer) ? answer : Object.values(answer || {}).find(Array.isArray) || [answer].filter(Boolean))
+
+/** One entry per reply: '' when it is true to the post and the business, or what is wrong. */
+const findUntrue = async (texts, { post, brandVoice }) => {
+  const raw = await chat(
+    TRUTH_RULE,
+    `The business profile:\n${buildVoiceContext(brandVoice) || 'Nothing is known about it.'}\n\nThe post:\n"${post}"\n\nThe replies:\n${JSON.stringify(texts)}`,
+    { temperature: 0, maxTokens: 400, timeoutMs: 30000 }
+  )
+  const verdicts = toList(extractJson(raw))
+  if (verdicts.length !== texts.length || verdicts.some((v) => typeof v?.ok !== 'boolean')) throw new Error('The reply check gave an unexpected answer')
+  return verdicts.map(({ ok, why }) => (ok ? '' : String(why || 'not true to the post')))
+}
+
+const findProblems = async (texts, about) => {
+  const untrue = about.post ? await findUntrue(texts, about) : []
+  return texts.map((text, i) => [...findHabits(text, about), untrue[i]].filter(Boolean))
+}
+
+/**
+ * Rewrites only the replies with a problem, telling the model which one, and
+ * checks the rewrites too. Returns every reply with the problems it still has,
+ * and throws when they could not be checked.
+ */
+const humanise = async (texts, about = {}) => {
+  const { post = '' } = about
+  const problems = await findProblems(texts, about)
+  let current = texts.map((text, i) => ({ text, problems: problems[i] }))
+  for (let round = 0; round < 2; round++) {
+    const bad = current.map((item, i) => ({ ...item, i })).filter((item) => item.problems.length)
+    if (!bad.length) break
+    try {
+      const raw = await chat(
+        `You fix social media replies that read like a bot wrote them. Write what a real person would type instead. Keep the meaning only if it is true and worth saying. Shorter is nearly always better.\n\n${REPLY_VOICE}\n\n${REPLY_HONESTY}\n\nReturn ONLY valid JSON.`,
+        `${post ? `The post being answered:\n"${post}"\n\n` : ''}Rewrite each reply without its problem, from scratch rather than by swapping a word. Return a JSON array of strings in the same order.\n\n${JSON.stringify(bad.map((item) => ({ reply: item.text, problem: item.problems.join(', ') })))}`,
+        { temperature: 1, maxTokens: 700, timeoutMs: 30000 }
+      )
+      const fixed = toList(extractJson(raw)).map((value) => tidyReply(typeof value === 'string' ? value : value?.reply))
+      if (fixed.length !== bad.length) throw new Error('unexpected format')
+      const left = await findProblems(fixed, about)
+      current = current.map((item, i) => {
+        const n = bad.findIndex((b) => b.i === i)
+        return n >= 0 && fixed[n] && left[n].length < item.problems.length ? { text: fixed[n], problems: left[n] } : item
+      })
+    } catch (err) {
+      logger.warn('humanise: a rewrite failed', { err: err.message })
+      break
     }
-  })
+  }
+  return current
 }
 
 // ─── Single contextual reply (used by automation layer) ──────────────────────
 
-const generateContextualReply = async ({ tweetText, topic, tone = 'conversational', brandVoice, comments = [], platform = 'x' }) => {
-  const voiceCtx = buildVoiceContext(brandVoice)
+const isFineToAnswer = async (post, brandVoice) => {
+  const answer = await chat(SKIP_RULE, `The business: ${[brandVoice?.brandName, brandVoice?.industry].filter(Boolean).join(', ') || 'a small business'}\n\nThe post:\n"${post}"`, { temperature: 0, maxTokens: 10, timeoutMs: 30000 })
+  // Anything but a clear yes means no
+  const isFine = /^\W*comment\b/i.test(answer)
+  if (!isFine) logger.info('Post left alone', { answer: isSkip(answer) ? 'skip' : answer })
+  return isFine
+}
+
+/**
+ * One reply to one real post. Returns '' when the business should stay silent, or
+ * when the reply still reads like a bot after two rewrites. Nobody reads these
+ * before they go out, so a missed comment is better than a bad one.
+ * `previous` are the replies already sent in this run, so none sounds the same.
+ */
+const generateContextualReply = async ({ tweetText, tone = 'casual', brandVoice, comments = [], platform = 'x', engagementType, previous = [] }) => {
+  if (isTooShort(tweetText) || !(await isFineToAnswer(tweetText, brandVoice))) return ''
 
   const isInstagram = platform === 'instagram'
-  const maxChars = isInstagram ? 150 : 220
-  const platformLabel = isInstagram ? 'Instagram comment' : 'X/Twitter reply'
-
-  const commentsCtx = comments.length
-    ? `\nTop comments (most liked — these reflect what's resonating with the audience):\n${comments.slice(0, 5).map((c, i) => `${i + 1}. "${c}"`).join('\n')}`
-    : ''
-
   const systemPrompt = `
-You write ${platformLabel}s that sound like a real person — warm, specific, and conversational.
-Rules:
-- NEVER open with "Great post!", "Love this!", "So true!", "Amazing!", or any generic opener
-- Reference something SPECIFIC from the post — a word, idea, or detail that shows you actually read it
-- Sound human, not like a brand or bot
-- No em dashes (—) anywhere — use commas or short sentences instead
-${voiceCtx}
+You run the ${isInstagram ? 'Instagram' : 'X'} page of a small business and leave comments under other people's posts, the way its owner would.
+${buildVoiceContext(brandVoice)}
 
 ${REPLY_VOICE}
+- ${KINDNESS_RULE}
 
 ${REPLY_HONESTY}
 
-Return ONLY the comment text as a plain string. No quotes around it, no JSON, no labels.
+Return ONLY the comment. No quotes around it, no label.
 `.trim()
-
-  const commentBlendInstruction = comments.length
-    ? `\n- Let about 20% of your reply's energy and vibe be shaped by the top comments above (match what's already resonating — their tone, curiosity, or enthusiasm) but bring 80% your own fresh angle on the post itself. Do not copy or repeat them.`
-    : ''
 
   const userPrompt = `
-Post you are replying to:
+The post:
 "${tweetText}"
-${commentsCtx}
-
+${comments.length ? `\nWhat others said, so you know the mood. Do not repeat them:\n${comments.slice(0, 5).map((c) => `- ${c}`).join('\n')}\n` : ''}${previous.length ? `\nYou already left these elsewhere today. Do not start or sound like them:\n${previous.slice(-5).map((c) => `- ${c}`).join('\n')}\n` : ''}
 Tone: ${tone}
-
-Write ONE ${platformLabel} (max ${maxChars} characters).
-- Respond directly to what the post says — reference a specific word, phrase, or idea from it
-- Do NOT reply generically about the topic in general — only respond to this specific post${commentBlendInstruction}${isInstagram ? '\n- Emojis welcome if they feel natural' : ''}
-- No em dashes
+This time: ${pickMove(engagementType)}, in ${pickLength()}. If the post calls for something else, trust the post.
 `.trim()
 
-  const reply = await chat(systemPrompt, userPrompt, { temperature: 0.95, maxTokens: 300 })
-  return reply.replace(/^["']|["']$/g, '').replace(/—/g, ',').trim()
+  const text = tidyReply(await chat(systemPrompt, userPrompt, { temperature: 1.1, maxTokens: 200 }))
+  if (!text) return ''
+  const [reply] = await humanise([text], { post: tweetText, platform, brandVoice })
+  if (reply.problems.length) {
+    logger.info('Reply dropped, it was not good enough', { reply: reply.text, wrong: reply.problems })
+    return ''
+  }
+  return reply.text
 }
 
 // ─── Reply copy ───────────────────────────────────────────────────────────────
 
 const generateReply = async ({ originalPost, replyIntent, platform, brandVoice, topComments = [] }) => {
-  const voiceCtx = buildVoiceContext(brandVoice)
-
-  const platformCtx = platform === 'instagram'
-    ? 'Instagram (conversational, emojis welcome, max 2200 chars — keep replies under 150 chars for comments)'
-    : platform === 'x'
-    ? 'X/Twitter (punchy and direct, max 280 chars)'
-    : 'LinkedIn (professional but warm, 1–3 sentences)'
-
-  const commentsCtx = topComments.length
-    ? `\nTop comments on this post (highest engagement):\n${topComments.slice(0, 5).map((c, i) => `${i + 1}. "${c}"`).join('\n')}\n\nNote: don\'t repeat what the top comments already said — bring a fresh angle.`
-    : ''
-
   const systemPrompt = `
-You are a social media expert who writes replies that feel genuinely human and spark real conversation.
-
-Hard rules:
-- Never use em dashes (—)
-- NEVER open with "Great post!", "Love this!", "So true!", "Amazing!", "This is so valid" or any generic opener
-- You MUST reference something SPECIFIC from the post (a word, phrase, idea, or detail) — show you read it
-- Each of the 3 replies must use a completely DIFFERENT engagement angle
-- Sound like a real person texting, not a brand writing copy
-${voiceCtx}
+You run the ${platform === 'instagram' ? 'Instagram' : platform === 'linkedin' ? 'LinkedIn' : 'X'} page of a small business and answer people the way its owner would.
+${buildVoiceContext(brandVoice)}
 
 ${REPLY_VOICE}
+- ${KINDNESS_RULE} All three replies follow this, whatever else is asked for below, each in different words.
 
 ${REPLY_HONESTY}
 
-Return ONLY valid JSON — no markdown, no extra text.
+Return ONLY valid JSON.
 `.trim()
 
   const userPrompt = `
-Platform: ${platformCtx}
-Post you are replying to:
+The post:
 "${originalPost}"
-${commentsCtx}
-Intent: ${replyIntent || 'engage positively and start a real conversation'}
+${topComments.length ? `\nWhat others already said. Do not repeat them:\n${topComments.slice(0, 5).map((c) => `- ${c}`).join('\n')}\n` : ''}
+Mood of the reply: ${replyIntent || 'friendly'}
 
-Write exactly 3 replies. Each must use a DIFFERENT strategy:
+Write 3 different replies for the user to choose from:
+1. "agree_expand": your honest first reaction, in ${pickLength()}
+2. "curious_question": the one thing you would really want to know, in 4 to 12 words
+3. "value_add": something useful or funny they have not said, in 6 to 18 words
 
-Strategy 1 "agree_expand": React to ONE specific detail in the post the way a person would, and add a little of your own.
-Strategy 2 "curious_question": Ask a genuinely curious follow-up question about something SPECIFIC in the post — something you actually wonder about after reading it. One question only, no filler.
-Strategy 3 "value_add": Drop a relevant tip or counterpoint that adds something NEW the post didn't already say. Say it the way you would tell a friend.
-At most ONE of the 3 replies may mention the business.
-
-For Instagram: keep each reply under 120 characters if possible, emoji where natural.
-For X: keep under 180 characters. For LinkedIn: one or two short sentences.
-
-Return JSON:
-[
-  { "reply": "...", "tone": "agree_expand" },
-  { "reply": "...", "tone": "curious_question" },
-  { "reply": "...", "tone": "value_add" }
-]
+Return JSON. "isHurting" is true when the writer is grieving, ill, in trouble or clearly sad:
+{
+  "isHurting": false,
+  "replies": [
+    { "reply": "...", "tone": "agree_expand" },
+    { "reply": "...", "tone": "curious_question" },
+    { "reply": "...", "tone": "value_add" }
+  ]
+}
 `.trim()
 
-  const raw = await chat(systemPrompt, userPrompt, { temperature: 0.95 })
-  const parsed = extractJson(raw)
-  return Array.isArray(parsed)
-    ? parsed.map((item) => ({ ...item, reply: (item.reply || '').replace(/—/g, ',') }))
-    : []
+  const parsed = extractJson(await chat(systemPrompt, userPrompt, { temperature: 1.1 }))
+  const list = toList(parsed).map((item) => ({ ...item, reply: tidyReply(item?.reply) })).filter((item) => item.reply)
+  if (!list.length) throw new Error('Nothing was written. Please try again.')
+  const texts = list.map((item) => item.reply)
+  // A person reads these before they are sent, so a failed check is not a reason to show nothing
+  const checked = await humanise(texts, { post: originalPost, platform, brandVoice, isHurting: parsed?.isHurting === true })
+    .catch((err) => {
+      logger.warn('Suggested replies could not be checked', { err: err.message })
+      return texts.map((text) => ({ text, problems: [] }))
+    })
+  const replies = list.map((item, i) => ({ ...item, reply: checked[i].text, problems: checked[i].problems }))
+  // One good suggestion is worth more than three with a false one among them
+  const good = replies.filter((item) => !item.problems.length)
+  const shown = good.length ? good : replies.sort((a, b) => a.problems.length - b.problems.length).slice(0, 1)
+  return shown.map(({ problems, ...item }) => item)
 }
 
 // ─── Niche trending hashtag discovery ────────────────────────────────────────

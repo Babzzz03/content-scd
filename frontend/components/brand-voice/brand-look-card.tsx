@@ -8,9 +8,13 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
+import { RemoveBackground } from "@/components/post-wizard/remove-background"
 import { fileToDataUrl, logoColor } from "@/lib/logo"
 
 const MAX_LOGO_MB = 3
+
+// For a black or white logo on a site without a colour. Each one is dark enough for white text.
+const STARTER_COLORS = ["#1d4ed8", "#0f766e", "#15803d", "#b45309", "#b91c1c", "#be185d", "#6d28d9", "#334155"]
 const HEX = /^#[0-9a-f]{6}$/i
 
 interface BrandLookCardProps {
@@ -27,6 +31,9 @@ interface BrandLookCardProps {
 export function BrandLookCard({ logoUrl, color, suggestions, isEditing, onChange, actions }: BrandLookCardProps) {
   // Half-typed codes stay here until they are a real colour
   const [draft, setDraft] = useState<string | null>(null)
+
+  // Kept on screen after picking one, so another can still be tried
+  const swatches = suggestions.length > 1 ? suggestions : logoUrl && (!color || STARTER_COLORS.includes(color)) ? STARTER_COLORS : []
 
   const handleLogo = async (file: File) => {
     if (file.size > MAX_LOGO_MB * 1024 * 1024) {
@@ -85,6 +92,10 @@ export function BrandLookCard({ logoUrl, color, suggestions, isEditing, onChange
           </div>
         </div>
 
+        {isEditing && logoUrl && (
+          <RemoveBackground url={logoUrl} onChange={(_, url) => onChange({ logoUrl: url })} className="w-fit" />
+        )}
+
         <div className="flex flex-col gap-2">
           <Label htmlFor="brand-color">Brand colour</Label>
           <div className="flex items-center gap-2">
@@ -111,11 +122,11 @@ export function BrandLookCard({ logoUrl, color, suggestions, isEditing, onChange
               disabled={!isEditing}
             />
           </div>
-          {isEditing && suggestions.length > 1 && (
+          {isEditing && swatches.length > 0 && (
             <div className="flex flex-col gap-1.5">
-              <p id="site-colors" className="text-xs text-muted-foreground">Colours on your website</p>
+              <p id="site-colors" className="text-xs text-muted-foreground">{suggestions.length > 1 ? "Colours on your website" : "No colour found. Pick one so every flyer matches."}</p>
               <ToggleGroup type="single" variant="outline" spacing={2} aria-labelledby="site-colors" value={color} onValueChange={(value) => value && onChange({ primaryColor: value })}>
-                {suggestions.map((hex) => (
+                {swatches.map((hex) => (
                   <ToggleGroupItem key={hex} value={hex} aria-label={hex}>
                     <span className="size-4 rounded-full border" style={{ background: hex }} />
                   </ToggleGroupItem>

@@ -9,6 +9,8 @@
 
 const BASE_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000/api'
 
+const UNREACHABLE = 'We could not reach the server. Check your connection and try again.'
+
 export class ApiError extends Error {
   constructor(
     public status: number,
@@ -38,6 +40,27 @@ export const clearTokens = () => {
 export const getRefreshToken = () =>
   typeof window !== 'undefined' ? localStorage.getItem('pf_refresh_token') : null
 
+// ─── Is the server answering? ─────────────────────────────────────────────────
+
+// Pages that could not load their data. Each one is cleared when it loads after all
+const failedLoads = new Set<string>()
+const listeners = new Set<() => void>()
+
+const noteLoad = (endpoint: string, isOk: boolean) => {
+  const wasDown = failedLoads.size > 0
+  if (isOk) failedLoads.delete(endpoint)
+  else failedLoads.add(endpoint)
+  if (wasDown !== failedLoads.size > 0) listeners.forEach((notify) => notify())
+}
+
+export const serverStatus = {
+  isDown: () => failedLoads.size > 0,
+  subscribe: (notify: () => void) => {
+    listeners.add(notify)
+    return () => { listeners.delete(notify) }
+  },
+}
+
 // ─── Core fetch wrapper ───────────────────────────────────────────────────────
 
 interface FetchOptions extends RequestInit {
@@ -66,9 +89,15 @@ export async function apiFetch<T = unknown>(
     headers['Content-Type'] = 'application/json'
   }
 
+  // A failed photo search is about the photo service, and says so where it happens
+  const isPageLoad = fetchOpts.method === 'GET' && !endpoint.startsWith('/photos')
+
   const res = await fetch(`${BASE_URL}${endpoint}`, {
     ...fetchOpts,
     headers,
+  }).catch(() => {
+    if (isPageLoad) noteLoad(endpoint, false)
+    throw new ApiError(503, UNREACHABLE)
   })
 
   // Auto-refresh on 401 (once)
@@ -79,13 +108,15 @@ export async function apiFetch<T = unknown>(
     }
     // Only a refused session ends it. A dropped connection must not sign anyone out
     if (refreshed === 'unreachable') {
-      throw new ApiError(503, 'We could not reach the server. Please try again in a moment.')
+      if (isPageLoad) noteLoad(endpoint, false)
+      throw new ApiError(503, UNREACHABLE)
     }
     clearTokens()
     window.location.href = '/login'
     throw new ApiError(401, 'Session expired')
   }
 
+  if (isPageLoad) noteLoad(endpoint, res.status !== 503)
   const data = await res.json()
 
   if (!res.ok) {

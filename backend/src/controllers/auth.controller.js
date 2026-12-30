@@ -1,5 +1,7 @@
 const { body } = require('express-validator')
 const authService = require('../services/auth.service')
+const { cloudinary } = require('../middleware/upload.middleware')
+const logger = require('../utils/logger')
 const { ok, created, error: apiError } = require('../utils/apiResponse')
 
 const registerValidation = [
@@ -41,14 +43,40 @@ const me = async (req, res) => {
   ok(res, { user: req.user })
 }
 
+const passwordValidation = [
+  body('currentPassword').isString().notEmpty().withMessage('Enter your current password'),
+  body('newPassword').isString().isLength({ min: 8 }).withMessage('New password must be at least 8 characters'),
+]
+
+const changePassword = async (req, res) => {
+  const { currentPassword, newPassword } = req.body
+  ok(res, await authService.changePassword(req.user._id, { currentPassword, newPassword }), 'Password changed')
+}
+
+const PHOTO_DATA_URL = /^data:image\/(png|jpe?g|webp);base64,[a-z0-9+/=]+$/i
+const MAX_PHOTO_CHARS = 1024 * 1024
+
 const updateProfile = async (req, res) => {
   const User = require('../models/User')
   const { name, avatarUrl } = req.body
   const updates = {}
-  if (name) updates.name = name.trim()
-  if (avatarUrl !== undefined) updates.avatarUrl = avatarUrl
+  if (typeof name === 'string' && name.trim()) updates.name = name.trim().slice(0, 100)
+  // A new photo arrives as image data, and removing it as an empty string. Any
+  // other address is ignored: only our own copy may be stored.
+  if (avatarUrl === '') updates.avatarUrl = null
+  else if (typeof avatarUrl === 'string' && avatarUrl.startsWith('data:')) {
+    if (avatarUrl.length > MAX_PHOTO_CHARS || !PHOTO_DATA_URL.test(avatarUrl)) return apiError(res, 'Use a PNG, JPG or WebP photo', 400)
+    try {
+      // One file per user, so a new photo replaces the old one
+      const file = await cloudinary.uploader.upload(avatarUrl, { folder: 'postflow/avatars', public_id: String(req.user._id), overwrite: true, invalidate: true })
+      updates.avatarUrl = file.secure_url
+    } catch (err) {
+      logger.warn('Profile photo upload failed', { status: err.http_code, err: err.message })
+      return apiError(res, 'Your photo could not be saved. Please try again.', 502)
+    }
+  }
   const user = await User.findByIdAndUpdate(req.user._id, updates, { new: true })
   ok(res, { user }, 'Profile updated')
 }
 
-module.exports = { register, login, refresh, logout, me, updateProfile, registerValidation, loginValidation }
+module.exports = { register, login, refresh, logout, me, updateProfile, changePassword, registerValidation, loginValidation, passwordValidation }

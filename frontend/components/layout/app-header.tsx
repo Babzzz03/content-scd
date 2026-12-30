@@ -18,10 +18,9 @@ import { useUser, getInitials, PLAN_COLORS, PLAN_LABELS } from "@/lib/user-conte
 import { useTour } from "@/lib/tour-context"
 import { ThemeToggle } from "@/components/layout/theme-toggle"
 import { cn } from "@/lib/utils"
-import { toast } from "sonner"
 
 export function AppHeader() {
-  const { user } = useUser()
+  const { user, signOut } = useUser()
   const { start: startTour } = useTour()
 
   return (
@@ -95,7 +94,7 @@ export function AppHeader() {
           <DropdownMenuSeparator />
           <DropdownMenuItem
             className="text-muted-foreground"
-            onClick={() => toast.info("Sign out — no auth backend in prototype")}
+            onClick={signOut}
           >
             <LogOut className="size-3.5 mr-2" />
             Sign Out

@@ -43,6 +43,23 @@ export type FlyerLayout =
   | "badge"
   | "gradient-text"
   | "story"
+  | "swiss"
+  | "aura"
+  | "cutout"
+  | "luxe"
+  | "pop"
+  | "glass"
+  | "soft"
+  | "minimal"
+  | "bento"
+  | "grid"
+  | "retro"
+  | "neon"
+  | "scrap"
+  | "bauhaus"
+
+/** How a flyer should feel. Keep in step with FLYER_MOODS in backend/src/services/slideDesigns.js */
+export type FlyerMood = "bold" | "playful" | "elegant" | "clean" | "modern" | "serious"
 
 export interface FlyerTemplate {
   id: string
@@ -56,6 +73,9 @@ export interface FlyerTemplate {
   previewBg: string // tailwind gradient class (kept for backward compat)
   // Visual canvas fields
   layout: FlyerLayout
+  /** Words above the photo instead of below, so one style gives two different covers */
+  flipped?: boolean
+  moods: FlyerMood[]        // best match first, used to pick a style for a post
   accentColor: string       // CSS color for highlights
   categoryLabel?: string    // preset tag shown on the flyer
   demoText?: string         // example headline shown in picker preview
@@ -78,6 +98,7 @@ export interface PostWizardState {
     strategyId?: string // kind of post, e.g. "myth-busting". Empty means a mix
   }
   selectedFlyer: FlyerTemplate | null
+  stylePicked?: boolean              // the user chose the style or skipped it, so it is never changed for them
   imageFile: File | null
   imagePreviewUrl: string | null
   imageFiles: File[]
@@ -149,6 +170,8 @@ export interface GeneratedPostContent {
   variationId?: string
   /** Marketing strategy this variation follows */
   strategy?: { id: string; label: string; goal: string; tag?: string }
+  /** How the AI thinks the pictures should feel */
+  mood?: FlyerMood
   /** Stock photo search that would suit this post */
   photoQuery?: string
   /** All AI-generated variations (index 0 = the currently active one) */
@@ -239,6 +262,8 @@ export interface BrandVoice {
   platformNotes?: Partial<Record<Platform, string>>
   primaryColor?: string // #rrggbb, used on every flyer
   logoUrl?: string      // our stored copy, or image data that is not saved yet
+  flyerLook?: string    // id from FLYER_LOOKS, or empty to match each post by mood
+  flyerFont?: string    // id from FLYER_FONTS, or empty for each style's own font
   createdAt: Date
   updatedAt: Date
 }

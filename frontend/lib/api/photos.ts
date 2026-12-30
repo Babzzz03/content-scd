@@ -1,4 +1,4 @@
-import { get } from './client'
+import { get, post } from './client'
 
 export interface StockPhoto {
   id: number
@@ -14,4 +14,7 @@ export const photosApi = {
 
   /** The full picture, already copied by our server, ready to use like an upload */
   download: (id: number) => get<{ data: { name: string; dataUrl: string } }>(`/photos/${id}`),
+
+  /** The same picture with only its subject left. Takes 10 to 20 seconds. */
+  removeBackground: (dataUrl: string) => post<{ data: { dataUrl: string } }>('/photos/cutout', { dataUrl }),
 }

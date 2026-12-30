@@ -28,6 +28,8 @@ import { useImageData } from "@/hooks/use-image-data"
 import { PLATFORM_LABELS } from "@/components/ui/platform-icons"
 import { PLATFORM_CONFIG } from "@/lib/types"
 import { blankFlyer, imagesEveryTweet, isSlidePost, postedFlyerCount } from "@/lib/flyer-slides"
+import { FLYER_FONTS } from "@/lib/flyer-fonts"
+import { pickStyle, rememberStyle } from "@/lib/flyer-style"
 import { missingPart } from "@/lib/slide-designs"
 import { FlyerBrandContext } from "@/components/post-wizard/flyer-layouts"
 import { usePostsContext } from "@/lib/posts-context"
@@ -130,6 +132,10 @@ interface PostWizardProps {
 
 export function PostWizard({ platform, open, onClose, prefill }: PostWizardProps) {
   const { brandVoice, hasBrandVoice } = useBrandVoice()
+  // Writing a post takes seconds, and on a slow connection the brand can arrive
+  // in that time. The pick has to use the brand as it is then, not at the click.
+  const brandLook = useRef(brandVoice.flyerLook)
+  useEffect(() => { brandLook.current = brandVoice.flyerLook }, [brandVoice.flyerLook])
   // Build initial state considering prefill
   const buildInitialState = (): PostWizardState => {
     if (!prefill) return INITIAL_STATE(platform)
@@ -186,8 +192,9 @@ export function PostWizard({ platform, open, onClose, prefill }: PostWizardProps
   const flyerBrand = useMemo(() => ({
     name: brandVoice.brandName,
     color: usesBrandColors ? brandColor : "",
+    font: brandVoice.flyerFont ? FLYER_FONTS.find((f) => f.id === brandVoice.flyerFont)?.css : undefined,
     website: (brandVoice.websiteUrl ?? "").replace(/^https?:\/\/(www\.)?/, "").replace(/\/.*$/, ""),
-  }), [brandVoice.brandName, brandVoice.websiteUrl, brandColor, usesBrandColors])
+  }), [brandVoice.brandName, brandVoice.websiteUrl, brandVoice.flyerFont, brandColor, usesBrandColors])
 
   const currentStepIdx = STEP_ORDER.indexOf(state.step)
 
@@ -199,7 +206,7 @@ export function PostWizard({ platform, open, onClose, prefill }: PostWizardProps
     setIsGenerating(true)
     generatePostContent(currentState, activeProvider?.id ?? null)
       .then((generated) => {
-        updateState({ generatedContent: generated, step: "preview" })
+        updateState({ generatedContent: generated, selectedFlyer: pickStyle(currentState.platform, currentState.postType, generated, brandLook.current), step: "preview" })
         markStepComplete("ai-input")
         markStepComplete("flyer-select")
         markStepComplete("image-upload")
@@ -233,7 +240,12 @@ export function PostWizard({ platform, open, onClose, prefill }: PostWizardProps
       setIsGenerating(true)
       try {
         const generated = await generatePostContent(state, activeProvider?.id ?? null)
-        updateState({ generatedContent: generated, step: "flyer-select" })
+        updateState({
+          generatedContent: generated,
+          step: "flyer-select",
+          // A new post gets a new pick, unless the user has already chosen for themselves
+          ...(!state.stylePicked && { selectedFlyer: pickStyle(state.platform, state.postType, generated, brandLook.current) }),
+        })
         crossPosts.reset()
         setFinished([])
         const providerLabel = activeProvider ? ` via ${activeProvider.id}` : ""
@@ -467,6 +479,7 @@ export function PostWizard({ platform, open, onClose, prefill }: PostWizardProps
       toast.success(several ? `Saved as drafts${several}` : "Saved as draft")
     }
 
+    if (done.length && state.selectedFlyer) rememberStyle(state.selectedFlyer)
     if (failures) setFinished((prev) => [...prev, ...done])
     else handleClose()
   }
@@ -587,8 +600,12 @@ export function PostWizard({ platform, open, onClose, prefill }: PostWizardProps
               brandColor={brandColor}
               usesBrandColors={usesBrandColors}
               onUseBrandColors={(brandColors) => updateState({ brandColors })}
+              content={state.generatedContent}
+              isAutoPicked={!state.stylePicked}
+              brandLook={brandVoice.flyerLook}
               onSelect={(flyer) => updateState({
                 selectedFlyer: flyer,
+                stylePicked: true,
                 customFlyerFile: null,
                 customFlyerPreviewUrl: null,
               })}
@@ -596,13 +613,14 @@ export function PostWizard({ platform, open, onClose, prefill }: PostWizardProps
                 customFlyerFile: file,
                 customFlyerPreviewUrl: url,
                 selectedFlyer: null,
+                stylePicked: true,
               })}
               onClearCustomFlyer={() => updateState({
                 customFlyerFile: null,
                 customFlyerPreviewUrl: null,
               })}
               onSkip={() => {
-                updateState({ selectedFlyer: null, customFlyerFile: null, customFlyerPreviewUrl: null })
+                updateState({ selectedFlyer: null, stylePicked: true, customFlyerFile: null, customFlyerPreviewUrl: null })
                 markStepComplete("flyer-select")
                 // Route through the same logic as handleNext so carousel/image posts
                 // reach the image-upload step instead of jumping straight to preview

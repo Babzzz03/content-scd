@@ -112,7 +112,7 @@ const TOUR_STEPS: TourStep[] = [
     route: "/settings",
     title: "Settings",
     description:
-      "Connect your X, LinkedIn and Instagram accounts for direct posting. Also choose your AI provider (Claude, Gemini or ChatGPT) — your API key stays on your device.",
+      "Connect your X, LinkedIn and Instagram accounts for direct posting. The AI is already set up for you.",
     placement: "bottom",
   },
   {

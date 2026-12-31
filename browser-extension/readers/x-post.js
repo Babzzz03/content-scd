@@ -1,7 +1,29 @@
-// One post on X, with its photos and GIFs. Loaded after schedulers/page.js
+// One post on X, with its photos, GIFs and videos. Loaded after schedulers/page.js
 //
-// A real video comes in hundreds of pieces and cannot be read from the page, so
-// it is only reported.
+// A playing video comes in hundreds of pieces. The page as X sends it also lists
+// the whole files, one for each size, so that is where a video is looked up.
+
+/** The files of one video in the page's own data, or null when X does not list them. */
+const videoFiles = (data, mediaId) => {
+  const files = [...data.matchAll(new RegExp(`\\{[^{}]*/${mediaId}/[^{}]*\\.mp4[^{}]*\\}`, "g"))].flatMap(([entry]) => {
+    try {
+      const { bitrate = 0, url } = JSON.parse(entry)
+      return [{ bitrate, url }]
+    } catch {
+      return []
+    }
+  })
+  if (!files.length) return null
+  // Never past the end of a list, or it could be the length of the video before
+  const duration = data.match(new RegExp(`"duration_millis":(\\d+)[^\\]]*?/${mediaId}/`))?.[1]
+  return { duration: Number(duration ?? 0), files }
+}
+
+/** X writes its data as text inside text, so quotes and slashes arrive escaped. */
+const readPageData = async () => {
+  const html = await (await fetch(location.href, { signal: AbortSignal.timeout(20_000) })).text()
+  return html.replace(/\\+u0026/g, "&").replace(/\\+(["/])/g, "$1")
+}
 
 globalThis.postflowRead = async (id) => {
   const problem = () => {
@@ -21,8 +43,16 @@ globalThis.postflowRead = async (id) => {
   // Pictures come a moment after the words, and a post without any looks the same until then
   await waitFor(() => photosNow().length || post.querySelector("video"), { seconds: 6 }).catch(() => null)
 
-  const videos = [...post.querySelectorAll("video")].map((v) => v.currentSrc || v.src)
+  const players = [...post.querySelectorAll("video")]
+  const sourceOf = (v) => v.currentSrc || v.src
   const isGif = (src) => /^https:\/\/video\.twimg\.com\/tweet_video\/[\w-]+\.mp4/.test(src)
+  const realVideos = players.filter((v) => !isGif(sourceOf(v)))
+  const data = realVideos.length ? await readPageData().catch(() => "") : ""
+  // The still picture carries the number of the video it belongs to
+  const videos = realVideos.map((v) => {
+    const mediaId = v.poster.match(/\/(?:amplify|ext_tw)_video_thumb\/(\d+)\//)?.[1]
+    return mediaId ? videoFiles(data, mediaId) : null
+  })
   const handle = ownLink(post).getAttribute("href").split("/")[1]
   return {
     ok: true,
@@ -30,8 +60,10 @@ globalThis.postflowRead = async (id) => {
       author: { handle, name: post.querySelector(`a[href="/${handle}"] [dir="auto"]`)?.innerText ?? handle },
       text: post.querySelector('[dir="auto"][lang], [data-testid="tweetText"]')?.innerText ?? "",
       photos: photosNow(),
-      gifs: videos.filter(isGif),
-      hasVideo: videos.some((src) => !isGif(src)),
+      gifs: players.map(sourceOf).filter(isGif),
+      videos: videos.filter(Boolean),
+      // One that could not be found. The customer hears about it
+      hasVideo: videos.includes(null),
     },
   }
 }

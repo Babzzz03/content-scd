@@ -10,6 +10,8 @@ const postSchema = new mongoose.Schema(
     content: { type: String, required: true, maxlength: 5000 },
     hashtags: [String],
     mediaUrls: [String],          // full Cloudinary HTTPS URLs
+    // Small pictures that stay when the files above are deleted, see postMedia.service.js
+    previewUrls: [String],
     postType: {
       type: String,
       enum: ['standard', 'single', 'thread', 'reply', 'carousel', 'story', 'article', 'reel', 'text', 'image'],

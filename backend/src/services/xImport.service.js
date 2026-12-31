@@ -258,6 +258,18 @@ const toResult = async (id, post) => {
 
 const MAX_SEEN_TEXT = 25_000
 
+/** The addresses are checked once more when a video is fetched, see sendVideo */
+const seenVideos = (videos) => (Array.isArray(videos) ? videos : []).slice(0, 4).map((video) => ({
+  type: 'video',
+  video_info: {
+    duration_millis: Number(video?.duration) || 0,
+    variants: (Array.isArray(video?.files) ? video.files : [])
+      .filter((file) => typeof file?.url === 'string' && file.url.startsWith(`https://${VIDEO_HOST}/`))
+      .slice(0, 12)
+      .map(({ url, bitrate }) => ({ content_type: 'video/mp4', url, bitrate: Number(bitrate) || 0 })),
+  },
+}))
+
 /**
  * X shows photos only to people who are signed in. The browser extension opens
  * the post once and tells us what is on the page. We still fetch the files
@@ -274,6 +286,7 @@ const importSeen = async (link, seen) => {
     user: { screen_name: handle, name: String(seen.author.name || handle).slice(0, 100) },
     mediaDetails: [
       ...list(seen.photos, 4).map((url) => ({ type: 'photo', media_url_https: url })),
+      ...seenVideos(seen.videos),
       ...list(seen.gifs, 4).map((url) => ({ type: 'animated_gif', video_info: { variants: [{ content_type: 'video/mp4', url }] } })),
     ],
   }

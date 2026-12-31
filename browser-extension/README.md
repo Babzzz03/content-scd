@@ -46,8 +46,8 @@ clicks or types. The customer pastes the comment.
 
 X shows photos only to people who are signed in, so the server cannot see them.
 `readers/x-post.js` opens the one post the customer pasted a link to and reads its
-text and the addresses of its photos. The server fetches the files, and only from X.
-Real videos cannot be copied this way. The customer adds those by hand.
+text and the addresses of its photos, GIFs and videos. The server fetches the files,
+and only from X.
 
 ### Scheduling, and posting to X at once
 

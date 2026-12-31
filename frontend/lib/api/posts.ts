@@ -7,6 +7,7 @@ export interface ApiPost {
   content: string
   hashtags: string[]
   mediaUrls: string[]
+  previewUrls?: string[]
   threadParts?: string[]
   postType: string
   status: 'draft' | 'scheduled' | 'publishing' | 'published' | 'failed'

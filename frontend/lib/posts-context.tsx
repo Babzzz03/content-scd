@@ -59,6 +59,7 @@ function apiPostToScheduled(p: ApiPost): ScheduledPost {
     hashtags: p.hashtags,
     threadParts: p.threadParts,
     mediaUrls: p.mediaUrls,
+    previewUrls: p.previewUrls,
     scheduledAt: p.scheduledAt ? new Date(p.scheduledAt) : new Date(),
     status: p.status as ScheduledPost["status"],
     handover: p.handover,
@@ -173,7 +174,7 @@ export function PostsProvider({ children }: { children: React.ReactNode }) {
       if (stopped.has(platform)) continue
       const label = PLATFORM_LABELS[platform]
       const id = toast.loading(isNow ? `Posting to ${label}` : `Giving your post to ${label}`, {
-        description: "A tab opens and fills itself in. Leave it alone until it closes.",
+        description: "A tab opens and fills itself in. Leave it alone until it closes. A video can take a few minutes.",
         duration: Infinity,
       })
       try {

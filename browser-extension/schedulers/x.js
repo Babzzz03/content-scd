@@ -42,6 +42,8 @@ const NEW = {
     if (all('button[aria-label^="Retry"]', composer()).some((b) => !b.closest("[inert]"))) stop("media")
     return tiles.length === count && !composer().querySelector("progress")
   },
+  // "clip.mp4: Uploading 34"
+  progress: () => [...composer().querySelectorAll("progress")].map((p) => `${p.getAttribute("aria-label")} ${p.getAttribute("value")}`).join(),
   // The last button of the window. Its label is Post, and Schedule once a time is set
   findSubmit: () => all('[data-slot="xds-modal-footer"] button', composer()).filter((b) => b.innerText.trim()).at(-1),
 
@@ -144,6 +146,7 @@ const OLD = {
   signedInAs: () => nameFrom(first('[data-testid="SideNav_AccountSwitcher_Button"]')?.innerText),
   findFiles: () => oldDialog()?.querySelector('input[data-testid="fileInput"]'),
   hasUploaded: () => within(oldDialog(), '[data-testid="attachments"]') && !within(oldDialog(), '[role="progressbar"][aria-valuenow]:not([aria-valuenow="100"])'),
+  progress: () => within(oldDialog(), '[role="progressbar"]')?.getAttribute("aria-valuenow") ?? "",
   findSubmit: () => within(oldDialog(), '[data-testid="tweetButton"]'),
 
   chooseTime: async (at) => {
@@ -182,7 +185,7 @@ const sendOnX = async ({ parts, at, username }) => {
     x.findEditor(i).focus()
     await attach(x.findFiles, mediaUrls)
     // X keeps the button off until every upload is done
-    await waitFor(() => x.hasUploaded(mediaUrls.length, i) && x.findSubmit() && !isOff(x.findSubmit()), { step: "the uploaded pictures", seconds: 90 })
+    await waitForUpload(() => x.hasUploaded(mediaUrls.length, i) && x.findSubmit() && !isOff(x.findSubmit()), x.progress)
   }
 
   const ready = await waitFor(x.findSubmit, { step: "the Post button" })

@@ -9,6 +9,8 @@ const { hasFeature } = require('../middleware/plan.middleware')
 const PlatformAccount = require('../models/PlatformAccount')
 const { isValidPlatform } = require('../utils/helpers')
 const { cloudinary } = require('../middleware/upload.middleware')
+const { deleteFilesOf } = require('../services/postMedia.service')
+const logger = require('../utils/logger')
 
 // ── Publishing checks ─────────────────────────────────────────────────────────
 
@@ -194,17 +196,8 @@ const deletePost = async (req, res) => {
   if (post.status === 'scheduled') await takeBack(post)
   await post.deleteOne()
 
-  // Clean up Cloudinary assets (fire-and-forget)
-  if (post.mediaUrls?.length) {
-    post.mediaUrls.forEach((url) => {
-      // Extract public_id from the Cloudinary URL
-      const match = url.match(/\/postflow\/uploads\/(.+?)(?:\.[^.]+)?$/)
-      if (match) {
-        const publicId = `postflow/uploads/${match[1]}`
-        cloudinary.uploader.destroy(publicId, { resource_type: url.includes('/video/upload/') ? 'video' : 'image' }).catch(() => {})
-      }
-    })
-  }
+  // The post is gone either way, so nobody waits for this
+  deleteFilesOf(post).catch((err) => logger.warn('Files of a deleted post not deleted', { postId: post._id, err: err.message }))
 
   ok(res, {}, 'Post deleted')
 }

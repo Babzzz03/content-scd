@@ -141,6 +141,17 @@ test('what the browser saw is used, but files only ever come from X', async () =
   await assert.rejects(importSeen('https://evil.example/status/123', seen), ImportError)
 })
 
+test('a video the browser saw comes in its best size, and only from X', async () => {
+  const seen = { author: { handle: 'ada' }, text: 'hi', videos: [
+    { duration: 3590, files: [{ bitrate: 632000, url: 'https://video.twimg.com/amplify_video/1/s.mp4?tag=29' }, { bitrate: 950000, url: 'https://video.twimg.com/amplify_video/1/b.mp4?tag=29' }] },
+    { duration: 10, files: [{ bitrate: 1, url: 'https://evil.example/a.mp4' }, null] },
+    null,
+  ] }
+  const post = await importSeen('https://x.com/ada/status/123', seen)
+  assert.deepEqual(post.media, [{ kind: 'video', name: 'x-123-1.mp4', url: 'https://video.twimg.com/amplify_video/1/b.mp4?tag=29', seconds: 4 }])
+  assert.equal(post.missingMedia, 2)
+})
+
 test('a removed post and a busy X give clear messages', async () => {
   answer({ __typename: 'TweetTombstone', tombstone: {} })
   await assert.rejects(importPost(LINK), { status: 404 })

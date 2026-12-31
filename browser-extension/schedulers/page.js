@@ -81,6 +81,24 @@ const attach = async (findInput, urls) => {
   input.dispatchEvent(new Event("change", { bubbles: true }))
 }
 
+const STALLED_SECONDS = 120
+
+/**
+ * A video on slow internet takes minutes, and that is fine as long as it moves.
+ * `progress` describes how far it is, and the clock starts again when that changes.
+ */
+const waitForUpload = async (isDone, progress) => {
+  let last = null
+  let movedAt = Date.now()
+  await waitFor(() => {
+    if (isDone()) return true
+    const now = progress()
+    if (now !== last) [last, movedAt] = [now, Date.now()]
+    if (Date.now() - movedAt > STALLED_SECONDS * 1000) stop("upload_stalled", last)
+    return false
+  }, { step: "the uploaded picture or video", seconds: 3600 })
+}
+
 // ─── Fields ───────────────────────────────────────────────────────────────────
 
 const setValue = (field, value) => {

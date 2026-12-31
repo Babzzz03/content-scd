@@ -104,12 +104,13 @@ const addPictures = async (mediaUrls) => {
   }
   await attach(findInput, mediaUrls)
   // The picture gets a screen of its own first, with Next at the bottom
-  await waitFor(() => {
+  const progress = () => [...liDialog()?.querySelectorAll('progress, [role="progressbar"]') ?? []].map((p) => p.getAttribute("aria-valuenow") ?? p.getAttribute("value")).join()
+  await waitForUpload(() => {
     if (inBox(EDITOR) && inBox(PREVIEW)) return true
     const next = nextButton()
     if (next && !isOff(next) && !inBox(EDITOR)) next.click()
     return false
-  }, { step: "the uploaded picture", seconds: 60 })
+  }, progress)
 }
 
 const scheduleOnLinkedIn = async ({ parts: [{ text, mediaUrls }], at }) => {

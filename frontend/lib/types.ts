@@ -205,6 +205,8 @@ export interface ScheduledPost {
   status: PostStatus
   threadParts?: string[]
   mediaUrls?: string[]
+  /** Small pictures, once the files of a posted post were deleted */
+  previewUrls?: string[]
   /** The platform's own scheduler has it, or might have it */
   handover?: "held" | "unclear" | null
   createdAt: Date

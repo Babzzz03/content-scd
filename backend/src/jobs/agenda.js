@@ -457,6 +457,12 @@ const initAgenda = async () => {
     logger.info('Daily post counts reset')
   })
 
+  // ── Hourly: delete the files of posts that went out a week ago ────────────
+  agenda.define('clear-posted-media', { concurrency: 1 }, async () => {
+    const { clearPostedMedia } = require('../services/postMedia.service')
+    await clearPostedMedia()
+  })
+
   // ── Hourly: end paid plans that ran out ───────────────────────────────────
   agenda.define('expire-plans', { concurrency: 1 }, async () => {
     const { expirePlans } = require('../services/paystack.service')
@@ -507,6 +513,7 @@ const initAgenda = async () => {
     await agenda.every('30 seconds', 'whatsapp:drain-queue', {}, { skipImmediate: true })
     await agenda.every('1 hour', 'prepare-followups', {}, { skipImmediate: true })
     await agenda.every('1 hour', 'expire-plans', {}, { skipImmediate: true })
+    await agenda.every('1 hour', 'clear-posted-media', {}, { skipImmediate: true })
   })
 
   logger.info('Agenda job queue started')

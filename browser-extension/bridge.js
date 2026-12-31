@@ -11,7 +11,7 @@ window.addEventListener("message", (event) => {
     window.postMessage({ from: "postflow-extension", id, ...result }, location.origin)
 
   // Says what this version can do, so an older one is not asked for more
-  if (type === "PING") return answer({ ok: true, can: ["CONNECT", "SCHEDULE", "PUBLISH", "LEADS", "READ_POSTS", "READ_POST"] })
+  if (type === "PING") return answer({ ok: true, can: ["CONNECT", "SCHEDULE", "PUBLISH", "LEADS", "READ_POSTS", "READ_POST", "READ_VIDEO"] })
   if (!["CONNECT", "SCHEDULE", "LEADS_START", "LEADS_STOP", "READ_POSTS", "READ_POST"].includes(type)) return
 
   try {

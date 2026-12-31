@@ -26,6 +26,9 @@ export interface SeenPost {
   text: string
   photos: string[]
   gifs: string[]
+  /** Every video with its files, one for each size */
+  videos: { duration: number; files: { bitrate: number; url: string }[] }[]
+  /** One of its videos could not be found */
   hasVideo: boolean
 }
 
@@ -79,7 +82,7 @@ export type ExtensionState = "ready" | "outdated" | "missing"
 export const postReaderState = async (): Promise<ExtensionState> => {
   const { ok, can } = await ping()
   if (!ok) return "missing"
-  return can?.includes("READ_POST") ? "ready" : "outdated"
+  return can?.includes("READ_VIDEO") ? "ready" : "outdated"
 }
 
 const READ_PROBLEMS: Record<string, (label: string) => string> = {
@@ -148,21 +151,22 @@ export type HandoverResult =
   | { state: "failed"; problem: string }
 
 /** Longer than the extension works on one post, so it always answers first */
-const SCHEDULE_TIMEOUT = 200_000
+const SCHEDULE_TIMEOUT = 11 * 60_000
 
 const explain = (label: string, job: HandoverJob, reason = "", detail = "") => {
   const problems: Record<string, string> = {
     signed_out: `You are not signed in to ${label}. Sign in on the tab that opened, then try again.`,
     check_needed: `${label} wants you to confirm it is you. Do that on the tab that opened, then try again.`,
     wrong_account: `This browser is signed in to ${label} as @${detail}, and this post is for @${job.username}. Switch accounts on ${label}, then try again.`,
-    media: "The picture or video could not be added.",
+    media: "The picture or video could not be added. Check your internet, then try again.",
+    upload_stalled: `The picture or video stopped uploading to ${label}. Check your internet, then try again.`,
     text_refused: `${label} did not accept the text. It may be too long for your account.`,
     text_changed: `${label} did not take over the text correctly, so we stopped.`,
     date_refused: `${label} did not accept this date and time.`,
     date_unsure: `We could not be sure that ${label} understood the date, so we stopped.`,
     not_found: `We could not find ${detail} on ${label}. The page may have changed.`,
     not_loaded: `${label} did not open. Check your connection.`,
-    too_slow: `${label} took too long.`,
+    too_slow: `Uploading to ${label} took too long. Try again when your internet is faster, or use a smaller video.`,
     page_left: `The ${label} tab was closed or changed before we were done.`,
     busy: "Another post is being handed over right now. Wait until it is done.",
     extension_reloaded: "The extension was updated. Reload this page, then try again.",

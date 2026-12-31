@@ -20,8 +20,8 @@ const MINUTE = 60_000
 const DAY = 24 * 60 * MINUTE
 
 /**
- * minLead leaves room for the extension's own time limit, so a post never comes
- * due while it is still being filled in. maxLead stays inside what each one takes.
+ * minLead leaves the extension room to work. It stops by itself a minute before a
+ * post comes due. maxLead stays inside what each one takes.
  */
 const SCHEDULERS = {
   x: { minLead: 6 * MINUTE, maxLead: 500 * DAY },
@@ -38,7 +38,7 @@ const isOwnBrowserOnly = (platform) => OWN_BROWSER_ONLY.includes(platform)
 const MAX_THREAD = 25
 
 /** Longer than the extension ever works on one post */
-const IN_PROGRESS_MS = 5 * MINUTE
+const IN_PROGRESS_MS = 12 * MINUTE
 /** An edit that has just started wins from a handover */
 const EDIT_MS = MINUTE
 

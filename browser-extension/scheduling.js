@@ -14,8 +14,10 @@ const COMPOSERS = {
 }
 
 const LOAD_LIMIT = 45_000
-/** PostFlow's page and server both wait a little longer than this */
-const TIME_LIMIT = 180_000
+/** Enough for a video on slow internet. PostFlow's page and server both wait a little longer */
+const TIME_LIMIT = 10 * 60_000
+/** A post must never come due while it is still being filled in */
+const limitFor = (at) => (at ? Math.min(TIME_LIMIT, new Date(at) - Date.now() - 60_000) : TIME_LIMIT)
 
 /** One post at a time: { tabId, isPressed, isOver } */
 let run = null
@@ -67,7 +69,7 @@ const schedule = async (message, postflowTab) => {
   let timer
   try {
     current.tabId = (await chrome.tabs.create({ url: COMPOSERS[message.platform].url, active: true, openerTabId: postflowTab.id })).id
-    const timeUp = new Promise((resolve) => { timer = setTimeout(resolve, TIME_LIMIT, failed("too_slow")) })
+    const timeUp = new Promise((resolve) => { timer = setTimeout(resolve, limitFor(message.post.at), failed("too_slow")) })
     result = await Promise.race([fillIn(message.platform, message.post, current), timeUp])
   } catch (err) {
     // The tab was closed, or moved on to another page

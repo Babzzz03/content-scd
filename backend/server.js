@@ -4,7 +4,7 @@ const helmet = require('helmet')
 const cors = require('cors')
 const morgan = require('morgan')
 
-const { connect: connectDB } = require('./src/config/database')
+const { connect: connectDB, untilReachable } = require('./src/config/database')
 const logger = require('./src/utils/logger')
 const { ok, error: apiError } = require('./src/utils/apiResponse')
 const routes = require('./src/routes')
@@ -112,8 +112,9 @@ const PORT = parseInt(process.env.PORT || '5000', 10)
       // Any other instance would be resetting work that is still in progress
       // elsewhere, and a reset post gets published a second time.
       if (browserJobsEnabled()) {
-        await recoverStuckPosts()
-        await recoverStuckCampaigns()
+        // Nothing runs yet, so doing this again after a dropped connection is safe
+        await untilReachable(recoverStuckPosts)
+        await untilReachable(recoverStuckCampaigns)
       }
       await initAgenda()
     }

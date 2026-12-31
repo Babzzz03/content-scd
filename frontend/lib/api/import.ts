@@ -18,7 +18,7 @@ export interface XPost {
   hasHiddenMedia: boolean
   /** X only shares the start of its longer posts */
   isCut: boolean
-  /** A real video, which nobody can copy from the page */
+  /** X did not say where one of its videos is */
   hasVideo?: boolean
 }
 

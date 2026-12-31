@@ -40,6 +40,9 @@ export function EditPostDialog({ post, onClose, onSaved }: EditPostDialogProps) 
   const canEdit = CAN_EDIT.includes(post.status)
   const limit = PLATFORM_CONFIG[post.platform].charLimit
   const isChanged = parts.some((text, i) => text !== original[i])
+  // A week after posting only small previews are left
+  const isPreview = !post.mediaUrls?.length
+  const pictures = isPreview ? post.previewUrls ?? [] : post.mediaUrls!
   const tags = (post.hashtags ?? []).map((tag) => `#${tag.replace(/^#/, "")}`).join(" ")
 
   const handleSave = async () => {
@@ -69,10 +72,10 @@ export function EditPostDialog({ post, onClose, onSaved }: EditPostDialogProps) 
           </DialogDescription>
         </DialogHeader>
 
-        {Boolean(post.mediaUrls?.length) && (
+        {pictures.length > 0 && (
           <div className="flex gap-2 overflow-x-auto">
-            {post.mediaUrls!.map((url, i) =>
-              isVideo(url) ? (
+            {pictures.map((url, i) =>
+              !isPreview && isVideo(url) ? (
                 <video key={url} src={url} className="h-24 shrink-0 rounded-lg border" muted />
               ) : (
                 // eslint-disable-next-line @next/next/no-img-element
@@ -80,6 +83,9 @@ export function EditPostDialog({ post, onClose, onSaved }: EditPostDialogProps) 
               )
             )}
           </div>
+        )}
+        {pictures.length > 0 && isPreview && (
+          <p className="text-xs text-muted-foreground">Small previews. The full files are deleted 7 days after posting.</p>
         )}
 
         {parts.map((text, i) => {

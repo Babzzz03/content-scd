@@ -89,20 +89,27 @@ export function ImportFromX({ platform: initialPlatform, onClose }: ImportFromXP
     e.preventDefault()
     setPost(null)
     setAdded([])
-    run(() => load(link))
+    run(async () => {
+      const found = await load(link)
+      // X keeps pictures from us, and shows them in the user's own browser
+      if (found.hasHiddenMedia && (await postReaderState()) === "ready") await openOnX(found.url)
+    })
   }
 
   const load = async (url: string, seen?: SeenPost) => {
     const { data } = await importApi.fromX(url, seen)
     setLoaded(await loadMedia(data.post))
     setPost(data.post)
+    return data.post
   }
 
-  /** X shows the photos in the user's own browser, where they are signed in */
-  const handleOpenX = async (url: string) => {
+  const openOnX = async (url: string) => {
     setIsOpeningX(true)
-    await run(async () => load(url, await readXPost(url)))
-    setIsOpeningX(false)
+    try {
+      await load(url, await readXPost(url))
+    } finally {
+      setIsOpeningX(false)
+    }
   }
 
   const handleContinue = (current: XPost) => setImported({
@@ -183,11 +190,11 @@ export function ImportFromX({ platform: initialPlatform, onClose }: ImportFromXP
               <div className="flex flex-col gap-3">
                 {canOpenX && (
                   <div className="flex flex-col gap-1">
-                    <Button disabled={isBusy} onClick={() => handleOpenX(post.url)}>
+                    <Button disabled={isBusy} onClick={() => run(() => openOnX(post.url))}>
                       {isOpeningX && <Loader2 data-icon="inline-start" className="animate-spin" />}
-                      {isOpeningX ? "Opening the post on X" : "Get the pictures from X"}
+                      {isOpeningX ? "Getting the pictures from X" : "Try again to get the pictures"}
                     </Button>
-                    <p className="text-xs text-muted-foreground">Opens this post once in your browser and closes it again.</p>
+                    <p className="text-xs text-muted-foreground">The post opens for a moment in your browser and closes again.</p>
                   </div>
                 )}
                 <div className="flex flex-col gap-1">

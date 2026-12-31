@@ -1,9 +1,11 @@
 "use client"
 
-import { createContext, useContext, useState, useEffect, useCallback } from "react"
+import { createContext, useContext, useState, useEffect, useCallback, useRef } from "react"
 import { toast } from "sonner"
 import { postsApi, type ApiPost } from "@/lib/api/posts"
 import { getAccessToken } from "@/lib/api/client"
+import { canExtensionSchedule, scheduleWithExtension } from "@/lib/extension"
+import { PLATFORM_LABELS } from "@/components/ui/platform-icons"
 import type { ScheduledPost, Platform, PostType, ContentIdea } from "@/lib/types"
 
 interface NewPostPayload {
@@ -21,6 +23,8 @@ interface NewPostPayload {
   platformAccountId?: string
 }
 
+type HandoverPost = Pick<ApiPost, "_id" | "platform">
+
 interface PostsContextValue {
   scheduledPosts: ScheduledPost[]
   isLoading: boolean
@@ -31,6 +35,14 @@ interface PostsContextValue {
   updateScheduledPost: (id: string, updates: Partial<ScheduledPost>) => Promise<void>
   duplicatePost: (id: string) => Promise<ScheduledPost | null>
   publishNow: (id: string) => Promise<void>
+  /** Posts being put in the platform's own scheduler right now */
+  isHandingOver: boolean
+  /** Puts them there one by one. The user hears how each one went */
+  handOver: (posts: HandoverPost[]) => Promise<void>
+  /** The same, for the ones among these that need it, when this browser can */
+  handOverNew: (ids: string[]) => Promise<void>
+  /** Only after the user has removed the post from the platform, or found that it is not there */
+  setHandover: (id: string, state: "held" | "none") => Promise<void>
   refresh: () => Promise<void>
 }
 
@@ -41,8 +53,11 @@ function apiPostToScheduled(p: ApiPost): ScheduledPost {
     postType: p.postType as PostType,
     content: p.content,
     hashtags: p.hashtags,
+    threadParts: p.threadParts,
+    mediaUrls: p.mediaUrls,
     scheduledAt: p.scheduledAt ? new Date(p.scheduledAt) : new Date(),
     status: p.status as ScheduledPost["status"],
+    handover: p.handover,
     createdAt: new Date(p.createdAt),
   }
 }
@@ -52,6 +67,9 @@ const PostsContext = createContext<PostsContextValue | null>(null)
 export function PostsProvider({ children }: { children: React.ReactNode }) {
   const [scheduledPosts, setScheduledPosts] = useState<ScheduledPost[]>([])
   const [isLoading, setIsLoading] = useState(false)
+  const [isHandingOver, setIsHandingOver] = useState(false)
+  // State updates too late to stop a second run
+  const handingOver = useRef(false)
 
   const load = useCallback(async () => {
     if (!getAccessToken()) {
@@ -122,6 +140,77 @@ export function PostsProvider({ children }: { children: React.ReactNode }) {
     )
   }
 
+  // ─── The platform's own scheduler ───
+
+  /** A lost report leaves the post "unclear", and the user is asked about it later */
+  const reportHandover = async (id: string, state: "held" | "unclear" | "none") => {
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      try {
+        await postsApi.setHandover(id, state)
+        return
+      } catch {
+        await new Promise((resolve) => setTimeout(resolve, 1500 * attempt))
+      }
+    }
+  }
+
+  const handOver = async (posts: HandoverPost[]) => {
+    if (handingOver.current) return
+    handingOver.current = true
+    setIsHandingOver(true)
+    // What stops one post, such as being signed out, stops the next one too
+    const stopped = new Set<string>()
+    for (const { _id, platform } of posts) {
+      if (stopped.has(platform)) continue
+      const label = PLATFORM_LABELS[platform]
+      const id = toast.loading(`Giving your post to ${label}`, {
+        description: "A tab opens and fills itself in. Leave it alone until it closes.",
+        duration: Infinity,
+      })
+      try {
+        const { data: job } = await postsApi.startHandover(_id)
+        const result = await scheduleWithExtension(platform, label, job)
+        await reportHandover(_id, result.state === "failed" ? "none" : result.state)
+        if (result.state === "held") {
+          const time = new Date(job.at).toLocaleString("en-US", { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })
+          toast.success(`${label} will send this post by itself`, {
+            id, duration: 8000,
+            description: `${time}${result.account ? `, from ${platform === "x" ? "@" : ""}${result.account}` : ""}. Your computer can be off.`,
+          })
+          continue
+        }
+        stopped.add(platform)
+        if (result.state === "failed") {
+          toast.error(`${label} does not have the post yet`, { id, duration: 20_000, description: `${result.problem} It is still scheduled in PostFlow.` })
+        } else {
+          toast.warning(`Please check ${label}`, { id, duration: 20_000, description: "We could not see if the post was accepted. Answer the question on the Schedule page." })
+        }
+      } catch (err) {
+        stopped.add(platform)
+        toast.error("The post was not handed over", { id, duration: 12_000, description: err instanceof Error ? err.message : "Please try again." })
+      }
+    }
+    handingOver.current = false
+    setIsHandingOver(false)
+    await load()
+  }
+
+  const handOverNew = async (ids: string[]) => {
+    if (!ids.length || !(await canExtensionSchedule())) return
+    try {
+      const { data } = await postsApi.listHandovers()
+      await handOver(data.waiting.filter((p) => ids.includes(p._id)))
+    } catch {
+      // Nothing is lost: they are scheduled, and the Schedule page offers it again
+    }
+  }
+
+  const setHandover = async (id: string, state: "held" | "none") => {
+    await postsApi.setHandover(id, state)
+    const handover = state === "held" ? state : null
+    setScheduledPosts((prev) => prev.map((p) => (p.id === id ? { ...p, handover } : p)))
+  }
+
   // Says so itself when it fails, so no button can claim a post is gone while it
   // is still going out
   const removeScheduledPost = async (id: string) => {
@@ -148,6 +237,7 @@ export function PostsProvider({ children }: { children: React.ReactNode }) {
   const updateScheduledPost = async (id: string, updates: Partial<ScheduledPost>) => {
     const apiUpdates: Partial<ApiPost> = {}
     if (updates.content !== undefined) apiUpdates.content = updates.content
+    if (updates.threadParts !== undefined) apiUpdates.threadParts = updates.threadParts
     if (updates.hashtags !== undefined) apiUpdates.hashtags = updates.hashtags
     if (updates.scheduledAt !== undefined) apiUpdates.scheduledAt = updates.scheduledAt.toISOString()
     if (updates.status !== undefined) apiUpdates.status = updates.status as ApiPost["status"]
@@ -187,6 +277,10 @@ export function PostsProvider({ children }: { children: React.ReactNode }) {
       updateScheduledPost,
       duplicatePost,
       publishNow,
+      isHandingOver,
+      handOver,
+      handOverNew,
+      setHandover,
       refresh,
     }}>
       {children}

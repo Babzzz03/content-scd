@@ -4,6 +4,9 @@ Connects X, LinkedIn and Instagram to PostFlow in one click, with no copying and
 pasting. It is only needed for features that use a session cookie: posting to X,
 Instagram lead messages and comments on other people's posts.
 
+It also puts scheduled posts in the platform's own scheduler (X and LinkedIn), so
+the platform sends them by itself, even when the computer and our server are off.
+
 ## Install (developer mode)
 
 1. Open `chrome://extensions`
@@ -26,6 +29,20 @@ If version 1 is installed, press the reload arrow on its card instead.
 3. `background.js` reads the cookie and sends it with the code straight to
    `POST /api/platforms/link`, where it is encrypted
 4. The page hears whether it worked and the account name, never the cookie
+
+### Scheduling
+
+1. PostFlow asks its server for one post (`POST /api/posts/:id/handover`). From
+   then on the post counts as "unclear", and nothing else can send it
+2. `scheduling.js` opens the platform in a tab and runs `schedulers/page.js`
+   (shared helpers) with `schedulers/x.js` or `schedulers/linkedin.js` (the steps)
+3. The last button is only pressed when its label changed after choosing a time.
+   Without a time, that same button posts at once
+4. The answer is `held`, `failed` or `unclear`. After `unclear` the customer is
+   asked to look, because guessing could post something twice
+
+When X or LinkedIn changes its page, a run stops with the name of the step it
+could not find. The selectors to update are in `schedulers/`.
 
 A cookie is only ever read after Connect is pressed on PostFlow's own site, and
 only ever sent to the address in `config.js`. The popup checks whether a cookie

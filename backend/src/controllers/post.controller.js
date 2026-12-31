@@ -3,6 +3,7 @@ const { DAILY_LIMIT, leftToday } = require('../services/outreachComments.service
 const Post = require('../models/Post')
 const { publishPost } = require('../services/posting.service')
 const { takeBack } = require('../services/social.service')
+const handover = require('../services/handover.service')
 const { ok, created, notFound, badRequest, forbidden } = require('../utils/apiResponse')
 const { hasFeature } = require('../middleware/plan.middleware')
 const PlatformAccount = require('../models/PlatformAccount')
@@ -43,6 +44,8 @@ const clearFailure = (post) => {
   post.queuedFor = null
   post.externalPostId = null
   post.claimedAt = null
+  post.handover = null
+  post.handoverAt = null
 }
 
 const NO_SCHEDULING = 'Your plan does not include scheduling or publishing. Upgrade to send posts, or save this as a draft.'
@@ -155,6 +158,9 @@ const updatePost = async (req, res) => {
   if (req.body.status !== undefined && !USER_STATUSES.includes(req.body.status)) {
     return badRequest(res, 'Invalid status')
   }
+  if (req.body.content !== undefined && !String(req.body.content ?? '').trim()) {
+    return badRequest(res, 'Post content is required')
+  }
 
   const wasScheduled = post.status === 'scheduled'
   const allowed = ['content', 'hashtags', 'scheduledAt', 'status', 'postType', 'threadParts', 'platformAccountId']
@@ -223,6 +229,15 @@ const publishNow = async (req, res) => {
   ok(res, { message: 'Publishing queued' }, 'Publishing in progress')
 }
 
+// ── The platform's own scheduler (filled in by the browser extension) ─────────
+
+const listHandovers = async (req, res) => ok(res, await handover.listHandovers(req.user._id))
+
+const startHandover = async (req, res) => ok(res, await handover.startHandover(req.user._id, req.params.id))
+
+const setHandover = async (req, res) =>
+  ok(res, { post: await handover.setHandover(req.user._id, req.params.id, req.body.state) })
+
 // ── Engage (reply to top posts on a topic via Playwright) ─────────────────────
 
 const engageNow = async (req, res) => {
@@ -284,4 +299,4 @@ const getStats = async (req, res) => {
   ok(res, { scheduled, drafts, published, failed, total: scheduled + drafts + published + failed })
 }
 
-module.exports = { listPosts, createPost, getPost, updatePost, deletePost, publishNow, engageNow, getStats }
+module.exports = { listPosts, createPost, getPost, updatePost, deletePost, publishNow, listHandovers, startHandover, setHandover, engageNow, getStats }

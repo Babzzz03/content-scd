@@ -194,7 +194,7 @@ export function PostWizard({ platform, open, onClose, prefill }: PostWizardProps
   const crossPosts = useCrossPosts()
   const [showDatePicker, setShowDatePicker] = useState(false)
   const [aiError, setAiError] = useState<string | null>(null)
-  const { addScheduledPost, publishNow } = usePostsContext()
+  const { addScheduledPost, publishNow, handOverNew } = usePostsContext()
   const { activeProvider } = useAIProvider()
   const { getAccount } = useAccounts()
   const flyerCanvasRefs = useRef<(FlyerCanvasHandle | null)[]>([])
@@ -436,6 +436,7 @@ export function PostWizard({ platform, open, onClose, prefill }: PostWizardProps
     setShowDatePicker(false)
 
     const done: Platform[] = []
+    const scheduledIds: string[] = []
     const problems: string[] = []
     let failures = 0
     try {
@@ -454,6 +455,7 @@ export function PostWizard({ platform, open, onClose, prefill }: PostWizardProps
           })
           // Saved from here on, so a retry must not create it again
           done.push(platform)
+          if (action === "schedule") scheduledIds.push(post.id)
           if (action === "publish") {
             await publishNow(post.id).catch(() => {
               problems.push(`${PLATFORM_LABELS[platform]} was saved but did not start. Use Reschedule on the Schedule page to send it.`)
@@ -493,6 +495,9 @@ export function PostWizard({ platform, open, onClose, prefill }: PostWizardProps
     } else {
       toast.success(several ? `Saved as drafts${several}` : "Saved as draft")
     }
+
+    // Goes on after this window has closed, and says itself how it went
+    void handOverNew(scheduledIds)
 
     if (done.length && state.selectedFlyer) rememberStyle(state.selectedFlyer)
     if (failures) setFinished((prev) => [...prev, ...done])

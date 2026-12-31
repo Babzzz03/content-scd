@@ -273,7 +273,7 @@ const publishDirect = async (postId) => {
   if (queued) return
 
   const post = await Post.findOneAndUpdate(
-    { _id: postId, status: { $in: ['scheduled', 'draft'] }, publishKey: null },
+    { _id: postId, status: { $in: ['scheduled', 'draft'] }, publishKey: null, handover: null },
     {
       $set: {
         status: 'publishing', publishKey: crypto.randomUUID(), claimedAt: new Date(),
@@ -341,7 +341,7 @@ const queuePost = async (post, now) => {
   const isRetry = Boolean(post.publishKey)
   // Taken only if it is still as we read it. An edit in between wins
   const claimed = await Post.findOneAndUpdate(
-    { _id: post._id, status: 'scheduled', publishKey: post.publishKey, claimedAt: post.claimedAt, scheduledAt: post.scheduledAt },
+    { _id: post._id, status: 'scheduled', handover: null, publishKey: post.publishKey, claimedAt: post.claimedAt, scheduledAt: post.scheduledAt },
     { $set: { claimedAt: new Date(now), ...(!isRetry && { publishKey: crypto.randomUUID(), queuedFor: post.scheduledAt }) } },
     { new: true }
   )
@@ -376,6 +376,7 @@ const queuePosts = async (now = Date.now()) => {
     status: 'scheduled',
     platformAccountId: { $in: accounts },
     externalPostId: null,
+    handover: null,
     scheduledAt: { $gt: new Date(now + QUEUE_LEAD_MS) },
     $or: [
       { claimedAt: null },
@@ -398,6 +399,11 @@ const takeBack = async (post) => {
   )
   const tooLate = () => fail('This post is going out right now, so it can no longer be changed here.', 409)
   if (!current) throw tooLate()
+  if (current.handover) {
+    // Only the customer can take it out of the platform's own scheduler
+    const label = PLATFORM_LABELS[current.platform]
+    throw fail(`${label} may already be holding this post. Open it on the Schedule page, so it can be removed from ${label} first.`, 409)
+  }
 
   if (current.publishKey) {
     if (current.queuedFor - Date.now() < LOCKED_MS) throw tooLate()
@@ -494,6 +500,6 @@ const answerComment = async (user, { postId, commentId, text }) => {
 
 module.exports = {
   directPlatforms, hasRoomFor, noRoomMessage, connect, syncAccounts, disconnect,
-  publishDirect, checkDirectPosts, publishJobFor, queuePosts, takeBack,
+  publishDirect, checkDirectPosts, publishJobFor, queuePosts, takeBack, textOf,
   waitingComments, findComment, answerComment,
 }

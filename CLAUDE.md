@@ -9,7 +9,7 @@ Google Maps.
 ```
 frontend/            Next.js 16 (App Router), React 19, Tailwind v4, shadcn/ui
 backend/             Express + MongoDB (Atlas), Agenda jobs, Playwright automation
-browser-extension/   Chrome MV3 helper that reads session cookies
+browser-extension/   Chrome MV3 helper: connects accounts, fills in X and LinkedIn schedulers
 docs/                INSTAGRAM_LEADGEN.md, the lead system architecture guide
 ```
 

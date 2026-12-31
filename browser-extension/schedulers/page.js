@@ -1,0 +1,122 @@
+// Runs inside the platform's own page. Helpers for filling in its composer.
+// Loaded together with one of x.js or linkedin.js, which describe the steps.
+
+/** Stops the run. The reason decides what the customer is told */
+const stop = (reason, detail = "") => {
+  throw Object.assign(new Error(detail || reason), { reason, detail })
+}
+
+const isVisible = (el) => el.getClientRects().length > 0
+const all = (selector, root = document) => [...root.querySelectorAll(selector)].filter(isVisible)
+const first = (selector, root) => all(selector, root)[0]
+const isOff = (button) => button.disabled || button.getAttribute("aria-disabled") === "true"
+const labelOf = (button) => button.innerText.trim() || button.getAttribute("aria-label") || ""
+
+/**
+ * These pages build themselves in stages, so a fixed wait is always wrong on
+ * somebody's connection. Ask until it is there.
+ */
+const waitFor = async (find, { step, seconds = 20 }) => {
+  const end = Date.now() + seconds * 1000
+  for (;;) {
+    const found = find()
+    if (found) return found
+    if (Date.now() > end) stop("not_found", step)
+    await new Promise((resolve) => setTimeout(resolve, 150))
+  }
+}
+
+// ─── Text ─────────────────────────────────────────────────────────────────────
+
+/** Editors split lines and draw emoji as pictures, so only the words are compared */
+const wordsOf = (text) => text.normalize("NFC").replace(/[\s\u200b-\u200d\ufe0f\ufeff]|\p{Extended_Pictographic}|\p{Emoji_Modifier}|\p{Regional_Indicator}/gu, "")
+
+const WRITERS = {
+  paste: (editor, text) => {
+    const clipboardData = new DataTransfer()
+    clipboardData.setData("text/plain", text)
+    editor.dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }))
+  },
+  type: (_editor, text) => document.execCommand("insertText", false, text),
+}
+
+/** The editor is asked for again each time, because these pages replace it while loading */
+const writeText = async (findEditor, text, writers) => {
+  const isDone = () => wordsOf(findEditor()?.innerText ?? "") === wordsOf(text)
+  for (const writer of writers) {
+    const editor = await waitFor(findEditor, { step: "the text box" })
+    editor.focus()
+    if (wordsOf(editor.innerText)) {
+      document.execCommand("selectAll")
+      document.execCommand("delete")
+    }
+    WRITERS[writer](editor, text)
+    const isRight = await waitFor(isDone, { seconds: 4 }).catch(() => false)
+    if (isRight) return
+  }
+  stop("text_changed")
+}
+
+// ─── Pictures and videos ──────────────────────────────────────────────────────
+
+const attach = async (findInput, urls) => {
+  const files = await Promise.all(urls.map(async (url, i) => {
+    const res = await fetch(url).catch(() => null)
+    if (!res?.ok) stop("media")
+    const blob = await res.blob()
+    return new File([blob], `postflow-${i + 1}.${blob.type.split("/")[1] || "jpg"}`, { type: blob.type })
+  }))
+  const input = await waitFor(findInput, { step: "the picture button" })
+  if (files.length > 1 && !input.multiple) stop("media")
+  const transfer = new DataTransfer()
+  for (const file of files) transfer.items.add(file)
+  input.files = transfer.files
+  input.dispatchEvent(new Event("change", { bubbles: true }))
+}
+
+// ─── Fields ───────────────────────────────────────────────────────────────────
+
+const setValue = (field, value) => {
+  field.focus()
+  field.value = value
+  field.dispatchEvent(new Event("input", { bubbles: true }))
+  field.dispatchEvent(new Event("change", { bubbles: true }))
+  field.blur()
+}
+
+const pad = (n) => String(n).padStart(2, "0")
+
+/** For the browser's own date and time boxes, which always use this form */
+const isoDate = (at) => `${at.getFullYear()}-${pad(at.getMonth() + 1)}-${pad(at.getDate())}`
+const isoTime = (at) => `${pad(at.getHours())}:${pad(at.getMinutes())}`
+
+// ─── The last press ───────────────────────────────────────────────────────────
+
+/**
+ * Presses the final button, but only when its label is no longer the one it had
+ * before a time was chosen. The same button posts at once when no time is set,
+ * and that is the one mistake that cannot be undone.
+ */
+const pressFinal = async (findButton, labelBefore, isDone) => {
+  const button = await waitFor(() => {
+    const found = findButton()
+    return found && !isOff(found) && labelOf(found) !== labelBefore && found
+  }, { step: "the Schedule button" })
+
+  // From here on a closed tab may mean the post was taken, so the extension
+  // hears it first. It also says no when it has already given up on this run
+  const { go } = await chrome.runtime.sendMessage({ type: "PRESSING" })
+  if (!go) stop("gave_up")
+  button.click()
+  const isClosed = await waitFor(isDone, { seconds: 40 }).catch(() => false)
+  return { state: isClosed ? "held" : "unclear" }
+}
+
+/** Called by the extension. Never throws, so a reason always comes back */
+const runSchedule = async (steps, post) => {
+  try {
+    return await steps({ ...post, at: new Date(post.at) })
+  } catch (err) {
+    return { state: "failed", reason: err.reason ?? "page_error", detail: err.detail ?? err.message }
+  }
+}

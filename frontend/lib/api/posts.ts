@@ -1,4 +1,5 @@
 import { get, post, patch, del, postForm } from './client'
+import type { HandoverJob } from '@/lib/extension'
 
 export interface ApiPost {
   _id: string
@@ -6,6 +7,7 @@ export interface ApiPost {
   content: string
   hashtags: string[]
   mediaUrls: string[]
+  threadParts?: string[]
   postType: string
   status: 'draft' | 'scheduled' | 'publishing' | 'published' | 'failed'
   scheduledAt?: string
@@ -14,6 +16,8 @@ export interface ApiPost {
   automationError?: string | null
   /** Set once "Post" was pressed, so a failed post may be live after all */
   submittedAt?: string | null
+  /** The platform's own scheduler has it, or might have it */
+  handover?: 'held' | 'unclear' | null
   engagement: { likes: number; comments: number; shares: number; reach: number }
   createdAt: string
 }
@@ -35,6 +39,15 @@ export const postsApi = {
   delete: (id: string) => del(`/posts/${id}`),
 
   publishNow: (id: string) => post(`/posts/${id}/publish`),
+
+  /** Posts the browser extension can hand over, and posts the user has to look up */
+  listHandovers: () => get<{ data: { waiting: ApiPost[]; unclear: ApiPost[] } }>('/posts/handovers'),
+
+  /** Gives out what to schedule. From here on the post counts as unclear */
+  startHandover: (id: string) => post<{ data: HandoverJob }>(`/posts/${id}/handover`),
+
+  setHandover: (id: string, state: 'held' | 'unclear' | 'none') =>
+    patch<{ data: { post: ApiPost } }>(`/posts/${id}/handover`, { state }),
 
   engage: (params: {
     platform: string

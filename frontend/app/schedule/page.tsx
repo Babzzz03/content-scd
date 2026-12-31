@@ -16,7 +16,7 @@ import {
   Sparkles,
   Loader2,
 } from "lucide-react"
-import { XIcon, LinkedInIcon, InstagramIcon } from "@/components/ui/platform-icons"
+import { PLATFORM_LABELS, XIcon, LinkedInIcon, InstagramIcon } from "@/components/ui/platform-icons"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import {
@@ -34,7 +34,10 @@ import {
 } from "@/components/ui/dropdown-menu"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { FailedPosts } from "@/components/dashboard/failed-posts"
-import { PostWizard, type PostWizardPrefill } from "@/components/post-wizard/post-wizard"
+import { EditPostDialog } from "@/components/schedule/edit-post-dialog"
+import { HandoverNotice } from "@/components/schedule/handover-notice"
+import { HeldPostDialog } from "@/components/schedule/held-post-dialog"
+import { PostWizard } from "@/components/post-wizard/post-wizard"
 import { ScheduleDatePicker } from "@/components/post-wizard/schedule-date-picker"
 import { generateVideoPrompt } from "@/lib/ai-mock"
 import type { Platform, ScheduledPost } from "@/lib/types"
@@ -99,6 +102,7 @@ function ScheduledPostCard({
   const PIcon = PLATFORM_ICONS[post.platform]
 
   const isIdea = post.source === "content-idea"
+  const isOut = post.status === "published" || post.status === "publishing"
 
   if (compact) {
     return (
@@ -225,6 +229,11 @@ function ScheduledPostCard({
           <Badge variant="outline" className="text-[10px] py-0 h-4 px-1.5">
             {post.postType}
           </Badge>
+          {post.status === "scheduled" && post.handover === "held" && (
+            <Badge variant="secondary" className="text-[10px] py-0 h-4 px-1.5">
+              Waiting on {PLATFORM_LABELS[post.platform]}
+            </Badge>
+          )}
         </div>
       </div>
 
@@ -241,12 +250,14 @@ function ScheduledPostCard({
         </DropdownMenuTrigger>
         {/* A choice in the menu is not also a click on the card, which opens the editor */}
         <DropdownMenuContent align="end" onClick={(e) => e.stopPropagation()}>
-          <DropdownMenuItem onClick={() => onEdit(post)}>
-            Edit post
-          </DropdownMenuItem>
-          <DropdownMenuItem onClick={() => onReschedule(post)}>
-            Reschedule
-          </DropdownMenuItem>
+          {isOut ? (
+            <DropdownMenuItem onClick={() => onEdit(post)}>View post</DropdownMenuItem>
+          ) : (
+            <>
+              <DropdownMenuItem onClick={() => onEdit(post)}>Edit post</DropdownMenuItem>
+              <DropdownMenuItem onClick={() => onReschedule(post)}>Reschedule</DropdownMenuItem>
+            </>
+          )}
           <DropdownMenuItem onClick={() => onDuplicate(post.id)}>
             <Copy className="size-3.5 mr-2" />
             Duplicate
@@ -270,7 +281,7 @@ const VALID_PLATFORMS: Platform[] = ["x", "linkedin", "instagram"]
 
 function ScheduleContent() {
   const searchParams = useSearchParams()
-  const { scheduledPosts, removeScheduledPost, reschedulePost, duplicatePost, updateScheduledPost } =
+  const { scheduledPosts, removeScheduledPost, reschedulePost, duplicatePost, updateScheduledPost, handOverNew } =
     usePostsContext()
 
   const platformParam = searchParams.get("platform") as Platform | null
@@ -285,10 +296,12 @@ function ScheduleContent() {
 
   // Edit state
   const [editPost, setEditPost] = useState<ScheduledPost | null>(null)
-  const [editWizardKey, setEditWizardKey] = useState(0)
 
   // Reschedule state
   const [rescheduleTarget, setRescheduleTarget] = useState<ScheduledPost | null>(null)
+
+  // A post the platform is holding, and what the user wanted to do with it
+  const [held, setHeld] = useState<{ post: ScheduledPost; action: "delete" | "reschedule" | "edit" } | null>(null)
 
   // View idea state
   const [viewIdea, setViewIdea] = useState<ScheduledPost | null>(null)
@@ -305,19 +318,10 @@ function ScheduleContent() {
   const daysInMonth = getDaysInMonth(viewYear, viewMonth)
   const firstDay = getFirstDayOfMonth(viewYear, viewMonth)
 
-  const prevMonth = () => {
-    setViewMonth((m) => {
-      if (m === 0) { setViewYear((y) => y - 1); return 11 }
-      return m - 1
-    })
-    setSelectedDate(null)
-  }
-
-  const nextMonth = () => {
-    setViewMonth((m) => {
-      if (m === 11) { setViewYear((y) => y + 1); return 0 }
-      return m + 1
-    })
+  const moveMonth = (by: 1 | -1) => {
+    const target = new Date(viewYear, viewMonth + by, 1)
+    setViewMonth(target.getMonth())
+    setViewYear(target.getFullYear())
     setSelectedDate(null)
   }
 
@@ -349,9 +353,11 @@ function ScheduleContent() {
 
   // ── Handlers ────────────────────────────────────────────────────────────────
 
+  const isHeld = (post: ScheduledPost) => post.status === "scheduled" && Boolean(post.handover)
+
   const handleEdit = (post: ScheduledPost) => {
-    setEditPost(post)
-    setEditWizardKey((k) => k + 1)
+    if (isHeld(post)) setHeld({ post, action: "edit" })
+    else setEditPost(post)
   }
 
   const handleViewIdea = (post: ScheduledPost) => {
@@ -376,7 +382,14 @@ function ScheduleContent() {
   }
 
   const handleReschedule = (post: ScheduledPost) => {
-    setRescheduleTarget(post)
+    if (isHeld(post)) setHeld({ post, action: "reschedule" })
+    else setRescheduleTarget(post)
+  }
+
+  const handleDelete = (id: string) => {
+    const post = scheduledPosts.find((p) => p.id === id)
+    if (post && isHeld(post)) setHeld({ post, action: "delete" })
+    else void removeScheduledPost(id)
   }
 
   const handleRescheduleConfirm = async (newDate: Date) => {
@@ -397,6 +410,7 @@ function ScheduleContent() {
       }),
     })
     setRescheduleTarget(null)
+    void handOverNew([rescheduleTarget.id])
   }
 
   const handleDuplicate = async (id: string) => {
@@ -414,20 +428,8 @@ function ScheduleContent() {
     }
   }
 
-  // Build prefill from an existing post for the edit wizard
-  const editPrefill: PostWizardPrefill | undefined = editPost
-    ? {
-        platform: editPost.platform,
-        postType: editPost.postType,
-        topic: editPost.content.slice(0, 60),
-        tone: "professional",
-        caption: editPost.content,
-        hashtags: editPost.hashtags ?? [],
-      }
-    : undefined
-
   const cardProps = {
-    onDelete: removeScheduledPost,
+    onDelete: handleDelete,
     onEdit: handleEdit,
     onReschedule: handleReschedule,
     onDuplicate: handleDuplicate,
@@ -478,8 +480,9 @@ function ScheduleContent() {
         </DropdownMenu>
       </div>
 
-      <div className="px-4 pt-4 sm:px-6 sm:pt-6 empty:hidden">
+      <div className="flex flex-col gap-3 px-4 pt-4 empty:hidden sm:px-6 sm:pt-6">
         <FailedPosts />
+        <HandoverNotice />
       </div>
 
       <div className="p-4 sm:p-6 flex flex-col gap-4 sm:gap-6 lg:flex-row">
@@ -487,13 +490,13 @@ function ScheduleContent() {
         <div className="flex-1">
           <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between mb-4">
             <div className="flex items-center gap-2">
-              <Button variant="outline" size="icon" className="size-8" onClick={prevMonth}>
+              <Button variant="outline" size="icon" className="size-8" onClick={() => moveMonth(-1)}>
                 <ChevronLeft className="size-4" />
               </Button>
               <h2 className="text-base font-semibold min-w-28 text-center">
                 {MONTH_NAMES[viewMonth]} {viewYear}
               </h2>
-              <Button variant="outline" size="icon" className="size-8" onClick={nextMonth}>
+              <Button variant="outline" size="icon" className="size-8" onClick={() => moveMonth(1)}>
                 <ChevronRight className="size-4" />
               </Button>
             </div>
@@ -674,14 +677,12 @@ function ScheduleContent() {
         </div>
       </div>
 
-      {/* Edit wizard — key forces remount on each new edit target */}
       {editPost && (
-        <PostWizard
-          key={editWizardKey}
-          platform={editPost.platform}
-          open
-          prefill={editPrefill}
+        <EditPostDialog
+          key={editPost.id}
+          post={editPost}
           onClose={() => setEditPost(null)}
+          onSaved={(post) => void handOverNew([post.id])}
         />
       )}
 
@@ -691,6 +692,17 @@ function ScheduleContent() {
         platform={newWizardPlatform}
         open={newWizardOpen}
         onClose={() => setNewWizardOpen(false)}
+      />
+
+      <HeldPostDialog
+        post={held?.post ?? null}
+        action={held?.action ?? "delete"}
+        onClose={() => setHeld(null)}
+        onRemoved={(post) => {
+          if (held?.action === "delete") void removeScheduledPost(post.id)
+          else if (held?.action === "edit") setEditPost(post)
+          else setRescheduleTarget(post)
+        }}
       />
 
       {/* Reschedule date picker */}

@@ -44,6 +44,10 @@ const postSchema = new mongoose.Schema(
     queuedFor: { type: Date, default: null },
     claimedAt: { type: Date, default: null },
     externalPostId: { type: String, default: null },
+    // Waiting in the platform's own scheduler, put there by the browser
+    // extension. While this is set we never send it, see handover.service.js
+    handover: { type: String, enum: [null, 'held', 'unclear'], default: null },
+    handoverAt: { type: Date, default: null },
     postUrl: { type: String, default: null },
     platformPostId: { type: String, default: null },  // ID returned by the platform
 

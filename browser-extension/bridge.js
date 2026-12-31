@@ -4,17 +4,18 @@
 
 window.addEventListener("message", (event) => {
   if (event.source !== window || event.origin !== location.origin) return
-  const { from, id, type, platform, code, username } = event.data || {}
+  const { from, id, type, ...request } = event.data || {}
   if (from !== "postflow-page" || !id) return
 
   const answer = (result) =>
     window.postMessage({ from: "postflow-extension", id, ...result }, location.origin)
 
-  if (type === "PING") return answer({ ok: true })
-  if (type !== "CONNECT") return
+  // Says what this version can do, so an older one is not asked for more
+  if (type === "PING") return answer({ ok: true, can: ["CONNECT", "SCHEDULE"] })
+  if (type !== "CONNECT" && type !== "SCHEDULE") return
 
   try {
-    chrome.runtime.sendMessage({ type, platform, code, username }, (result) => {
+    chrome.runtime.sendMessage({ ...request, type }, (result) => {
       answer(chrome.runtime.lastError || !result ? { ok: false, reason: "extension_error" } : result)
     })
   } catch {

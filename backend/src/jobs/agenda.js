@@ -145,13 +145,16 @@ const initAgenda = async () => {
   agenda.define('check-scheduled-posts', { concurrency: 1 }, async () => {
     const { publishJobFor } = require('../services/social.service')
     const Post = require('../models/Post')
+    const { settleHandovers } = require('../services/handover.service')
     const { SCHEDULER_BATCH_SIZE } = require('../config/constants')
+    await settleHandovers()
     // A post waiting its turn, or waiting out a retry delay, is still
     // "scheduled". Queueing it again would publish early or skip the backoff.
     const queued = (await pendingJobs('publish-post', 'publish-direct')).map((job) => job.attrs.data.postId)
     const duePosts = await Post.find({
       _id: { $nin: queued },
       status: 'scheduled',
+      handover: null,
       scheduledAt: { $lte: new Date() },
     })
       .sort({ scheduledAt: 1 })

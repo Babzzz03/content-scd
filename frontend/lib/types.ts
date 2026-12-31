@@ -200,6 +200,10 @@ export interface ScheduledPost {
   hashtags?: string[]
   scheduledAt: Date
   status: PostStatus
+  threadParts?: string[]
+  mediaUrls?: string[]
+  /** The platform's own scheduler has it, or might have it */
+  handover?: "held" | "unclear" | null
   createdAt: Date
   source?: "post" | "content-idea"
   ideaData?: ContentIdea

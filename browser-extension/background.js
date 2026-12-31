@@ -1,6 +1,8 @@
-// Reads one session cookie, when the user presses Connect in PostFlow, and sends
-// it straight to PostFlow's server. The page that asked only hears how it went.
-importScripts("config.js", "platforms.js")
+// Two jobs, both only when PostFlow's own page asks:
+//   CONNECT   reads one session cookie and sends it straight to PostFlow's
+//             server. The page only hears how it went
+//   SCHEDULE  fills in the platform's own scheduler, see scheduling.js
+importScripts("config.js", "platforms.js", "scheduling.js")
 
 const isPostFlow = (sender) => {
   try {
@@ -51,7 +53,11 @@ const connect = async ({ platform, code, username }) => {
 }
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
-  if (message?.type !== "CONNECT" || !isPostFlow(sender)) return
-  connect(message).then(sendResponse)
+  // From our own script in the composer
+  if (message?.type === "PRESSING" && sender.id === chrome.runtime.id) return sendResponse(allowPress(sender))
+  if (!isPostFlow(sender)) return
+  if (message?.type === "CONNECT") connect(message).then(sendResponse)
+  else if (message?.type === "SCHEDULE") schedule(message, sender.tab).then(sendResponse)
+  else return
   return true // the answer comes later
 })

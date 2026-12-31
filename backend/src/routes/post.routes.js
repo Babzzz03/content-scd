@@ -10,6 +10,7 @@ router.use(authenticate)
 
 router.get('/',              w(ctrl.listPosts))
 router.get('/stats',         w(ctrl.getStats))
+router.get('/handovers',     w(ctrl.listHandovers))
 router.get('/:id',           w(ctrl.getPost))
 
 router.post(
@@ -23,6 +24,8 @@ router.patch('/:id',         w(ctrl.updatePost))
 router.delete('/:id',        w(ctrl.deletePost))
 // Any plan that can schedule can also publish. "automation" is for comments.
 router.post('/:id/publish',  requireFeature('scheduling'), w(ctrl.publishNow))
+router.post('/:id/handover', requireFeature('scheduling'), w(ctrl.startHandover))
+router.patch('/:id/handover', w(ctrl.setHandover))
 router.post('/engage',       requireFeature('automation'), w(ctrl.engageNow))
 
 module.exports = router

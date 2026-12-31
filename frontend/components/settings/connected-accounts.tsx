@@ -222,16 +222,20 @@ function AccountCard({ account, onDisconnect, onVerify, onConnect }: AccountCard
           <div className="p-5"><CookieConnect account={account} label={meta.label} /></div>
         </>
       )}
-      {/* Only Instagram still has features that signing in does not cover */}
-      {onConnect && account.platform === "instagram" && (
+      {/* Instagram has features that signing in does not cover. LinkedIn has a
+          scheduler of its own, for who would rather not sign in through us */}
+      {onConnect && (account.platform === "instagram" || !account.isDirect || hasCookie) && (
         <>
           <Separator />
           <Accordion type="single" collapsible className="px-5 py-1">
             <AccordionItem value="cookie">
               <AccordionTrigger className="text-xs text-muted-foreground">
-                Extra: automatic comments and lead messages{hasCookie && " (on)"}
+                {account.platform === "instagram"
+                  ? "Extra: automatic comments and lead messages"
+                  : "Or use LinkedIn's own scheduler with the extension"}
+                {hasCookie && " (on)"}
               </AccordionTrigger>
-              <AccordionContent><CookieConnect account={account} label={meta.label} canRemove /></AccordionContent>
+              <AccordionContent><CookieConnect account={account} label={meta.label} canRemove={account.isDirect || account.platform === "instagram"} /></AccordionContent>
             </AccordionItem>
           </Accordion>
         </>

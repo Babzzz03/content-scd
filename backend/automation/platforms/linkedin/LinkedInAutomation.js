@@ -31,6 +31,8 @@ class LinkedInAutomation extends BasePlatform {
   }
 
   async publish(payload) {
+    // Without this, a reply meant for someone else would go out as a post on the user's own page
+    if (['engage', 'reply'].includes(payload.postType)) throw new Error('LinkedIn: replying to other posts is not supported')
     return createPost(this.page, this.human, payload)
   }
 }

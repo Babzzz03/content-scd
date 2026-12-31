@@ -7,6 +7,8 @@ const AutomationHub = require('../../automation')
 const accountHealth = require('../services/accountHealth.service')
 const logger = require('../utils/logger')
 
+const PLATFORM_LABELS = { x: 'X', linkedin: 'LinkedIn', instagram: 'Instagram' }
+
 // ── List connected accounts ───────────────────────────────────────────────────
 
 /** What the browser may know: that a cookie or connection exists, never its value. */
@@ -160,7 +162,7 @@ const verifyCookie = async (req, res) => {
     if (err.code === 'CHECKPOINT' || /confirm that it'?s you|checkpoint/i.test(err.message)) {
       await accountHealth.recordFailure(account, err)
       return ok(res, { valid: false, health: 'checkpointed' },
-        'Instagram is asking this account to verify its identity. Complete it in a browser, then verify again.')
+        `${PLATFORM_LABELS[account.platform]} is asking this account to verify its identity. Complete it in a browser, then verify again.`)
     }
 
     ok(res, { valid: false, health: account.health }, `Verification failed: ${err.message}`)

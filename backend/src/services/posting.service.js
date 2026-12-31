@@ -18,6 +18,7 @@ const { pipeline } = require('stream/promises')
 const Post            = require('../models/Post')
 const PlatformAccount = require('../models/PlatformAccount')
 const { decryptObject } = require('./encryption.service')
+const { recordFailure } = require('./accountHealth.service')
 const AutomationHub   = require('../../automation')
 const logger          = require('../utils/logger')
 const { AUTOMATION }  = require('../config/constants')
@@ -129,6 +130,18 @@ const publishPost = async (postId, options) => {
     return markFailed(post, `Your ${PLATFORM_LABELS[post.platform]} account is not connected. Connect it in Settings, then try again.`)
   }
 
+  // A checkpoint stops everything, posts included, until the owner clears it
+  if (account.health === 'checkpointed') return markFailed(post, explainFailure(new Error('checkpoint'), post.platform))
+  // After X limits an account, posting carries on only once the pause is over
+  if (post.platform === 'x' && account.health === 'rate_limited' && account.cooldownUntil > new Date()) {
+    post.status = 'scheduled'
+    post.scheduledAt = account.cooldownUntil
+    post.automationAttempts -= 1
+    await post.save()
+    logger.info('publishPost: the account is cooling down, post moved', { postId, until: account.cooldownUntil })
+    return
+  }
+
   let cookie
   try {
     cookie = decryptObject(account.encryptedCredentials)
@@ -178,11 +191,13 @@ const publishPost = async (postId, options) => {
   } catch (err) {
     logger.error('Automation failed', { postId, submitted: Boolean(post.submittedAt), err: err.message })
     account.lastError = err.message
-    await account.save().catch((e) => logger.warn('Could not save the account error', { postId, err: e.message }))
+    const isCheckpoint = err.code === 'CHECKPOINT'
+    await (isCheckpoint ? recordFailure(account, err) : account.save())
+      .catch((e) => logger.warn('Could not save the account error', { postId, err: e.message }))
 
     // Sending again is only safe while nothing was submitted
     if (post.submittedAt) return markFailed(post, maybeLive(post.platform))
-    if (post.automationAttempts >= AUTOMATION.maxRetries) {
+    if (isCheckpoint || post.automationAttempts >= AUTOMATION.maxRetries) {
       return markFailed(post, explainFailure(err, post.platform))
     }
     post.status = 'scheduled'

@@ -182,7 +182,7 @@ export function ReplyComposer({ platform, open, onClose }: ReplyComposerProps) {
   }
 
   const handleStartAutomation = async () => {
-    if (!isTargetValid || !account.connected || !account.accountId) return
+    if (!isTargetValid || !account.cookieAccountId) return
     stopRef.current = false
     setIsAutomating(true)
     setAutomationStatus("running")
@@ -226,9 +226,9 @@ export function ReplyComposer({ platform, open, onClose }: ReplyComposerProps) {
 
     // Step 2: fire real Playwright automation
     try {
-      await postsApi.engage({
+      const { data } = await postsApi.engage({
         platform,
-        platformAccountId: account.accountId,
+        platformAccountId: account.cookieAccountId,
         topic,
         replyText,
         repeatCount: actionsPerRun,
@@ -239,12 +239,12 @@ export function ReplyComposer({ platform, open, onClose }: ReplyComposerProps) {
 
       addEntry({
         status: "success",
-        message: `Automation started, replying to top ${actionsPerRun} posts about "${topic}"`,
-        detail: "Browser is running in background. AI will read each post and craft a specific reply.",
+        message: `Automation started, replying to up to ${data.repeatCount} posts about "${topic}"`,
+        detail: "Browser is running in background. Every reply it sends is listed on this platform's page. Posts on sensitive topics are skipped.",
       })
       setAutomationStatus("completed")
       toast.success("Reply automation started!", {
-        description: `Replying to ${actionsPerRun} posts about "${topic}"`,
+        description: `Replying to up to ${data.repeatCount} posts about "${topic}"`,
         duration: 6000,
       })
     } catch (err: unknown) {
@@ -289,15 +289,18 @@ export function ReplyComposer({ platform, open, onClose }: ReplyComposerProps) {
         </DialogHeader>
 
         <Tabs defaultValue="generate" className="flex-1 flex flex-col overflow-hidden">
-          <TabsList className="mx-6 mt-4 shrink-0 w-auto self-start">
-            <TabsTrigger value="generate" className="text-xs">
-              Generate Replies
-            </TabsTrigger>
-            <TabsTrigger value="automate" className="text-xs">
-              <Bot className="size-3 mr-1.5" />
-              Automate Replies
-            </TabsTrigger>
-          </TabsList>
+          {/* PostFlow cannot reply on LinkedIn by itself, so there is nothing to switch to */}
+          {platform !== "linkedin" && (
+            <TabsList className="mx-6 mt-4 shrink-0 w-auto self-start">
+              <TabsTrigger value="generate" className="text-xs">
+                Generate Replies
+              </TabsTrigger>
+              <TabsTrigger value="automate" className="text-xs">
+                <Bot className="size-3 mr-1.5" />
+                Automate Replies
+              </TabsTrigger>
+            </TabsList>
+          )}
 
           {/* ── Generate Tab ── */}
           <TabsContent
@@ -531,11 +534,13 @@ export function ReplyComposer({ platform, open, onClose }: ReplyComposerProps) {
             ) : (
               <div className="space-y-4">
                 {/* Connection warning */}
-                {!account.connected && (
+                {!account.cookieAccountId && (
                   <div className="flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 dark:border-amber-800 dark:bg-amber-950/30 px-4 py-3">
                     <AlertTriangle className="size-3.5 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
                     <p className="text-xs text-amber-700 dark:text-amber-300">
-                      Connect your {PLATFORM_LABELS[platform]} account in Settings first
+                      {account.connected
+                        ? `Automatic replies need your ${PLATFORM_LABELS[platform]} session cookie. Add it in Settings first`
+                        : `Connect your ${PLATFORM_LABELS[platform]} account in Settings first`}
                     </p>
                   </div>
                 )}
@@ -544,6 +549,7 @@ export function ReplyComposer({ platform, open, onClose }: ReplyComposerProps) {
                 <TargetSelector
                   label="What to reply to"
                   required
+                  platform={platform}
                   value={target}
                   onChange={setTarget}
                 />
@@ -600,7 +606,7 @@ export function ReplyComposer({ platform, open, onClose }: ReplyComposerProps) {
                 <div className="space-y-2">
                   <Label>Delay between replies</Label>
                   <div className="flex gap-2">
-                    {DELAY_OPTIONS.map((d) => (
+                    {DELAY_OPTIONS.filter((d) => platform !== "x" || d.value >= 15000).map((d) => (
                       <button
                         key={d.value}
                         onClick={() => setDelayMs(d.value)}
@@ -657,7 +663,7 @@ export function ReplyComposer({ platform, open, onClose }: ReplyComposerProps) {
                 <Button
                   className="w-full"
                   onClick={handleStartAutomation}
-                  disabled={!isTargetValid || !account.connected || isAutomating}
+                  disabled={!isTargetValid || !account.cookieAccountId || isAutomating}
                 >
                   <Play className="size-3.5 mr-2" />
                   Start Automation

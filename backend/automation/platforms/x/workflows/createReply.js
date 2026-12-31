@@ -1,288 +1,208 @@
-const sel = require('../selectors')
 const { sleep, randInt } = require('../../../utils/random')
 const logger = require('../../../../src/utils/logger')
 const { generateContextualReply } = require('../../../../src/services/deepseek.service')
 
-/**
- * Reply to a specific tweet by URL.
- * payload.replyToUrl — full tweet URL e.g. https://x.com/user/status/123
- */
-const createReply = async (page, human, { replyToUrl, content }) => {
-  logger.info('X: navigating to tweet for reply', { url: replyToUrl })
-  await page.goto(replyToUrl, { waitUntil: 'domcontentloaded', timeout: 30000 })
-  await page.waitForSelector('article[role="article"]', { timeout: 20000 })
-  await sleep(randInt(1500, 3000))
+const MAX_AGE_MS = 30 * 24 * 60 * 60_000
+const DIALOG = 'div[role="dialog"]'
 
-  // Click the reply button on the first article (the target tweet)
-  const tweet = await page.$('article[role="article"]')
-  const replyBtn = await tweet.$('button[data-testid="reply"]')
-  if (!replyBtn) throw new Error('X: reply button not found on tweet')
-  await replyBtn.click()
-  logger.debug('X: reply button clicked')
+// ─── Warnings ─────────────────────────────────────────────────────────────────
 
-  // Wait for reply dialog textbox
-  await page.waitForSelector('div[role="dialog"] div[role="textbox"]', { timeout: 10000 })
-  await sleep(randInt(800, 1500))
+/** The words in these errors are the ones accountHealth looks for. */
+const checkpoint = () => Object.assign(
+  new Error('X checkpoint: this account must confirm its identity before it can be used.'), { code: 'CHECKPOINT' }
+)
+const refused = (why) => Object.assign(
+  new Error(`X rate limit: it refused the reply${why ? ` (${why})` : ''}.`), { code: 'ACTION_BLOCKED' }
+)
 
-  // Fill reply text
-  const textbox = await page.$('div[role="dialog"] div[role="textbox"]')
-  if (!textbox) throw new Error('X: reply textbox not found')
-  await textbox.fill(content)
-  await sleep(randInt(800, 1500))
-
-  // Dismiss any autocomplete dropdown
-  await page.keyboard.press('Escape')
-  await sleep(300)
-
-  // Click the Post button inside the dialog
-  const sendBtn = await page.$('div[role="dialog"] button[data-testid="tweetButton"]')
-  if (!sendBtn) throw new Error('X: reply send button not found')
-  await sendBtn.click()
-
-  await page.waitForSelector('div[role="dialog"]', { state: 'hidden', timeout: 20000 })
-  await sleep(randInt(1000, 2000))
-
-  // Like the tweet after replying
-  const freshTweet = await page.$('article[role="article"]')
-  if (freshTweet) await likeTweet(page, freshTweet)
-
-  logger.info('X: reply submitted')
-  return { postId: null }
+/** X asking for proof of identity, or refusing the action. Both end the whole run. */
+const stopIfWarned = async (page) => {
+  const warning = await page.evaluate(() => {
+    if (/^\/account\/(access|suspended)/.test(location.pathname)) return 'checkpoint'
+    if (/^\/(login|i\/flow\/login)/.test(location.pathname)) return 'login'
+    // Never the posts themselves, whose words may say any of this
+    const notices = [...document.querySelectorAll('[role="dialog"], [data-testid="toast"]')]
+      .filter((el) => !el.querySelector('[role="textbox"], [data-testid="tweetText"]'))
+      .map((el) => el.innerText || '').join(' ')
+    if (/unlock your account|account (has been|is) (temporarily )?(locked|suspended)|verify (your identity|you are human)|confirm (that )?(it'?s you|you'?re human)/i.test(notices)) return 'checkpoint'
+    return /might be automated|daily limit|rate limit|try again later/i.test(notices) ? 'refused' : ''
+  })
+  if (warning === 'checkpoint') throw checkpoint()
+  if (warning === 'login') throw new Error('X: session cookie is invalid or expired')
+  if (warning) throw refused()
 }
 
-/**
- * Like a tweet article element. Skips silently if already liked or button not found.
- */
-const likeTweet = async (page, article) => {
-  try {
-    const likeBtn = await article.$('button[data-testid="like"]')
-    if (!likeBtn) {
-      // Already liked (data-testid="unlike") or button absent — skip
-      return
-    }
-    await likeBtn.click()
-    await sleep(randInt(400, 800))
-    logger.debug('X: tweet liked')
-  } catch { /* non-fatal */ }
-}
+// ─── Finding posts ────────────────────────────────────────────────────────────
 
-/**
- * Dismiss the "Save post?" overlay that X shows when closing a compose dialog
- * with content. Clicks "Discard" and returns true if the overlay was present.
- */
-const dismissSavePostOverlay = async (page) => {
-  try {
-    const discard = await page.$('button:has-text("Discard")')
-    if (discard) {
-      await discard.click()
-      await sleep(500)
-      return true
-    }
-  } catch { /* overlay not present */ }
-  return false
-}
+const searchUrl = (query) => `https://x.com/search?q=${encodeURIComponent(query)}&src=typed_query&f=top`
 
-/**
- * Extract the visible text of a tweet article element.
- */
-const extractTweetText = async (article) => {
-  try {
-    const el = await article.$('[data-testid="tweetText"]')
-    if (el) return (await el.innerText()).trim()
-  } catch { /* ignore */ }
-  return ''
-}
-
-/**
- * Navigate to the right X page based on targetType, then wait for tweets.
- * targetType: 'topic' | 'hashtag' | 'account' | 'trending' | 'recent' | 'specific'
- */
-// Selector used by Explore/Trending page vs search results pages
-const TWEET_SEL_TRENDING = '[data-testid="tweet"]'
-const TWEET_SEL_SEARCH   = 'article[role="article"]'
-
-const navigateToTarget = async (page, { targetType, topic }) => {
-  let tweetSelector = TWEET_SEL_SEARCH
-
-  if (targetType === 'trending') {
-    logger.info('X: navigating to Explore to find trending topic')
-    await page.goto('https://x.com/explore', { waitUntil: 'domcontentloaded', timeout: 60000 })
-    await sleep(randInt(1500, 2500))
-
-    // Click the Trending tab to load trending topic cards
-    const trendingTab = page.locator('[role="tab"]').filter({ hasText: /^Trending$/i }).first()
-    try {
-      await trendingTab.waitFor({ state: 'visible', timeout: 8000 })
-      await trendingTab.click()
-      await sleep(randInt(1500, 2500))
-    } catch {
-      logger.warn('X: Trending tab not found, using current Explore page')
-    }
-
-    // Trending tab shows topic cards — grab the first topic text and search for it
-    let trendingQuery = null
-    try {
-      // X trending items: [data-testid="trend"] or cells with topic name spans
-      const trendCard = await page.$('[data-testid="trend"]')
-      if (trendCard) {
-        const spans = await trendCard.$$('span')
-        for (const span of spans) {
-          const text = (await span.innerText()).trim()
-          if (text && !text.includes(' ') && (text.startsWith('#') || text.length > 2)) {
-            trendingQuery = text
-            break
-          }
-        }
-        if (!trendingQuery) trendingQuery = await trendCard.innerText().then(t => t.split('\n')[0].trim())
-      }
-    } catch { /* ignore */ }
-
-    if (trendingQuery) {
-      logger.info(`X: trending topic found: "${trendingQuery}", searching for tweets`)
-      const searchUrl = `https://x.com/search?q=${encodeURIComponent(trendingQuery)}&src=typed_query&f=top`
-      await page.goto(searchUrl, { waitUntil: 'domcontentloaded', timeout: 60000 })
-    } else {
-      logger.warn('X: could not extract trending topic, falling back to For You feed')
-      await page.goto('https://x.com/home', { waitUntil: 'domcontentloaded', timeout: 60000 })
-    }
-    tweetSelector = TWEET_SEL_SEARCH
-  } else if (targetType === 'recent') {
-    const searchUrl = `https://x.com/search?q=${encodeURIComponent(topic)}&src=typed_query&f=live`
-    logger.info('X: searching recent', { searchUrl })
-    await page.goto(searchUrl, { waitUntil: 'domcontentloaded', timeout: 60000 })
-  } else if (targetType === 'account') {
-    const handle = topic.replace(/^@/, '')
-    const searchUrl = `https://x.com/search?q=from%3A${encodeURIComponent(handle)}&src=typed_query&f=top`
-    logger.info('X: searching account posts', { handle, searchUrl })
-    await page.goto(searchUrl, { waitUntil: 'domcontentloaded', timeout: 60000 })
+const openTarget = async (page, { targetType, topic }) => {
+  if (targetType === 'recent') {
+    await page.goto('https://x.com/home', { waitUntil: 'domcontentloaded', timeout: 60000 })
+    // Home opens on "For you", which is full of people the user never chose
+    const following = page.getByRole('tab', { name: 'Following' }).first()
+    await following.click({ timeout: 25000 })
+    await page.waitForFunction(() => [...document.querySelectorAll('[role="tab"][aria-selected="true"]')].some((tab) => /Following/.test(tab.textContent)), null, { timeout: 10000 })
+    await sleep(randInt(2000, 3000))
   } else {
-    // topic, hashtag, or fallback
-    const searchUrl = `https://x.com/search?q=${encodeURIComponent(topic)}&src=typed_query&f=top`
-    logger.info('X: searching', { topic, searchUrl })
-    await page.goto(searchUrl, { waitUntil: 'domcontentloaded', timeout: 60000 })
+    const query = targetType === 'account' ? `from:${topic.replace(/^@/, '')}` : topic
+    await page.goto(searchUrl(query), { waitUntil: 'domcontentloaded', timeout: 60000 })
+  }
+  await stopIfWarned(page)
+  await page.waitForSelector('article time', { timeout: 25000 })
+  await sleep(randInt(1500, 3000))
+}
+
+/** Adverts have no time on them, so they are never picked up. */
+const readList = (page) => page.$$eval('article', (articles) => articles.map((article) => {
+  const time = article.querySelector('a[href*="/status/"] time')
+  return time && { path: time.closest('a').getAttribute('href'), date: time.getAttribute('datetime') }
+}).filter(Boolean))
+
+const authorOf = (path) => (path.match(/^\/([^/]+)\/status\//)?.[1] || '').toLowerCase()
+
+/** Addresses of posts worth opening: recent, not our own, and never answered before. */
+const findPosts = async (page, { guard, self, wanted }) => {
+  const seen = new Set()
+  const urls = []
+  for (let screen = 0; screen < 5 && urls.length < wanted; screen++) {
+    if (screen) {
+      await page.evaluate(() => window.scrollBy(0, 1400))
+      await sleep(randInt(1500, 2500))
+    }
+    for (const { path, date } of await readList(page)) {
+      const id = path.match(/\/status\/(\d+)/)?.[1]
+      if (!id || seen.has(id)) continue
+      seen.add(id)
+      const url = `https://x.com${path.match(/^.*?\/status\/\d+/)[0]}`
+      const isOld = date && Date.now() - new Date(date).getTime() > MAX_AGE_MS
+      if (isOld || authorOf(path) === self || await guard.wasAnswered(url)) continue
+      urls.push(url)
+    }
+  }
+  return urls.slice(0, wanted)
+}
+
+// ─── One post ─────────────────────────────────────────────────────────────────
+
+/** The page may show the posts above this one first, so it is found by its id. */
+const openPost = async (page, url) => {
+  const id = url.match(/\/status\/(\d+)/)[1]
+  await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 30000 })
+  const article = page.locator('article').filter({ has: page.locator(`a[href*="/status/${id}"] time`) }).first()
+  await article.waitFor({ timeout: 20000 }).catch(async (err) => { await stopIfWarned(page); throw err })
+  await sleep(randInt(1500, 3000))
+  await stopIfWarned(page)
+
+  const path = await article.locator(`a[href*="/status/${id}"]`).first().getAttribute('href')
+  const words = article.locator('[data-testid="tweetText"]').first()
+  const text = await words.count() ? (await words.innerText()).trim() : ''
+  const all = (await page.locator('article [data-testid="tweetText"]').allInnerTexts()).map((t) => t.trim())
+  return { article, author: authorOf(path), text, comments: all.slice(all.indexOf(text) + 1).slice(0, 4) }
+}
+
+/** Problems with this one post, such as replies being closed. Anything else is about the account. */
+const ONLY_THIS_POST = new Set([187, 385, 433])
+const NEEDS_THE_OWNER = new Set([64, 326])
+
+/** X answered no, so nothing went out and the log must not show it. */
+const unsent = (err) => Object.assign(err, { isUnsent: true })
+
+const readAnswer = async (response) => {
+  if (response.status() === 429) throw unsent(refused('429'))
+  const body = await response.json().catch(() => null)
+  const id = body?.data?.create_tweet?.tweet_results?.result?.rest_id || body?.data?.notetweet_create?.tweet_results?.result?.rest_id
+  if (id) return { outcome: 'confirmed', replyUrl: `https://x.com/i/status/${id}` }
+  const error = body?.errors?.[0]
+  if (!error) return { outcome: 'sent' }
+  const code = error.code ?? error.extensions?.code
+  logger.warn('X: the reply was not accepted', { code, message: error.message })
+  if (NEEDS_THE_OWNER.has(code)) throw unsent(checkpoint())
+  if (ONLY_THIS_POST.has(code)) return { outcome: 'failed' }
+  throw unsent(refused(code))
+}
+
+/**
+ * "failed" only when nothing was sent. X's own answer decides, because the reply
+ * box closes in the same way whether or not the reply was accepted.
+ */
+const sendReply = async (page, article, text) => {
+  try {
+    await article.locator('button[data-testid="reply"]').first().click({ timeout: 8000 })
+    const box = page.locator(`${DIALOG} div[role="textbox"]`).first()
+    await box.waitFor({ timeout: 10000 })
+    await sleep(randInt(800, 1500))
+    await box.fill(text)
+    await sleep(randInt(1000, 1800))
+    await page.waitForFunction((selector) => {
+      const button = document.querySelector(selector)
+      return button && !button.disabled && button.getAttribute('aria-disabled') !== 'true'
+    }, `${DIALOG} button[data-testid="tweetButton"]`, { timeout: 8000 })
+  } catch (err) {
+    logger.warn('X: could not write the reply, nothing was sent', { err: err.message })
+    return { outcome: 'failed' }
   }
 
-  await page.waitForSelector(tweetSelector, { timeout: 25000 })
-  await sleep(randInt(1500, 3000))
-  return tweetSelector
+  const answer = page.waitForResponse((r) => /\/graphql\/[^/]+\/Create(Note)?Tweet/.test(r.url()), { timeout: 20000 }).catch(() => null)
+  // By force, because a list of suggested names may lie over the button. An error
+  // here does not prove that nothing was sent, so the post stays claimed.
+  await page.locator(`${DIALOG} button[data-testid="tweetButton"]`).first().click({ force: true, timeout: 8000 })
+    .catch((err) => logger.warn('X: unsure whether the reply was sent', { err: err.message }))
+  const response = await answer
+  if (response) return readAnswer(response)
+  await stopIfWarned(page)
+  return { outcome: 'sent' }
 }
 
-/**
- * Click a tweet to open it and collect top comments for richer AI context.
- */
-const collectComments = async (page, article) => {
-  const comments = []
-  try {
-    await article.click()
-    await sleep(randInt(1000, 2000))
-    const commentEls = await page.$$('[data-testid="tweetText"]')
-    for (const el of commentEls.slice(1, 5)) {
-      try { comments.push(await el.innerText()) } catch { /* skip */ }
-    }
-  } catch { /* ignore navigation errors */ }
-  return comments
-}
+// ─── The run ──────────────────────────────────────────────────────────────────
 
 /**
- * Search X and reply to the top N tweets matching a topic.
- * payload.targetType   — 'topic' | 'hashtag' | 'account' | 'trending' | 'recent'
- * payload.topic        — search query / hashtag / handle
- * payload.tone         — tone for AI reply generation
- * payload.repeatCount  — how many top tweets to reply to (default 1)
+ * Reply to a few posts that match what the user chose.
+ * targetType: 'topic' | 'hashtag' | 'account' | 'recent' (people they follow) | 'post' (postUrl)
  */
-const replyToTopTweets = async (page, { targetType = 'topic', topic, tone, brandVoice, repeatCount = 1, delayBetween = 5000 }) => {
-  const tweetSelector = await navigateToTarget(page, { targetType, topic })
+const replyToPosts = async (page, { targetType = 'topic', topic, postUrl, username, tone, brandVoice, repeatCount = 1, delayBetween = 15000, guard }) => {
+  // Without it nothing would stop the same person being answered again and again
+  if (!guard) throw new Error('X: replying needs its limits')
 
-  const tweets = await page.$$(tweetSelector)
-  if (!tweets.length) throw new Error(`X: no tweets found for topic "${topic}"`)
+  const self = String(username || '').replace(/^@/, '').toLowerCase()
+  const count = targetType === 'post' ? 1 : Math.min(repeatCount, await guard.left())
+  let urls = [postUrl]
+  if (targetType !== 'post') {
+    await openTarget(page, { targetType, topic })
+    // Some posts are left alone on purpose, so have others ready
+    urls = await findPosts(page, { guard, self, wanted: count * 3 })
+  }
+  logger.info(`X: ${urls.length} post(s) to look at, replying to up to ${count}`)
 
-  const count = Math.min(repeatCount, tweets.length)
-  // Some posts are left alone on purpose, so look a little further down for others
-  const maxLooks = Math.min(tweets.length, count * 3)
   const sent = []
-  logger.info(`X: found ${tweets.length} tweets, replying to up to ${count}`)
-
-  for (let i = 0; i < maxLooks && sent.length < count; i++) {
-    logger.info(`X: reading tweet ${i + 1}, ${sent.length}/${count} replies sent`)
+  for (const url of urls) {
+    if (sent.length >= count) break
     try {
-      // Re-query each iteration since DOM shifts after interactions
-      const freshTweets = await page.$$(tweetSelector)
-      const target = freshTweets[i]
-      if (!target) continue
+      const { article, author, text, comments } = await openPost(page, url)
+      if (author === self || !text) { logger.info('X: our own post or one without words, leaving it alone', { url }); continue }
 
-      // Read the tweet text, collect comments for context, then generate a reply
-      const tweetText = await extractTweetText(target)
-      logger.info(`X: tweet text: "${tweetText.slice(0, 80)}..."`)
+      // No AI means no reply. The same stock line under several strangers' posts
+      // reads as spam and gets accounts restricted.
+      const reply = await generateContextualReply({ tweetText: text, tone, comments, brandVoice, platform: 'x', previous: sent })
+      if (!reply) { logger.info('X: leaving this post alone', { url }); continue }
+      if (!(await guard.claim(url, reply))) { logger.info('X: answered before, our own, or the daily limit is reached', { url }); continue }
 
-      // Collect top comments for richer AI context, then go back to the list
-      const comments = await collectComments(page, target)
-      if (comments.length) logger.info(`X: collected ${comments.length} comments for context`)
-      await page.goBack({ waitUntil: 'domcontentloaded', timeout: 30000 }).catch(() => {})
-      await page.waitForSelector(tweetSelector, { timeout: 15000 })
-      await sleep(randInt(800, 1500))
-
-      // No tweet text or no AI means no reply. The same stock line under several
-      // strangers' posts reads as spam and gets accounts restricted.
-      let replyText = ''
-      if (tweetText) {
-        try {
-          replyText = await generateContextualReply({ tweetText, tone, comments, brandVoice, platform: 'x', previous: sent })
-          logger.info(`X: AI reply: "${replyText}"`)
-        } catch (aiErr) {
-          logger.warn('X: AI reply generation failed, skipping this tweet', { err: aiErr.message })
-        }
-      }
-
-      if (!replyText) { logger.info(`X: leaving tweet ${i + 1} alone`); continue }
-
-      // Re-query after navigation back
-      const afterBack = await page.$$(tweetSelector)
-      const replyTarget = afterBack[i]
-      if (!replyTarget) continue
-
-      const replyBtn = await replyTarget.$('button[data-testid="reply"]')
-      if (!replyBtn) { logger.warn(`X: no reply button on tweet ${i + 1}`); continue }
-
-      await replyBtn.click()
-      await page.waitForSelector('div[role="dialog"] div[role="textbox"]', { timeout: 10000 })
-      await sleep(randInt(800, 1500))
-
-      const textbox = page.locator('div[role="dialog"] div[role="textbox"]').first()
-      await textbox.fill(replyText)
-      await sleep(randInt(1000, 1800))
-
-      // Click the send button directly — avoid Escape which closes the whole dialog
-      const sendBtn = page.locator('div[role="dialog"] button[data-testid="tweetButton"]').first()
-      await sendBtn.waitFor({ state: 'visible', timeout: 8000 })
-      await sendBtn.click({ force: true })
-      await sleep(500)
-
-      // If "Save post?" overlay appeared (dialog was closed by X), discard and continue
-      const overlayDismissed = await dismissSavePostOverlay(page)
-      if (overlayDismissed) {
-        logger.warn(`X: reply ${i + 1} — "Save post?" overlay appeared, discarded and moving on`)
-        await sleep(randInt(1500, 2500))
-        continue
-      }
-
-      await page.waitForSelector('div[role="dialog"]', { state: 'hidden', timeout: 15000 })
-      sent.push(replyText)
-      logger.info(`X: reply ${sent.length} sent`)
-
-      // Like the tweet after replying — re-query since DOM may have shifted
-      const afterReply = await page.$$(tweetSelector)
-      if (afterReply[i]) await likeTweet(page, afterReply[i])
-
-      await sleep(delayBetween + randInt(-1000, 1000))
+      const { outcome, replyUrl } = await sendReply(page, article, reply)
+      if (outcome === 'failed') { await guard.release(url); continue }
+      await guard.confirm(url, { isConfirmed: outcome === 'confirmed', replyUrl })
+      sent.push(reply)
+      logger.info(`X: reply ${sent.length}/${count} ${outcome}`, { url })
+      if (sent.length < count) await sleep(delayBetween + randInt(0, 5000))
     } catch (err) {
-      logger.warn(`X: reply ${i + 1} failed — ${err.message}`)
-      // Dismiss any lingering overlay before continuing
-      await dismissSavePostOverlay(page)
+      if (err.isUnsent) await guard.release(url)
+      if (err.code === 'CHECKPOINT' || err.code === 'ACTION_BLOCKED' || /cookie is invalid/.test(err.message)) throw err
+      logger.warn('X: could not reply to this post', { url, err: err.message })
       await sleep(randInt(1500, 2500))
     }
   }
 
-  return { postId: null }
+  logger.info(`X: finished with ${sent.length} replies`)
+  return { postId: null, engaged: sent.length }
 }
 
-module.exports = { createReply, replyToTopTweets }
+module.exports = { replyToPosts, checkpoint }

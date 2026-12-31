@@ -347,6 +347,7 @@ const collectPostUrls = async (page, { targetType, topic, niche }, limit) => {
 const engageWithPosts = async (page, {
   targetType = 'hashtag',
   topic,
+  postUrl,
   niche,
   tone,
   brandVoice,
@@ -357,7 +358,7 @@ const engageWithPosts = async (page, {
   // Without it nothing would stop the same person being commented on again
   if (!guard) throw new Error('Instagram: commenting needs its limits')
   const count = Math.min(Number(repeatCount), 10)
-  const postUrls = await collectPostUrls(page, { targetType, topic, niche }, count)
+  const postUrls = targetType === 'post' ? [postUrl] : await collectPostUrls(page, { targetType, topic, niche }, count)
 
   if (!postUrls.length) {
     throw new Error(`Instagram: no posts found for target "${topic || targetType}"`)
@@ -380,7 +381,7 @@ const engageWithPosts = async (page, {
       if (postDate) {
         const ageDays = (Date.now() - postDate.getTime()) / 86400000
         logger.debug(`Instagram: post age ${ageDays.toFixed(1)} days (${postDate.toISOString()})`)
-        if (!isRecentEnough(postDate, 30)) {
+        if (targetType !== 'post' && !isRecentEnough(postDate, 30)) {
           logger.info(`Instagram: skipping post older than 30 days (${ageDays.toFixed(1)}d)`, { url })
           continue
         }
@@ -419,14 +420,14 @@ const engageWithPosts = async (page, {
 
       if (!commentText) { logger.info('Instagram: leaving this post alone', { url }); continue }
 
-      if (!(await guard.claim(url))) { logger.info('Instagram: commented here before, or the daily limit is reached', { url }); continue }
+      if (!(await guard.claim(url, commentText))) { logger.info('Instagram: commented here before, or the daily limit is reached', { url }); continue }
 
       // Like the post first, then comment
       await likeOpenPost(page)
       await sleep(randInt(500, 1200))
       const outcome = await postComment(page, commentText)
       if (outcome === 'failed') { await guard.release(url); continue }
-      await guard.confirm(url, commentText, outcome === 'confirmed')
+      await guard.confirm(url, { isConfirmed: outcome === 'confirmed' })
 
       sent.push(commentText)
       engaged++

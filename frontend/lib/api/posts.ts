@@ -18,6 +18,23 @@ export interface ApiPost {
   createdAt: string
 }
 
+export interface Outreach {
+  comments: {
+    _id: string
+    text?: string
+    postUrl: string
+    replyUrl?: string | null
+    /** False when it was sent but never seen on the platform */
+    isConfirmed: boolean
+    createdAt: string
+  }[]
+  limit: number
+  /** Null when no account is connected */
+  left: number | null
+  /** Set while the platform has limited or locked the account */
+  pausedReason: string | null
+}
+
 export const postsApi = {
   list: (params?: { platform?: string; status?: string; page?: number }) => {
     const query = new URLSearchParams(params as Record<string, string>).toString()
@@ -45,5 +62,8 @@ export const postsApi = {
     tone?: string
     delayBetween?: number
     targetType?: string
-  }) => post<{ data: { engaged: number } }>('/posts/engage', params),
+  }) => post<{ data: { repeatCount: number } }>('/posts/engage', params),
+
+  /** Comments PostFlow left under other people's posts */
+  outreach: (platform: 'x' | 'instagram') => get<{ data: Outreach }>(`/posts/outreach?platform=${platform}`),
 }

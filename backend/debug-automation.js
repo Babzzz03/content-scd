@@ -13,7 +13,7 @@
  *
  *   --platform   x | instagram | linkedin          (required)
  *   --cookie     session cookie value              (required)
- *   --action     post | thread | reply | engage    (default: thread)
+ *   --action     post | thread | engage   (default: thread)
  *   --slowmo     ms delay between actions          (default: 800)
  *   --pause      open Playwright Inspector at each checkpoint
  *   --trace      record a trace → view with: npx playwright show-trace /tmp/automation-trace.zip
@@ -83,7 +83,7 @@ ${C.bold}Required:${C.reset}
   --cookie,   -c   Session cookie value
 
 ${C.bold}Options:${C.reset}
-  --action,   -a   post | thread | reply | engage  (default: thread)
+  --action,   -a   post | thread | engage (default: thread)
   --slowmo         Ms delay between browser actions (default: 800)
   --pause          Open Playwright Inspector at checkpoints (step-through mode)
   --trace          Record trace → view with: npx playwright show-trace /tmp/automation-trace.zip
@@ -109,7 +109,7 @@ ${C.bold}Examples:${C.reset}
 // ─── Validate ────────────────────────────────────────────────────────────────
 
 const PLATFORMS  = ['x', 'instagram', 'linkedin']
-const ACTIONS    = ['post', 'thread', 'reply', 'engage', 'search']
+const ACTIONS    = ['post', 'thread', 'engage', 'search']
 const TRACE_PATH = '/tmp/automation-trace.zip'
 const SS_DIR     = '/tmp/automation-debug-screenshots'
 
@@ -158,21 +158,6 @@ const PAYLOADS = {
         '[DEBUG] Thread 3/3 — final tweet',
       ],
     },
-    reply: {
-      content:     '[DEBUG] Test reply',
-      postType:    'reply',
-      replyToUrl:  'https://x.com/elonmusk',
-      hashtags:    [],
-      mediaUrls:   [],
-      threadParts: [],
-    },
-    engage: {
-      postType:  'engage',
-      topic:     'technology',
-      hashtags:  ['tech', 'AI'],
-      mediaUrls: [],
-      threadParts: [],
-    },
   },
   instagram: {
     engage: {
@@ -196,13 +181,6 @@ const PAYLOADS = {
     post: {
       content:    `[DEBUG] LinkedIn post test — ${ts}`,
       postType:   'post',
-      hashtags:   [],
-      mediaUrls:  [],
-      threadParts: [],
-    },
-    engage: {
-      postType:   'engage',
-      topic:      'technology',
       hashtags:   [],
       mediaUrls:  [],
       threadParts: [],

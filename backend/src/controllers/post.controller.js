@@ -1,5 +1,6 @@
 const { canRun, findSiblings } = require('../services/accountHealth.service')
-const { DAILY_LIMIT, leftToday } = require('../services/outreachComments.service')
+const OutreachComment = require('../models/OutreachComment')
+const { DAILY_LIMITS, cleanPostUrl, leftToday, wasAnswered } = require('../services/outreachComments.service')
 const Post = require('../models/Post')
 const { publishPost } = require('../services/posting.service')
 const { takeBack } = require('../services/social.service')
@@ -223,13 +224,22 @@ const publishNow = async (req, res) => {
   ok(res, { message: 'Publishing queued' }, 'Publishing in progress')
 }
 
-// ── Engage (reply to top posts on a topic via Playwright) ─────────────────────
+// ── Comment under other people's posts ────────────────────────────────────────
+
+/** What the user can pick, and what the browser calls it. */
+const TARGETS = { 'post-url': 'post', handle: 'account', account: 'account', hashtag: 'hashtag', topic: 'topic', recent: 'recent', trending: 'trending' }
 
 const engageNow = async (req, res) => {
-  const { platform, platformAccountId, topic, replyText, repeatCount = 1, tone, delayBetween, targetType } = req.body
+  const { platform, platformAccountId, replyText, repeatCount, tone, delayBetween } = req.body
+  const topic = String(req.body.topic || '').trim()
+  const targetType = TARGETS[req.body.targetType || 'topic']
   if (!platform || !topic || !replyText) return badRequest(res, 'platform, topic and replyText are required')
+  if (!DAILY_LIMITS[platform]) return badRequest(res, `Automatic replies are not available on ${PLATFORM_LABELS[platform] || 'this platform'}. You can still write one here and paste it yourself.`)
+  if (!targetType) return badRequest(res, 'Choose what to reply to')
+  // Whatever is trending is mostly news, politics and arguments
+  if (platform === 'x' && targetType === 'trending') return badRequest(res, 'Choose a topic, hashtag or account to reply to on X')
 
-  const account = await PlatformAccount.findOne({ _id: platformAccountId, user: req.user._id }).select('+encryptedCredentials')
+  const account = await PlatformAccount.findOne({ _id: platformAccountId, user: req.user._id, platform, isActive: true }).select('+encryptedCredentials')
   if (!account) return notFound(res, 'Platform account not found')
 
   const { decryptObject } = require('../services/encryption.service')
@@ -242,11 +252,18 @@ const engageNow = async (req, res) => {
   if (!cookie) return badRequest(res, "Commenting on other people's posts needs your session cookie. Add it in Settings, then try again")
 
   // Said now rather than left to fail in the queue, where nobody would see why
-  if (platform === 'instagram') {
-    const verdict = canRun(account, { kind: 'comment', siblings: await findSiblings(platform, account.username) })
-    if (!verdict.ok) return badRequest(res, verdict.reason)
-    if (!(await leftToday(account._id))) return badRequest(res, `You have reached today's limit of ${DAILY_LIMIT} comments. It protects your account.`)
+  const verdict = canRun(account, { kind: 'comment', siblings: await findSiblings(platform, account.username) })
+  if (!verdict.ok) return badRequest(res, verdict.reason)
+  const left = await leftToday(account)
+  if (!left) return badRequest(res, `You have reached today's limit of ${DAILY_LIMITS[platform]} comments. It protects your account.`)
+
+  let postUrl
+  if (targetType === 'post') {
+    postUrl = cleanPostUrl(platform, topic)
+    if (!postUrl) return badRequest(res, `That is not the link of a post on ${PLATFORM_LABELS[platform]}`)
+    if (await wasAnswered(account, postUrl)) return badRequest(res, 'You have already replied to this post')
   }
+  const count = targetType === 'post' ? 1 : Math.min(Math.max(Math.floor(Number(repeatCount)) || 1, 1), 10, left)
 
   const BrandVoice = require('../models/BrandVoice')
   const brandVoiceDoc = await BrandVoice.activeFor(req.user._id).lean()
@@ -261,16 +278,39 @@ const engageNow = async (req, res) => {
     // The user may switch to another brand before the job runs
     brandVoiceId: brandVoiceDoc && String(brandVoiceDoc._id),
     postType: 'engage',
-    targetType: targetType || 'topic',
-    topic,
+    // Instagram has no word search, so a topic there is its hashtag
+    ...(platform === 'instagram' && targetType === 'topic'
+      ? { targetType: 'hashtag', topic: topic.replace(/[^\p{L}\p{N}_]/gu, '') }
+      : { targetType, topic }),
+    postUrl,
     niche,
     content: replyText,
     tone,
-    repeatCount: Math.min(Number(repeatCount), 10),
-    delayBetween: delayBetween ? Number(delayBetween) : 5000,
+    repeatCount: count,
+    delayBetween: Math.max(Number(delayBetween) || 15000, platform === 'x' ? 15000 : 5000),
   })
 
-  ok(res, { message: 'Engagement queued', repeatCount })
+  ok(res, { message: 'Engagement queued', repeatCount: count })
+}
+
+/** Every comment sent for the user, so they can check them and delete any they dislike. */
+const listOutreach = async (req, res) => {
+  const { platform } = req.query
+  if (!DAILY_LIMITS[platform]) return badRequest(res, 'Choose X or Instagram')
+  const [comments, accounts] = await Promise.all([
+    OutreachComment.find({ user: req.user._id, platform }).sort({ createdAt: -1 }).limit(50).select('text postUrl replyUrl isConfirmed createdAt').lean(),
+    PlatformAccount.find({ user: req.user._id, platform, isActive: true }).select('+encryptedCredentials'),
+  ])
+  const account = accounts.find((a) => a.encryptedCredentials)
+  // Being between two runs is normal. Only a warning from the platform is worth showing
+  const isPaused = account && account.health !== 'active'
+  const verdict = isPaused ? canRun(account, { kind: 'comment' }) : { ok: true }
+  ok(res, {
+    comments,
+    limit: DAILY_LIMITS[platform],
+    left: account ? await leftToday(account) : null,
+    pausedReason: verdict.ok ? null : verdict.reason,
+  })
 }
 
 // ── Dashboard stats ───────────────────────────────────────────────────────────
@@ -286,4 +326,4 @@ const getStats = async (req, res) => {
   ok(res, { scheduled, drafts, published, failed, total: scheduled + drafts + published + failed })
 }
 
-module.exports = { listPosts, createPost, getPost, updatePost, deletePost, publishNow, engageNow, getStats }
+module.exports = { listPosts, createPost, getPost, updatePost, deletePost, publishNow, engageNow, listOutreach, getStats }

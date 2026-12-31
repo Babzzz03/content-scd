@@ -12,6 +12,7 @@ import {
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { cn } from "@/lib/utils"
+import type { Platform } from "@/lib/types"
 
 export type TargetType =
   | "post-url"
@@ -83,6 +84,7 @@ const TARGET_OPTIONS: {
 ]
 
 interface TargetSelectorProps {
+  platform: Platform
   value: TargetConfig
   onChange: (config: TargetConfig) => void
   label?: string
@@ -90,6 +92,7 @@ interface TargetSelectorProps {
 }
 
 export function TargetSelector({
+  platform,
   value,
   onChange,
   label = "Target",
@@ -110,7 +113,7 @@ export function TargetSelector({
 
       {/* Type grid */}
       <div className="grid grid-cols-3 gap-2">
-        {TARGET_OPTIONS.map((opt) => {
+        {TARGET_OPTIONS.filter((opt) => platform !== "x" || opt.type !== "trending").map((opt) => {
           const Icon = opt.icon
           const isSelected = value.type === opt.type
           return (
@@ -150,7 +153,7 @@ export function TargetSelector({
       {/* Input (only for types that need one) */}
       {selected.hasInput && (
         <Input
-          placeholder={selected.placeholder}
+          placeholder={selected.type === "post-url" && platform === "instagram" ? "https://www.instagram.com/p/..." : selected.placeholder}
           value={value.value}
           onChange={(e) => onChange({ type: value.type, value: e.target.value })}
         />

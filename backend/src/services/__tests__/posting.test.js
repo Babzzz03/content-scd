@@ -85,3 +85,32 @@ test('a dropped connection while saving a published post is tried again', async 
   assert.equal(post.status, 'published')
   assert.equal(calls, 2)
 })
+
+// ─── After a warning from the platform ───
+
+test('a checkpoint while posting halts the account and is not tried again', async (t) => {
+  const { post, account } = setup(t, async () => { throw Object.assign(new Error('X checkpoint: confirm its identity'), { code: 'CHECKPOINT' }) })
+  t.mock.method(PlatformAccount, 'find', async () => [])
+  await publishPost(post._id)
+  assert.equal(post.status, 'failed')
+  assert.equal(account.health, 'checkpointed')
+})
+
+test('a halted account opens no browser, and a cooling one waits', async (t) => {
+  let opened = 0
+  const { post, account } = setup(t, async () => { opened++; return {} })
+  account.health = 'rate_limited'
+  account.cooldownUntil = new Date(Date.now() + 60_000)
+  await publishPost(post._id)
+  assert.equal(post.status, 'scheduled')
+  assert.equal(post.scheduledAt.getTime(), account.cooldownUntil.getTime())
+  account.health = 'checkpointed'
+  await publishPost(post._id)
+  assert.equal(post.status, 'failed')
+  assert.equal(opened, 0)
+})
+
+test('LinkedIn never turns a reply into a post of our own', async () => {
+  const LinkedIn = require('../../../automation/platforms/linkedin/LinkedInAutomation')
+  await assert.rejects(new LinkedIn().publish({ postType: 'engage', content: 'Nice' }), /not supported/)
+})

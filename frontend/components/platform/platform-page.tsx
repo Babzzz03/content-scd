@@ -29,6 +29,7 @@ import {
 } from "@/components/ui/dropdown-menu"
 import { FailedPosts } from "@/components/dashboard/failed-posts"
 import { PostComments } from "@/components/platform/post-comments"
+import { OutreachLog } from "@/components/platform/outreach-log"
 import { PostWizard } from "@/components/post-wizard/post-wizard"
 import { ImportFromX } from "@/components/x-import/import-from-x"
 import { ReplyComposer } from "@/components/composers/reply-composer"
@@ -435,6 +436,7 @@ export function PlatformDashboardPage({ platform }: { platform: Platform }) {
             </div>
 
             <PostComments key={platform} platform={platform} />
+            {platform !== "linkedin" && <OutreachLog key={`sent-${platform}`} platform={platform} refreshKey={openDialog} />}
 
             {/* Platform tips — visible on mobile below actions, hidden on desktop (shown in right col) */}
             <div className="lg:hidden">

@@ -10,6 +10,8 @@ router.use(authenticate)
 
 router.get('/',              w(ctrl.listPosts))
 router.get('/stats',         w(ctrl.getStats))
+// Before '/:id', which would take it for a post
+router.get('/outreach',      w(ctrl.listOutreach))
 router.get('/:id',           w(ctrl.getPost))
 
 router.post(

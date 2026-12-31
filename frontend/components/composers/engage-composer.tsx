@@ -251,7 +251,7 @@ export function EngageComposer({ platform, open, onClose }: EngageComposerProps)
 
     // Step 2 — fire real Playwright automation
     try {
-      await postsApi.engage({
+      const { data } = await postsApi.engage({
         platform,
         platformAccountId: account.cookieAccountId,
         topic,
@@ -264,12 +264,12 @@ export function EngageComposer({ platform, open, onClose }: EngageComposerProps)
 
       addEntry({
         status: "success",
-        message: `Automation started — replying to top ${actionsPerRun} posts about "${topic}"`,
-        detail: "Browser is running in background. Check your account for posted replies.",
+        message: `Automation started, replying to up to ${data.repeatCount} posts about "${topic}"`,
+        detail: "Browser is running in background. Every comment it sends is listed on this platform's page. Posts on sensitive topics are skipped.",
       })
       setAutomationStatus("completed")
       toast.success(`Engagement automation started!`, {
-        description: `Replying to ${actionsPerRun} posts about "${topic}"`,
+        description: `Replying to up to ${data.repeatCount} posts about "${topic}"`,
         duration: 6000,
       })
     } catch (err: unknown) {
@@ -313,15 +313,18 @@ export function EngageComposer({ platform, open, onClose }: EngageComposerProps)
         </DialogHeader>
 
         <Tabs defaultValue="generate" className="flex-1 flex flex-col overflow-hidden">
-          <TabsList className="mx-6 mt-4 shrink-0 w-auto self-start">
-            <TabsTrigger value="generate" className="text-xs">
-              Generate
-            </TabsTrigger>
-            <TabsTrigger value="automate" className="text-xs">
-              <Bot className="size-3 mr-1.5" />
-              Automate
-            </TabsTrigger>
-          </TabsList>
+          {/* PostFlow cannot reply on LinkedIn by itself, so there is nothing to switch to */}
+          {platform !== "linkedin" && (
+            <TabsList className="mx-6 mt-4 shrink-0 w-auto self-start">
+              <TabsTrigger value="generate" className="text-xs">
+                Generate
+              </TabsTrigger>
+              <TabsTrigger value="automate" className="text-xs">
+                <Bot className="size-3 mr-1.5" />
+                Automate
+              </TabsTrigger>
+            </TabsList>
+          )}
 
           {/* ── Generate Tab ── */}
           <TabsContent
@@ -522,6 +525,7 @@ export function EngageComposer({ platform, open, onClose }: EngageComposerProps)
                 <TargetSelector
                   label="What to engage with"
                   required
+                  platform={platform}
                   value={target}
                   onChange={setTarget}
                 />
@@ -608,7 +612,7 @@ export function EngageComposer({ platform, open, onClose }: EngageComposerProps)
                 <div className="space-y-2">
                   <Label>Delay between engagements</Label>
                   <div className="flex gap-2">
-                    {DELAY_OPTIONS.map((d) => (
+                    {DELAY_OPTIONS.filter((d) => platform !== "x" || d.value >= 15000).map((d) => (
                       <button
                         key={d.value}
                         onClick={() => setDelayMs(d.value)}

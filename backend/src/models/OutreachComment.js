@@ -13,6 +13,8 @@ const outreachCommentSchema = new mongoose.Schema(
     postKey:         { type: String, required: true },
     postUrl:         { type: String },
     text:            { type: String },
+    /** The comment itself, when the platform told us its address */
+    replyUrl:        { type: String, default: null },
     /** False when "post" was pressed but the comment was never seen on the page */
     isConfirmed:     { type: Boolean, default: false },
   },

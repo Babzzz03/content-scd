@@ -73,27 +73,25 @@ const initAgenda = async () => {
     }
   })
 
-  // ── Engagement automation (reply to top tweets) ───────────────────────────
+  // ── Comments under other people's posts ───────────────────────────
   defineBrowserJob('engage', { concurrency: 2 }, async (job) => {
     const AutomationHub = require('../../automation')
-    const { attempt = 0, ...payload } = job.attrs.data
+    const payload = job.attrs.data
     const health = require('../services/accountHealth.service')
-    const isInstagram = payload.platform === 'instagram'
     let account
     let hasStarted = false
     try {
       const PlatformAccount = require('../models/PlatformAccount')
       const { decryptObject } = require('../services/encryption.service')
-      account = await PlatformAccount.findOne({ _id: payload.platformAccountId, isActive: true })
+      account = await PlatformAccount.findOne({ _id: payload.platformAccountId, platform: payload.platform, isActive: true })
         .select('+encryptedCredentials')
       if (!account) throw new Error('No active platform account found for this engagement')
 
-      if (isInstagram) {
-        await health.assertUsable(account._id, { kind: 'comment', siblings: await health.findSiblings(account.platform, account.username) })
-        await health.recordSessionStart(account)
-        hasStarted = true
-        payload.guard = require('../services/outreachComments.service').guardFor(account)
-      }
+      await health.assertUsable(account._id, { kind: 'comment', siblings: await health.findSiblings(account.platform, account.username) })
+      const guard = require('../services/outreachComments.service').guardFor(account)
+      if (!(await guard.left())) return logger.info('engage: the daily limit is used up', { platform: payload.platform })
+      await health.recordSessionStart(account)
+      hasStarted = true
 
       // Read here, not when queued, so a comment always uses the latest version of the voice
       const BrandVoice = require('../models/BrandVoice')
@@ -102,23 +100,17 @@ const initAgenda = async () => {
       const sessionsDir = path.resolve(process.env.SESSIONS_DIR || './automation/sessions')
       await AutomationHub.publish({
         ...payload,
+        guard,
         brandVoice,
         cookie: decryptObject(account.encryptedCredentials),
         username: account.username,
         sessionFile: account.sessionFile ? path.resolve(sessionsDir, account.sessionFile) : null,
       })
-      if (hasStarted) await health.recordSuccess(account)
+      await health.recordSuccess(account)
     } catch (err) {
+      // Never tried again by itself. After a warning that makes things worse,
+      // and the user can simply start another run
       if (hasStarted) await health.recordFailure(account, err)
-      // Instagram is never tried again by itself. After a warning that makes things
-      // worse, and the user can simply start another run
-      if (isInstagram) throw err
-      const retryDisabled = process.env.DISABLE_AUTO_RETRY === 'true'
-      if (!retryDisabled && attempt < 2) {
-        const delayMs = (attempt + 1) * 3 * 60 * 1000  // 3 min, 6 min
-        await agenda.schedule(new Date(Date.now() + delayMs), 'engage', { ...payload, attempt: attempt + 1 })
-        logger.info('engage: retry scheduled', { platform: payload.platform, attempt: attempt + 1 })
-      }
       throw err
     }
   })

@@ -46,6 +46,8 @@ const BUDGET = {
   cooldown: {
     rateLimited:  45 * 60 * 1000,        // soft throttle, back off and retry later
     checkpoint:   7 * 24 * 60 * 60 * 1000, // effectively "stop until a human fixes it"
+    /** X refusing a reply means it already suspects the account, so leave it a day */
+    refused:      24 * 60 * 60 * 1000,
     breakerTrip:  6 * 60 * 60 * 1000,
   },
 
@@ -56,6 +58,9 @@ const BUDGET = {
    */
   requireInboxHistoryBeforeDm: true,
 }
+
+const PLATFORM_LABELS = { x: 'X', linkedin: 'LinkedIn', instagram: 'Instagram' }
+const labelOf = (account) => PLATFORM_LABELS[account.platform] || 'The platform'
 
 // ─── Rolling window helpers ───────────────────────────────────────────────────
 
@@ -142,8 +147,8 @@ const canRun = (account, { kind = 'discovery', siblings = null } = {}) => {
     return {
       ok: false,
       retryAfterMs: 0,
-      reason: 'Instagram is asking this account to verify its identity. '
-            + 'Open Instagram in a browser, complete the verification, then reconnect '
+      reason: `${labelOf(account)} is asking this account to verify its identity. `
+            + `Open ${labelOf(account)} in a browser, complete the verification, then reconnect `
             + 'the account with a fresh cookie. Automation stays off until you do.',
     }
   }
@@ -157,7 +162,7 @@ const canRun = (account, { kind = 'discovery', siblings = null } = {}) => {
     return {
       ok: false,
       retryAfterMs: ms,
-      reason: `Cooling down for ${Math.ceil(ms / 60000)} more minute(s): ${account.healthReason || 'recent throttling'}`,
+      reason: `Cooling down for ${ms > 2 * HOUR_MS ? `${Math.ceil(ms / HOUR_MS)} more hours` : `${Math.ceil(ms / 60000)} more minute(s)`}: ${account.healthReason || 'recent throttling'}`,
     }
   }
 
@@ -272,7 +277,7 @@ const recordFailure = async (account, err) => {
       for (const sib of siblings) {
         if (String(sib._id) === String(account._id)) continue
         sib.health = 'checkpointed'
-        sib.healthReason = 'Instagram requires identity verification'
+        sib.healthReason = `${labelOf(account)} requires identity verification`
         sib.healthAt = new Date()
         sib.cooldownUntil = new Date(Date.now() + BUDGET.cooldown.checkpoint)
         await sib.save()
@@ -289,7 +294,7 @@ const recordFailure = async (account, err) => {
 
   if (isCheckpoint) {
     account.health = 'checkpointed'
-    account.healthReason = 'Instagram requires identity verification'
+    account.healthReason = `${labelOf(account)} requires identity verification`
     account.healthAt = new Date()
     account.cooldownUntil = new Date(Date.now() + BUDGET.cooldown.checkpoint)
     logger.error('accountHealth: CHECKPOINT detected, automation halted', {
@@ -297,12 +302,13 @@ const recordFailure = async (account, err) => {
     })
   } else if (isRateLimit) {
     account.health = 'rate_limited'
-    account.healthReason = 'Instagram rate limited this account'
+    const pauseMs = account.platform === 'x' && err?.code === 'ACTION_BLOCKED' ? BUDGET.cooldown.refused : BUDGET.cooldown.rateLimited
+    account.healthReason = `${labelOf(account)} rate limited this account`
     account.healthAt = new Date()
-    account.cooldownUntil = new Date(Date.now() + BUDGET.cooldown.rateLimited)
+    account.cooldownUntil = new Date(Date.now() + pauseMs)
     logger.warn('accountHealth: rate limited, cooling down', {
       account: account.username,
-      minutes: BUDGET.cooldown.rateLimited / 60000,
+      minutes: pauseMs / 60000,
     })
   } else if (isAuthDead) {
     account.health = 'disabled'

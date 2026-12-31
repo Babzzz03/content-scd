@@ -58,7 +58,7 @@ const suggestAnswers = async (req, res) => {
     return connectionProblem(req, res, err, 'We could not load that comment. Please try again in a moment.')
   }
   const { post, comment } = found
-  const brandVoice = await BrandVoice.findOne({ user: req.user._id })
+  const brandVoice = await BrandVoice.activeFor(req.user._id)
   const { kind, known, answers } = await deepseek.generateCommentAnswers({
     postText: post.content,
     comment: comment.text,

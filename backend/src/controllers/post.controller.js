@@ -249,7 +249,7 @@ const engageNow = async (req, res) => {
   }
 
   const BrandVoice = require('../models/BrandVoice')
-  const brandVoiceDoc = await BrandVoice.findOne({ user: req.user._id }).lean()
+  const brandVoiceDoc = await BrandVoice.activeFor(req.user._id).lean()
   const niche = brandVoiceDoc?.industry || brandVoiceDoc?.targetAudience || topic
 
   const { getAgenda } = require('../jobs/agenda')
@@ -258,6 +258,8 @@ const engageNow = async (req, res) => {
     // Only the id. The queue lives in MongoDB, so a cookie here would sit there
     // in plain text until an instance with a browser runs the job.
     platformAccountId: String(account._id),
+    // The user may switch to another brand before the job runs
+    brandVoiceId: brandVoiceDoc && String(brandVoiceDoc._id),
     postType: 'engage',
     targetType: targetType || 'topic',
     topic,

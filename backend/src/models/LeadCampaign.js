@@ -39,6 +39,9 @@ const leadCampaignSchema = new mongoose.Schema(
       required: function () { return this.source !== 'google_maps' },
     },
 
+    /** The brand this campaign speaks for, kept when the user switches to another */
+    brandVoice: { type: mongoose.Schema.Types.ObjectId, ref: 'BrandVoice' },
+
     status: {
       type: String,
       enum: ['draft', 'discovering', 'ready', 'sending', 'paused', 'completed', 'error'],

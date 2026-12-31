@@ -10,6 +10,7 @@ import { Badge } from "@/components/ui/badge"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { POST_KINDS } from "@/lib/post-strategies"
 import type { BrandVoice, ContentTone, Platform, PostType, PostWizardState } from "@/lib/types"
+import { BrandSwitcher } from "@/components/brand-voice/brand-switcher"
 import { cn } from "@/lib/utils"
 
 const TONES: { value: ContentTone; label: string; emoji: string }[] = [
@@ -107,6 +108,8 @@ export function StepAIInput({ platform, postType, aiInput, hasBrandVoice, brandV
               onCheckedChange={(checked) => onChange({ useBrandVoice: checked })}
             />
           </div>
+
+          <BrandSwitcher hideManage className="mt-3" />
 
           {usingBrandVoice && (
             <div className="mt-3 pt-3 border-t border-primary/20 grid grid-cols-2 gap-2">

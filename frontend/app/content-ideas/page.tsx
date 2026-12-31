@@ -20,7 +20,7 @@ import { IdeaCard } from "@/components/content-ideas/idea-card"
 import { ScheduleDatePicker } from "@/components/post-wizard/schedule-date-picker"
 import { generateContentIdeas, generateVideoPrompt } from "@/lib/ai-mock"
 import { contentIdeasApi } from "@/lib/api/content-ideas"
-import { useBrandVoice as useSavedBrandVoice } from "@/hooks/use-brand-voice"
+import { useBrandVoice as useSavedBrandVoice } from "@/lib/brand-voice-context"
 import { usePostsContext } from "@/lib/posts-context"
 import { useAIProvider } from "@/lib/ai-provider-context"
 import type { Platform, ContentTone, ContentIdeaType, ContentIdea } from "@/lib/types"
@@ -76,11 +76,12 @@ export default function ContentIdeasPage() {
 
   const { addScheduledPost } = usePostsContext()
   const { activeProvider } = useAIProvider()
-  const { brandVoice, hasBrandVoice } = useSavedBrandVoice()
+  const { brandVoice, hasBrandVoice, isLoading: isBrandLoading } = useSavedBrandVoice()
 
   useEffect(() => {
-    if (!hasBrandVoice) setUseBrandVoice(false)
-  }, [hasBrandVoice])
+    // Not known yet is not the same as none
+    if (!isBrandLoading) setUseBrandVoice(hasBrandVoice)
+  }, [hasBrandVoice, isBrandLoading])
 
   useEffect(() => {
     const loadSavedIdeas = async () => {

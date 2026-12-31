@@ -8,6 +8,7 @@ import { PostsProvider } from "@/lib/posts-context"
 import { AIProviderProvider } from "@/lib/ai-provider-context"
 import { AccountsProvider } from "@/lib/accounts-context"
 import { UserProvider } from "@/lib/user-context"
+import { BrandVoiceProvider } from "@/lib/brand-voice-context"
 import { TourProvider } from "@/lib/tour-context"
 import { TourOverlay } from "@/components/tour/tour-overlay"
 
@@ -44,13 +45,15 @@ export default function RootLayout({
           <AIProviderProvider>
             <AccountsProvider>
               <UserProvider>
-                <PostsProvider>
-                  <TourProvider>
-                    {children}
-                    <TourOverlay />
-                    <Toaster richColors position="top-right" />
-                  </TourProvider>
-                </PostsProvider>
+                <BrandVoiceProvider>
+                  <PostsProvider>
+                    <TourProvider>
+                      {children}
+                      <TourOverlay />
+                      <Toaster richColors position="top-right" />
+                    </TourProvider>
+                  </PostsProvider>
+                </BrandVoiceProvider>
               </UserProvider>
             </AccountsProvider>
           </AIProviderProvider>

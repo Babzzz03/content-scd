@@ -22,8 +22,7 @@ import { CrossPostPanel } from "./cross-post-panel"
 import { ScheduleDatePicker } from "./schedule-date-picker"
 import { generatePostContent } from "@/lib/ai-mock"
 import { ApiError } from "@/lib/api/client"
-import { brandVoiceApi } from "@/lib/api/brand-voice"
-import { useBrandVoice } from "@/hooks/use-brand-voice"
+import { useBrandVoice } from "@/lib/brand-voice-context"
 import { useCrossPosts } from "@/hooks/use-cross-posts"
 import { useImageData } from "@/hooks/use-image-data"
 import { PLATFORM_LABELS } from "@/components/ui/platform-icons"
@@ -174,18 +173,16 @@ interface PostWizardProps {
 }
 
 export function PostWizard({ platform, open, onClose, prefill, imported }: PostWizardProps) {
-  const { brandVoice, hasBrandVoice } = useBrandVoice()
+  const { brandVoice, hasBrandVoice, pinFlyer } = useBrandVoice()
   // Writing a post takes seconds, and on a slow connection the brand can arrive
   // in that time. The pick has to use the brand as it is then, not at the click.
-  const [newPin, setNewPin] = useState<string | null>(null)
-  const flyerPin = newPin ?? brandVoice.flyerPin
+  const { flyerPin } = brandVoice
   const brandStyle = useRef({ look: brandVoice.flyerLook, pin: flyerPin })
   useEffect(() => { brandStyle.current = { look: brandVoice.flyerLook, pin: flyerPin } }, [brandVoice.flyerLook, flyerPin])
 
   const handlePin = async (id: string) => {
     try {
-      await brandVoiceApi.pinFlyer(id)
-      setNewPin(id)
+      await pinFlyer(id)
       toast.success(id ? "Every new flyer will use this design" : "Flyers will vary again", {
         description: id ? "You can change this here or in Brand Voice." : undefined,
       })

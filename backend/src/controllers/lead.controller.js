@@ -2,6 +2,7 @@ const Lead         = require('../models/Lead')
 const PlatformAccount = require('../models/PlatformAccount')
 const accountHealth   = require('../services/accountHealth.service')
 const LeadCampaign = require('../models/LeadCampaign')
+const BrandVoice = require('../models/BrandVoice')
 const { getAgenda } = require('../jobs/agenda')
 const { sendLeadDm, draftForLead, canSendNow, resolveDailyCap } = require('../services/leadGen.service')
 const { OUTREACH } = require('../config/constants')
@@ -85,8 +86,10 @@ const createCampaign = async (req, res) => {
     OUTREACH.dm.dailyCapMax
   )
 
+  const brandVoice = await BrandVoice.activeFor(req.user._id).select('_id').lean()
   const campaign = await LeadCampaign.create({
     user: req.user._id,
+    brandVoice: brandVoice?._id,
     name: name.trim(),
     source,
     region: req.body.region || 'NG',

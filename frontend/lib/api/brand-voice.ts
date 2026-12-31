@@ -1,6 +1,6 @@
-import { get, post, put } from "./client"
+import { del, get, post, put } from "./client"
 import { logoColor } from "@/lib/logo"
-import type { BrandVoice, ContentTone } from "@/lib/types"
+import type { BrandVoice, BrandVoiceSummary, ContentTone } from "@/lib/types"
 
 interface ApiBrandVoice {
   _id: string
@@ -92,9 +92,7 @@ export function createEmptyBrandVoice(): BrandVoice {
   }
 }
 
-function mapApiBrandVoice(doc: ApiBrandVoice | null): BrandVoice {
-  if (!doc) return createEmptyBrandVoice()
-
+function mapApiBrandVoice(doc: ApiBrandVoice): BrandVoice {
   return {
     id: doc._id,
     websiteUrl: doc.websiteUrl ?? "",
@@ -156,27 +154,45 @@ function toApiPayload(brand: Partial<BrandVoice>) {
       emojiGuideline: brand.emojiGuideline ?? "",
       hashtagStrategy: brand.hashtagStrategy ?? "",
       platformNotes: brand.platformNotes ?? {},
+      // Left out unless a new analysis set them, so saving never clears them
+      toneGuidelines: brand.toneGuidelines,
+      signaturePhrases: brand.signaturePhrases,
     },
   }
 }
 
-export const brandVoiceApi = {
-  get: async () => {
-    const res = await get<{ data: { brandVoice: ApiBrandVoice | null } }>("/brand-voice")
-    return mapApiBrandVoice(res.data.brandVoice)
-  },
+/** The voice in use, and all of them to switch between. */
+export interface BrandVoices {
+  active: BrandVoice | null
+  voices: BrandVoiceSummary[]
+}
 
+interface ApiOverview {
+  data: { brandVoice: ApiBrandVoice | null; brandVoices: ApiBrandVoice[] }
+}
+
+const toBrandVoices = ({ data }: ApiOverview): BrandVoices => ({
+  active: data.brandVoice && mapApiBrandVoice(data.brandVoice),
+  voices: data.brandVoices.map(({ _id, brandName = "", industry = "" }) => ({ id: _id, brandName, industry })),
+})
+
+export const brandVoiceApi = {
+  list: async () => toBrandVoices(await get<ApiOverview>("/brand-voice")),
+
+  switchTo: async (id: string) => toBrandVoices(await put<ApiOverview>(`/brand-voice/${id}/active`)),
+
+  remove: async (id: string) => toBrandVoices(await del<ApiOverview>(`/brand-voice/${id}`)),
+
+  /** A brand without an id is added as a new one, and switched to. */
   save: async (brand: Partial<BrandVoice>) => {
-    const res = await put<{ data: { brandVoice: ApiBrandVoice | null } }>(
-      "/brand-voice",
-      toApiPayload(brand)
-    )
+    const target = brand.id ? { id: brand.id } : { isNew: true }
+    const res = await put<{ data: { brandVoice: ApiBrandVoice } }>("/brand-voice", { ...toApiPayload(brand), ...target })
     return mapApiBrandVoice(res.data.brandVoice)
   },
 
   /** Sends only this one field, so nothing else in the brand is touched. */
-  pinFlyer: async (flyerPin: string) => {
-    await put("/brand-voice", { flyerPin })
+  pinFlyer: async (id: string, flyerPin: string) => {
+    await put("/brand-voice", { id, flyerPin })
   },
 
   /** Draft a brand voice from a website. Nothing is saved until save() is called. */

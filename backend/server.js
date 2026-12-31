@@ -73,6 +73,7 @@ const PORT = parseInt(process.env.PORT || '5000', 10)
 ;(async () => {
   try {
     await connectDB()
+    await require('./src/models/BrandVoice').dropOldIndex()
     /**
      * Job processing is optional per instance.
      *

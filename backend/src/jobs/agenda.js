@@ -95,9 +95,9 @@ const initAgenda = async () => {
         payload.guard = require('../services/outreachComments.service').guardFor(account)
       }
 
-      // Read here, not when queued, so a comment always uses the latest brand voice
+      // Read here, not when queued, so a comment always uses the latest version of the voice
       const BrandVoice = require('../models/BrandVoice')
-      const brandVoice = await BrandVoice.findOne({ user: account.user }).lean()
+      const brandVoice = await BrandVoice.forWork(account.user, payload.brandVoiceId).lean()
 
       const sessionsDir = path.resolve(process.env.SESSIONS_DIR || './automation/sessions')
       await AutomationHub.publish({

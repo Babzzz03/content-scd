@@ -40,8 +40,9 @@ export const generateApi = {
     useBrandVoice?: boolean
   }) => post<{ data: { ideas: unknown[] } }>('/generate/post-ideas', params),
 
-  /** Generate AI brand voice profile from inputs */
+  /** Generate AI brand voice profile from inputs. Without an id it is only a draft */
   brandVoice: (params: {
+    id?: string
     brandName?: string
     industry?: string
     tagline?: string

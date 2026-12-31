@@ -1,8 +1,12 @@
 const mongoose = require('mongoose')
+const logger = require('../utils/logger')
 
 const brandVoiceSchema = new mongoose.Schema(
   {
-    user: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true, unique: true },
+    user: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
+
+    /** When the user last switched to this voice. The latest one is the voice in use */
+    activeAt: { type: Date, default: null },
 
     // Raw inputs from the user
     websiteUrl: { type: String, trim: true },
@@ -51,5 +55,36 @@ const brandVoiceSchema = new mongoose.Schema(
   },
   { timestamps: true }
 )
+
+brandVoiceSchema.index({ user: 1, activeAt: -1 })
+
+/** The voice the user has switched to. Null when they have none. */
+brandVoiceSchema.statics.activeFor = function (user) {
+  return this.findOne({ user }).sort({ activeAt: -1, createdAt: 1 })
+}
+
+/**
+ * The voice for work that was set up earlier, such as a lead campaign. The user may
+ * have switched since, and that work must not start speaking for another business.
+ * A deleted voice gives null for the same reason. Work from before there could be
+ * several voices has no id, and belongs to the first one.
+ */
+brandVoiceSchema.statics.forWork = function (user, id) {
+  return id ? this.findOne({ _id: id, user }) : this.findOne({ user }).sort({ createdAt: 1 })
+}
+
+/**
+ * There used to be one voice per user, kept that way by a unique index. Mongoose
+ * never drops an index, so until this runs every second voice is refused.
+ */
+brandVoiceSchema.statics.dropOldIndex = async function () {
+  try {
+    await this.collection.dropIndex('user_1')
+    logger.info('BrandVoice: old one-per-user index dropped')
+  } catch (err) {
+    const isGone = err.codeName === 'IndexNotFound' || err.codeName === 'NamespaceNotFound'
+    if (!isGone) logger.error('BrandVoice: old index not dropped, a second voice cannot be saved', { code: err.code, err: err.message })
+  }
+}
 
 module.exports = mongoose.model('BrandVoice', brandVoiceSchema)

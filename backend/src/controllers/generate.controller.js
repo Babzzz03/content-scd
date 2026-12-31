@@ -1,12 +1,13 @@
+const { isValidObjectId } = require('mongoose')
 const deepseek = require('../services/deepseek.service')
 const { readWebsite, WebsiteError } = require('../services/brandWebsite.service')
 const { readBrandLook } = require('../services/brandLook.service')
 const BrandVoice = require('../models/BrandVoice')
-const { ok, badRequest } = require('../utils/apiResponse')
+const { ok, badRequest, notFound } = require('../utils/apiResponse')
 const { isValidPlatform } = require('../utils/helpers')
 
-/** Load brand voice for the requesting user (may be null) */
-const getBrandVoice = async (userId) => BrandVoice.findOne({ user: userId })
+/** Load the brand voice in use for the requesting user (may be null) */
+const getBrandVoice = async (userId) => BrandVoice.activeFor(userId)
 
 // ─── Generate post content ────────────────────────────────────────────────────
 
@@ -93,8 +94,10 @@ const generatePostIdeas = async (req, res) => {
 
 // ─── Generate brand voice ─────────────────────────────────────────────────────
 
+/** Updates the voice with the given id. Without one this is a new voice, which is only drafted: the user saves it. */
 const generateBrandVoice = async (req, res) => {
   const {
+    id,
     brandName, industry, tagline, targetAudience, brandValues,
     toneKeywords, competitors, sampleContent, styleNotes,
   } = req.body
@@ -115,25 +118,25 @@ const generateBrandVoice = async (req, res) => {
   const resolvedSampleContent = profile.aboutBrandSummary || sampleContent || ''
   const resolvedStyleNotes = profile.styleNotes || profile.toneGuidelines || styleNotes || ''
 
-  // Upsert to DB
-  const doc = await BrandVoice.findOneAndUpdate(
-    { user: req.user._id },
-    {
-      user: req.user._id,
-      brandName,
-      industry,
-      tagline: resolvedTagline,
-      targetAudience: resolvedTargetAudience,
-      brandValues: resolvedBrandValues,
-      toneKeywords: resolvedToneKeywords,
-      competitorBrands: competitors || [],
-      sampleContent: resolvedSampleContent,
-      styleNotes: resolvedStyleNotes,
-      voiceProfile: profile,
-      isGenerated: true,
-    },
-    { upsert: true, new: true }
-  )
+  const fields = {
+    brandName,
+    industry,
+    tagline: resolvedTagline,
+    targetAudience: resolvedTargetAudience,
+    brandValues: resolvedBrandValues,
+    toneKeywords: resolvedToneKeywords,
+    competitorBrands: competitors || [],
+    sampleContent: resolvedSampleContent,
+    styleNotes: resolvedStyleNotes,
+    voiceProfile: profile,
+    isGenerated: true,
+  }
+  if (!id) return ok(res, { brandVoice: fields }, 'Brand voice profile drafted')
+
+  const doc = isValidObjectId(id)
+    ? await BrandVoice.findOneAndUpdate({ _id: id, user: req.user._id }, fields, { new: true })
+    : null
+  if (!doc) return notFound(res, 'That brand voice no longer exists')
   ok(res, { brandVoice: doc }, 'Brand voice profile generated')
 }
 

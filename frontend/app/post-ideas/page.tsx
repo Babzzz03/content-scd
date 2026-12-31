@@ -24,7 +24,7 @@ import { Separator } from "@/components/ui/separator"
 import { PostWizard } from "@/components/post-wizard/post-wizard"
 import { generatePostIdeas } from "@/lib/ai-mock"
 import { ApiError } from "@/lib/api/client"
-import { useBrandVoice as useSavedBrandVoice } from "@/hooks/use-brand-voice"
+import { useBrandVoice as useSavedBrandVoice } from "@/lib/brand-voice-context"
 import { useAIProvider } from "@/lib/ai-provider-context"
 import type { Platform, ContentTone, PostIdea, PostType } from "@/lib/types"
 import { cn } from "@/lib/utils"
@@ -268,11 +268,12 @@ export default function PostIdeasPage() {
   } | null>(null)
 
   const { activeProvider } = useAIProvider()
-  const { brandVoice, hasBrandVoice } = useSavedBrandVoice()
+  const { brandVoice, hasBrandVoice, isLoading: isBrandLoading } = useSavedBrandVoice()
 
   useEffect(() => {
-    if (!hasBrandVoice) setUseBrandVoice(false)
-  }, [hasBrandVoice])
+    // Not known yet is not the same as none
+    if (!isBrandLoading) setUseBrandVoice(hasBrandVoice)
+  }, [hasBrandVoice, isBrandLoading])
 
   const togglePlatform = (p: Platform) => {
     setSelectedPlatforms((prev) =>

@@ -1,6 +1,6 @@
 "use client"
 
-import { useState, useEffect } from "react"
+import { useState } from "react"
 import {
   TrendingUp,
   Sparkles,
@@ -31,9 +31,8 @@ import { Label } from "@/components/ui/label"
 import { Separator } from "@/components/ui/separator"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { generateMarketingStrategy } from "@/lib/ai-mock"
-import { brandVoiceApi } from "@/lib/api/brand-voice"
+import { useBrandVoice } from "@/lib/brand-voice-context"
 import { useAIProvider } from "@/lib/ai-provider-context"
-import type { BrandVoice } from "@/lib/types"
 import { cn } from "@/lib/utils"
 import { toast } from "sonner"
 import type {
@@ -178,14 +177,10 @@ export default function MarketingStrategyPage() {
   const [input, setInput] = useState<MarketingStrategyInput>(INITIAL_INPUT)
   const [strategy, setStrategy] = useState<MarketingStrategy | null>(null)
   const [isGenerating, setIsGenerating] = useState(false)
-  const [brandVoice, setBrandVoice] = useState<BrandVoice | null>(null)
+  const { brandVoice: savedVoice, hasBrandVoice } = useBrandVoice()
+  const brandVoice = hasBrandVoice ? savedVoice : null
   const { activeProvider } = useAIProvider()
 
-  useEffect(() => {
-    brandVoiceApi.get().then((bv) => {
-      if (bv.brandName) setBrandVoice(bv)
-    }).catch(() => {})
-  }, [])
   const [activeTab, setActiveTab] = useState<
     "overview" | "pillars" | "tactics" | "tools" | "kpis" | "roadmap"
   >("overview")

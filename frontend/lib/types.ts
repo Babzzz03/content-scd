@@ -260,6 +260,9 @@ export interface BrandVoice {
   emojiGuideline?: string
   hashtagStrategy?: string
   platformNotes?: Partial<Record<Platform, string>>
+  /** From the AI analysis. Not shown, but the AI writes with them */
+  toneGuidelines?: string
+  signaturePhrases?: string[]
   primaryColor?: string // #rrggbb, used on every flyer
   logoUrl?: string      // our stored copy, or image data that is not saved yet
   flyerLook?: string    // id from FLYER_LOOKS, or empty to match each post by mood
@@ -268,6 +271,9 @@ export interface BrandVoice {
   createdAt: Date
   updatedAt: Date
 }
+
+/** What the brand switcher needs of each voice */
+export type BrandVoiceSummary = Pick<BrandVoice, "id" | "brandName" | "industry">
 
 // ─── Reply Composer ───────────────────────────────────────────────────────────
 export interface ReplyComposerInput {

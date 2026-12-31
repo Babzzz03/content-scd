@@ -405,11 +405,11 @@ const draftForLead = async (leadId) => {
   await lead.save()
 
   // Brand voice is optional; drafting works without it
-  let brandVoice = null
-  try {
-    const BrandVoice = require('../models/BrandVoice')
-    brandVoice = await BrandVoice.findOne({ user: lead.user, isGenerated: true })
-  } catch { /* no brand voice configured */ }
+  const BrandVoice = require('../models/BrandVoice')
+  const brandVoice = await BrandVoice.forWork(lead.user, campaign.brandVoice).catch((err) => {
+    logger.warn('Brand voice not loaded, drafting without it', { leadId, err: err.message })
+    return null
+  })
 
   const draft = await draftLeadDm({ lead, offer, brandVoice, angle: verdict.angle })
 

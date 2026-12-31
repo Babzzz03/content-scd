@@ -16,6 +16,7 @@ import {
 } from "@/components/ui/dropdown-menu"
 import { useUser, getInitials, PLAN_COLORS, PLAN_LABELS } from "@/lib/user-context"
 import { useTour } from "@/lib/tour-context"
+import { BrandSwitcher } from "@/components/brand-voice/brand-switcher"
 import { ThemeToggle } from "@/components/layout/theme-toggle"
 import { cn } from "@/lib/utils"
 
@@ -26,10 +27,11 @@ export function AppHeader() {
   return (
     <header className="flex h-12 shrink-0 items-center justify-between border-b px-4">
       {/* Left: sidebar trigger + brand */}
-      <div className="flex items-center gap-2">
+      <div className="flex min-w-0 items-center gap-2">
         <SidebarTrigger className="-ml-1" />
         <Separator orientation="vertical" className="mr-2 h-4" />
-        <span className="text-sm text-muted-foreground">PostFlow</span>
+        <span className="hidden text-sm text-muted-foreground sm:inline">PostFlow</span>
+        <BrandSwitcher />
       </div>
 
       {/* Right: theme toggle + tour + user avatar */}

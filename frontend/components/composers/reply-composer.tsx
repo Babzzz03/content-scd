@@ -33,7 +33,8 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { TargetSelector, describeTarget, type TargetConfig } from "./target-selector"
 import { generateReplies } from "@/lib/ai-mock"
 import { AutomationLog } from "@/components/automation/automation-log"
-import { useBrandVoice as useSavedBrandVoice } from "@/hooks/use-brand-voice"
+import { BrandSwitcher } from "@/components/brand-voice/brand-switcher"
+import { useBrandVoice as useSavedBrandVoice } from "@/lib/brand-voice-context"
 import { useAccounts } from "@/lib/accounts-context"
 import { useAIProvider } from "@/lib/ai-provider-context"
 import { postsApi } from "@/lib/api/posts"
@@ -102,15 +103,15 @@ export function ReplyComposer({ platform, open, onClose }: ReplyComposerProps) {
 
   const { getAccount } = useAccounts()
   const { activeProvider } = useAIProvider()
-  const { hasBrandVoice } = useSavedBrandVoice()
+  const { hasBrandVoice, isLoading: isBrandLoading } = useSavedBrandVoice()
   const account = getAccount(platform)
 
   useEffect(() => {
-    if (!hasBrandVoice) {
-      setUseBrandVoice(false)
-      setAutoBrandVoice(false)
-    }
-  }, [hasBrandVoice])
+    // Not known yet is not the same as none
+    if (isBrandLoading) return
+    setUseBrandVoice(hasBrandVoice)
+    setAutoBrandVoice(hasBrandVoice)
+  }, [hasBrandVoice, isBrandLoading])
 
   const isTargetValid =
     target.type === "trending" || target.type === "recent" || target.value.trim().length > 0
@@ -415,7 +416,10 @@ export function ReplyComposer({ platform, open, onClose }: ReplyComposerProps) {
             </div>
 
             <div className="flex items-center justify-between rounded-lg border bg-muted/50 px-4 py-3">
-              <p className="text-sm">Use Brand Voice</p>
+              <div className="flex min-w-0 items-center gap-3">
+                <p className="text-sm">Use Brand Voice</p>
+                <BrandSwitcher hideManage />
+              </div>
               <Switch checked={useBrandVoice} onCheckedChange={setUseBrandVoice} disabled={!hasBrandVoice} />
             </div>
 

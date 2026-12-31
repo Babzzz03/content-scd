@@ -503,6 +503,7 @@ export async function generateVideoPrompt(
 
 export async function analyzeBrandVoice(
   input: {
+    id?: string
     brandName?: string
     industry?: string
     targetAudience?: string
@@ -516,6 +517,7 @@ export async function analyzeBrandVoice(
   _provider: AIProviderID | null = null
 ) {
   const res = await generateApi.brandVoice({
+    id: input.id || undefined,
     brandName: input.brandName,
     industry: input.industry,
     tagline: input.tagline,
@@ -546,6 +548,8 @@ export async function analyzeBrandVoice(
     personalityAdjectives,
     languageToUse,
     languageToAvoid,
+    toneGuidelines: str(profile.toneGuidelines),
+    signaturePhrases,
     contentPillars,
     emojiGuideline: str(profile.emojiGuideline),
     hashtagStrategy: str(profile.hashtagStrategy),

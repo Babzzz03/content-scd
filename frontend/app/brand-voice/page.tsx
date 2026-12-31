@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useState } from "react"
+import { useState } from "react"
 import {
   Mic2,
   Plus,
@@ -31,6 +31,8 @@ import { BrandLookCard } from "@/components/brand-voice/brand-look-card"
 import { FlyerLookCard } from "@/components/brand-voice/flyer-look-card"
 import { WebsiteAutofill } from "@/components/brand-voice/website-autofill"
 import { brandVoiceApi, createEmptyBrandVoice, type WebsiteBrandDraft } from "@/lib/api/brand-voice"
+import { useBrandVoice } from "@/lib/brand-voice-context"
+import { DeleteBrand } from "@/components/brand-voice/delete-brand"
 import type { BrandVoice, ContentTone } from "@/lib/types"
 import { cn } from "@/lib/utils"
 import { toast } from "sonner"
@@ -83,42 +85,22 @@ const FACT_FIELDS: (keyof BrandVoice)[] = [
 const PLATFORM_NOTE_LABELS = { x: "X", linkedin: "LinkedIn", instagram: "Instagram" } as const
 
 export default function BrandVoicePage() {
-  const [brand, setBrand] = useState<Partial<BrandVoice>>(createEmptyBrandVoice())
-  const [savedBrand, setSavedBrand] = useState<Partial<BrandVoice>>(createEmptyBrandVoice())
+  const { brandVoice, voices, isLoading, error, refresh } = useBrandVoice()
+  const [draft, setDraft] = useState<Partial<BrandVoice> | null>(null)
+  // The draft carries its own id, so switching brand halfway cannot save it over another one
+  const brand = draft ?? brandVoice
+  const isNew = draft !== null && !draft.id && voices.length > 0
   const [fieldBackups, setFieldBackups] = useState<Partial<Record<keyof BrandVoice, unknown>>>({})
-  const [isEditing, setIsEditing] = useState(false)
+  const isEditing = draft !== null
   const [isAnalyzing, setIsAnalyzing] = useState(false)
-  const [isLoading, setIsLoading] = useState(true)
-  const [loadError, setLoadError] = useState("")
-  const [loadAttempt, setLoadAttempt] = useState(0)
   const [isSaving, setIsSaving] = useState(false)
   const [newKeyMessage, setNewKeyMessage] = useState("")
   const [newCompetitor, setNewCompetitor] = useState("")
   const [siteColors, setSiteColors] = useState<string[]>([])
   const [fieldsToCheck, setFieldsToCheck] = useState<(keyof BrandVoice)[]>([])
 
-  useEffect(() => {
-    const loadBrandVoice = async () => {
-      setIsLoading(true)
-      setLoadError("")
-      try {
-        const data = await brandVoiceApi.get()
-        setBrand(data)
-        setSavedBrand(data)
-      } catch (err: unknown) {
-        // Never fall back to an empty form. It looks like the saved brand is gone,
-        // and saving it would really wipe it.
-        setLoadError(err instanceof Error ? err.message : "Something went wrong.")
-      } finally {
-        setIsLoading(false)
-      }
-    }
-
-    loadBrandVoice()
-  }, [loadAttempt])
-
   const updateBrand = (updates: Partial<BrandVoice>) => {
-    setBrand((prev) => ({ ...prev, ...updates }))
+    setDraft((prev) => ({ ...(prev ?? brandVoice), ...updates }))
   }
 
   const hasFieldBackup = (field: keyof BrandVoice) =>
@@ -183,7 +165,6 @@ export default function BrandVoicePage() {
     applySuggestions(draft)
     setSiteColors(colors)
     setFieldsToCheck(inferred.filter((field) => FACT_FIELDS.includes(field)))
-    setIsEditing(true)
     toast.success("Your brand voice is filled in", {
       description: "Check the details, change anything you like, then save.",
     })
@@ -198,6 +179,7 @@ export default function BrandVoicePage() {
     setIsAnalyzing(true)
     try {
       const result = await analyzeBrandVoice({
+        id: brand.id,
         brandName: brand.brandName,
         industry: brand.industry,
         targetAudience: brand.targetAudience,
@@ -226,6 +208,7 @@ export default function BrandVoicePage() {
         hashtagStrategy: result.hashtagStrategy,
         platformNotes: result.platformNotes as BrandVoice["platformNotes"],
       })
+      updateBrand({ toneGuidelines: result.toneGuidelines, signaturePhrases: result.signaturePhrases })
 
       toast.success("AI analysis complete!", {
         description: "Generated suggestions have been applied. Use Revert on any field if needed.",
@@ -237,24 +220,28 @@ export default function BrandVoicePage() {
     }
   }
 
-  const handleCancel = () => {
-    setBrand(savedBrand)
+  const startEditing = (from: Partial<BrandVoice>) => {
     setFieldBackups({})
     setFieldsToCheck([])
-    setIsEditing(false)
+    setSiteColors([])
+    setDraft(from)
+  }
+
+  const stopEditing = () => {
+    setFieldBackups({})
+    setFieldsToCheck([])
+    setSiteColors([])
+    setDraft(null)
   }
 
   const handleSave = async () => {
     setIsSaving(true)
     try {
-      const saved = await brandVoiceApi.save(brand)
-      setBrand(saved)
-      setSavedBrand(saved)
-      setFieldBackups({})
-      setFieldsToCheck([])
-      setIsEditing(false)
+      await brandVoiceApi.save(brand)
+      await refresh()
+      stopEditing()
       toast.success("Brand Voice saved!", {
-        description: "Your brand profile has been updated",
+        description: isNew ? `The AI now writes as ${brand.brandName}. Switch any time at the top.` : "Your brand profile has been updated",
       })
     } catch (err: unknown) {
       toast.error(err instanceof Error ? err.message : "Failed to save brand voice")
@@ -274,15 +261,17 @@ export default function BrandVoicePage() {
     )
   }
 
-  if (loadError) {
+  // Never fall back to an empty form. It looks like the saved brand is gone.
+  // An error while editing must not take the draft away either.
+  if (error && !voices.length && !draft) {
     return (
       <div className="flex flex-1 items-center justify-center p-6">
         <Alert className="max-w-md">
           <RotateCcw />
           <AlertTitle>We could not load your brand voice</AlertTitle>
           <AlertDescription>
-            <p>{loadError} Anything you saved is still safe.</p>
-            <Button size="sm" className="mt-2" onClick={() => setLoadAttempt((n) => n + 1)}>
+            <p>{error} Anything you saved is still safe.</p>
+            <Button size="sm" className="mt-2" onClick={() => void refresh()}>
               Try again
             </Button>
           </AlertDescription>
@@ -314,7 +303,7 @@ export default function BrandVoicePage() {
             <Mic2 className="size-4 sm:size-5 text-primary" />
           </div>
           <div className="min-w-0">
-            <h1 className="text-base sm:text-xl font-semibold leading-tight">Brand Voice</h1>
+            <h1 className="text-base sm:text-xl font-semibold leading-tight">{isNew ? "New brand" : "Brand Voice"}</h1>
             <p className="text-xs text-muted-foreground mt-0.5 line-clamp-1 sm:line-clamp-none">
               Define your brand&apos;s personality to power smarter AI content
             </p>
@@ -323,7 +312,7 @@ export default function BrandVoicePage() {
         <div className="flex gap-2 shrink-0">
           {isEditing ? (
             <>
-              <Button variant="outline" size="sm" onClick={handleCancel} disabled={isSaving}>
+              <Button variant="outline" size="sm" onClick={stopEditing} disabled={isSaving}>
                 Cancel
               </Button>
               <Button size="sm" onClick={handleSave} disabled={isSaving}>
@@ -332,16 +321,25 @@ export default function BrandVoicePage() {
               </Button>
             </>
           ) : (
-            <Button size="sm" onClick={() => setIsEditing(true)}>
-              <Edit2 data-icon="inline-start" />
-              Edit Profile
-            </Button>
+            <>
+              {brandVoice.id && <DeleteBrand brand={brandVoice} />}
+              {voices.length > 0 && (
+                <Button variant="outline" size="sm" onClick={() => startEditing(createEmptyBrandVoice())}>
+                  <Plus data-icon="inline-start" />
+                  Add brand
+                </Button>
+              )}
+              <Button size="sm" onClick={() => startEditing(brandVoice)}>
+                <Edit2 data-icon="inline-start" />
+                Edit Profile
+              </Button>
+            </>
           )}
         </div>
       </div>
 
       <div className="p-4 sm:p-6 max-w-7xl">
-        <WebsiteAutofill initialUrl={savedBrand.websiteUrl} disabled={isSaving || isAnalyzing} onFilled={handleWebsiteFilled} />
+        <WebsiteAutofill key={brand.id || "new"} initialUrl={brand.websiteUrl} disabled={isSaving || isAnalyzing} onFilled={handleWebsiteFilled} />
 
         {fieldsToCheck.length > 0 && (
           <Alert className="mb-6">
@@ -361,7 +359,7 @@ export default function BrandVoicePage() {
           <Alert className="border-emerald-200 bg-emerald-50 dark:bg-emerald-950/20 mb-6">
             <CheckCircle2 className="size-4 text-emerald-600" />
             <AlertDescription className="text-sm text-emerald-700 dark:text-emerald-400">
-              <span className="font-medium">Brand Voice is active.</span> AI will use this profile
+              <span className="font-medium">{brand.brandName} is the brand in use.</span> AI will use this profile
               when &quot;Use Brand Voice&quot; is toggled on in post creation or content ideas.
             </AlertDescription>
           </Alert>

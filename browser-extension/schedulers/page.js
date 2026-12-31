@@ -66,19 +66,38 @@ const writeText = async (findEditor, text, writers) => {
 
 // ─── Pictures and videos ──────────────────────────────────────────────────────
 
-const attach = async (findInput, urls) => {
+const HAND_OVERS = 4
+
+/**
+ * `isTaken` says whether the page shows the files. X, in Chrome itself, ignores the
+ * first files it is given and takes the same ones the second time. Without
+ * `isTaken` they are given once, because giving them twice could add them twice.
+ */
+const attach = async (findInput, urls, isTaken) => {
   const files = await Promise.all(urls.map(async (url, i) => {
     const res = await fetch(url).catch(() => null)
     if (!res?.ok) stop("media")
     const blob = await res.blob()
-    return new File([blob], `postflow-${i + 1}.${blob.type.split("/")[1] || "jpg"}`, { type: blob.type })
+    // Cloudinary tells Chrome "video/mp4;codecs=avc1", and X ignores a file with
+    // anything but the plain type, without a word
+    const type = blob.type.split(";")[0].trim()
+    return new File([blob], `postflow-${i + 1}.${type.split("/")[1] || "jpg"}`, { type })
   }))
   const input = await waitFor(findInput, { step: "the picture button" })
   if (files.length > 1 && !input.multiple) stop("media")
-  const transfer = new DataTransfer()
-  for (const file of files) transfer.items.add(file)
-  input.files = transfer.files
-  input.dispatchEvent(new Event("change", { bubbles: true }))
+  const handOver = (field) => {
+    const transfer = new DataTransfer()
+    for (const file of files) transfer.items.add(file)
+    field.files = transfer.files
+    field.dispatchEvent(new Event("change", { bubbles: true }))
+  }
+  handOver(input)
+  if (!isTaken) return
+  for (let given = 1; !(await waitFor(isTaken, { seconds: 8 }).catch(() => false)); given++) {
+    if (given === HAND_OVERS) stop("media")
+    // Asked for again, because the page may have replaced it
+    handOver(await waitFor(findInput, { step: "the picture button" }))
+  }
 }
 
 const STALLED_SECONDS = 120

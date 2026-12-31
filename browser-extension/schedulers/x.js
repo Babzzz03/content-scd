@@ -36,9 +36,12 @@ const NEW = {
   // Its picture carries the name of whoever is about to post
   signedInAs: () => nameFrom(within(composer(), 'img[alt^="@"]')?.alt),
   findFiles: () => composer()?.querySelector('input[type="file"]'),
+  /** Shown at once, long before they are uploaded */
+  tilesOf: (part) => (NEW.findEditor(part).closest("[data-media-upload-dropzone]") ?? composer()).querySelectorAll("[data-media-tile]"),
   hasUploaded: (count, part) => {
-    const box = NEW.findEditor(part).closest("[data-media-upload-dropzone]")
-    const tiles = (box ?? composer()).querySelectorAll("[data-media-tile]")
+    const tiles = NEW.tilesOf(part)
+    // More than we gave: they came in twice, and must not go out like that
+    if (tiles.length > count) stop("media")
     if (all('button[aria-label^="Retry"]', composer()).some((b) => !b.closest("[inert]"))) stop("media")
     return tiles.length === count && !composer().querySelector("progress")
   },
@@ -183,7 +186,7 @@ const sendOnX = async ({ parts, at, username }) => {
     await writeText(() => x.findEditor(i), text, x === NEW ? ["type"] : ["paste", "type"])
     if (!mediaUrls.length) continue
     x.findEditor(i).focus()
-    await attach(x.findFiles, mediaUrls)
+    await attach(x.findFiles, mediaUrls, x.tilesOf && (() => x.tilesOf(i).length > 0))
     // X keeps the button off until every upload is done
     await waitForUpload(() => x.hasUploaded(mediaUrls.length, i) && x.findSubmit() && !isOff(x.findSubmit()), x.progress)
   }

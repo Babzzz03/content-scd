@@ -113,6 +113,12 @@ was no brand voice, which is also what a page looks like in its first second. It
 never came back on, so everything written there ignored the brand. Derive such a
 switch from the data, never store it from an effect.
 
+**Test the extension in Google Chrome itself.** Playwright's own Chromium passed
+every upload that failed for customers. In Chrome, Cloudinary answers with
+`video/mp4;codecs=avc1`, which X drops without a word, and X also ignores the first
+file it is given. Chrome only loads an unpacked extension from a script over
+`--remote-debugging-pipe` with `Extensions.loadUnpacked`.
+
 **A library can reject a promise nobody holds.** Cloudinary did so on every
 failed upload, next to the error it reports normally, and one bad connection took
 the whole server down. See `disable_promises` in `upload.middleware.js`.

@@ -15,6 +15,7 @@ import {
   Bot,
   AlertTriangle,
   Play,
+  Search,
 } from "lucide-react"
 import {
   Dialog,
@@ -34,6 +35,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { TargetSelector, describeTarget, type TargetConfig } from "./target-selector"
 import { generateEngagements } from "@/lib/ai-mock"
 import { AutomationLog } from "@/components/automation/automation-log"
+import { OutreachFinder, outreachSummary } from "@/components/platform/outreach-helper"
 import { useAccounts } from "@/lib/accounts-context"
 import { useAIProvider } from "@/lib/ai-provider-context"
 import { postsApi } from "@/lib/api/posts"
@@ -125,6 +127,8 @@ export function EngageComposer({ platform, open, onClose }: EngageComposerProps)
   const [isAutomating, setIsAutomating] = useState(false)
   const stopRef = useRef(false)
 
+  // X only from the customer's own hands: robots that reply there get accounts banned
+  const isAutomatic = platform !== "x"
   const { getAccount } = useAccounts()
   const { activeProvider } = useAIProvider()
   const account = getAccount(platform)
@@ -318,8 +322,8 @@ export function EngageComposer({ platform, open, onClose }: EngageComposerProps)
               Generate
             </TabsTrigger>
             <TabsTrigger value="automate" className="text-xs">
-              <Bot className="size-3 mr-1.5" />
-              Automate
+              {isAutomatic ? <Bot className="size-3 mr-1.5" /> : <Search className="size-3 mr-1.5" />}
+              {isAutomatic ? "Automate" : "Find posts"}
             </TabsTrigger>
           </TabsList>
 
@@ -483,7 +487,12 @@ export function EngageComposer({ platform, open, onClose }: EngageComposerProps)
 
           {/* ── Automate Tab ── */}
           <TabsContent value="automate" className="flex-1 overflow-y-auto px-6 py-5 mt-0">
-            {automationStatus === "running" || automationStatus === "completed" ? (
+            {!isAutomatic ? (
+              <div className="flex flex-col gap-4">
+                <p className="text-xs text-muted-foreground">{outreachSummary(platform)}</p>
+                <OutreachFinder platform={platform} />
+              </div>
+            ) : automationStatus === "running" || automationStatus === "completed" ? (
               <div className="space-y-4">
                 <AutomationLog
                   entries={logEntries}

@@ -243,7 +243,7 @@ const setHandover = async (req, res) =>
 const engageNow = async (req, res) => {
   const { platform, platformAccountId, topic, replyText, repeatCount = 1, tone, delayBetween, targetType } = req.body
   if (!platform || !topic || !replyText) return badRequest(res, 'platform, topic and replyText are required')
-  if (handover.isOwnBrowserOnly(platform)) return badRequest(res, "This no longer works on X. Use “Comment on other people's posts” instead: PostFlow writes, and you paste.")
+  if (handover.isOwnBrowserOnly(platform)) return badRequest(res, "This no longer works on X. Use “Comment on other people's posts” instead: PostFlow writes, and you press Reply.")
 
   const account = await PlatformAccount.findOne({ _id: platformAccountId, user: req.user._id }).select('+encryptedCredentials')
   if (!account) return notFound(res, 'Platform account not found')

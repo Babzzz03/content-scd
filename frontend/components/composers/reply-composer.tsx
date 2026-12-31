@@ -13,6 +13,7 @@ import {
   Play,
   Plus,
   X,
+  Search,
 } from "lucide-react"
 import {
   Dialog,
@@ -34,6 +35,7 @@ import { TargetSelector, describeTarget, type TargetConfig } from "./target-sele
 import { generateReplies } from "@/lib/ai-mock"
 import { AutomationLog } from "@/components/automation/automation-log"
 import { useBrandVoice as useSavedBrandVoice } from "@/hooks/use-brand-voice"
+import { OutreachFinder, outreachSummary } from "@/components/platform/outreach-helper"
 import { useAccounts } from "@/lib/accounts-context"
 import { useAIProvider } from "@/lib/ai-provider-context"
 import { postsApi } from "@/lib/api/posts"
@@ -100,6 +102,8 @@ export function ReplyComposer({ platform, open, onClose }: ReplyComposerProps) {
   const [isAutomating, setIsAutomating] = useState(false)
   const stopRef = useRef(false)
 
+  // X only from the customer's own hands: robots that reply there get accounts banned
+  const isAutomatic = platform !== "x"
   const { getAccount } = useAccounts()
   const { activeProvider } = useAIProvider()
   const { hasBrandVoice, isLoading: isBrandVoiceLoading } = useSavedBrandVoice()
@@ -180,7 +184,7 @@ export function ReplyComposer({ platform, open, onClose }: ReplyComposerProps) {
   }
 
   const handleStartAutomation = async () => {
-    if (!isTargetValid || !account.connected || !account.accountId) return
+    if (!isTargetValid || !account.cookieAccountId) return
     stopRef.current = false
     setIsAutomating(true)
     setAutomationStatus("running")
@@ -226,7 +230,7 @@ export function ReplyComposer({ platform, open, onClose }: ReplyComposerProps) {
     try {
       await postsApi.engage({
         platform,
-        platformAccountId: account.accountId,
+        platformAccountId: account.cookieAccountId,
         topic,
         replyText,
         repeatCount: actionsPerRun,
@@ -292,8 +296,8 @@ export function ReplyComposer({ platform, open, onClose }: ReplyComposerProps) {
               Generate Replies
             </TabsTrigger>
             <TabsTrigger value="automate" className="text-xs">
-              <Bot className="size-3 mr-1.5" />
-              Automate Replies
+              {isAutomatic ? <Bot className="size-3 mr-1.5" /> : <Search className="size-3 mr-1.5" />}
+              {isAutomatic ? "Automate Replies" : "Find posts"}
             </TabsTrigger>
           </TabsList>
 
@@ -502,7 +506,12 @@ export function ReplyComposer({ platform, open, onClose }: ReplyComposerProps) {
 
           {/* ── Automate Tab ── */}
           <TabsContent value="automate" className="flex-1 overflow-y-auto px-6 py-5 mt-0">
-            {automationStatus === "running" || automationStatus === "completed" ? (
+            {!isAutomatic ? (
+              <div className="flex flex-col gap-4">
+                <p className="text-xs text-muted-foreground">{outreachSummary(platform)}</p>
+                <OutreachFinder platform={platform} />
+              </div>
+            ) : automationStatus === "running" || automationStatus === "completed" ? (
               <div className="space-y-4">
                 <AutomationLog
                   entries={logEntries}
@@ -526,11 +535,13 @@ export function ReplyComposer({ platform, open, onClose }: ReplyComposerProps) {
             ) : (
               <div className="space-y-4">
                 {/* Connection warning */}
-                {!account.connected && (
+                {!account.cookieAccountId && (
                   <div className="flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 dark:border-amber-800 dark:bg-amber-950/30 px-4 py-3">
                     <AlertTriangle className="size-3.5 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
                     <p className="text-xs text-amber-700 dark:text-amber-300">
-                      Connect your {PLATFORM_LABELS[platform]} account in Settings first
+                      {account.connected
+                        ? `Automatic replies need your ${PLATFORM_LABELS[platform]} session cookie. Add it in Settings first`
+                        : `Connect your ${PLATFORM_LABELS[platform]} account in Settings first`}
                     </p>
                   </div>
                 )}
@@ -652,7 +663,7 @@ export function ReplyComposer({ platform, open, onClose }: ReplyComposerProps) {
                 <Button
                   className="w-full"
                   onClick={handleStartAutomation}
-                  disabled={!isTargetValid || !account.connected || isAutomating}
+                  disabled={!isTargetValid || !account.cookieAccountId || isAutomating}
                 >
                   <Play className="size-3.5 mr-2" />
                   Start Automation

@@ -144,6 +144,18 @@ const tryRefresh = async (): Promise<'ok' | 'refused' | 'unreachable'> => {
   }
 }
 
+/** A file rather than JSON, such as a video. */
+export async function getBlob(endpoint: string): Promise<Blob> {
+  const token = getAccessToken()
+  try {
+    const res = await fetch(`${BASE_URL}${endpoint}`, { headers: token ? { Authorization: `Bearer ${token}` } : {} })
+    if (!res.ok) throw new ApiError(res.status, (await res.json()).error || 'Request failed')
+    return await res.blob()
+  } catch (err) {
+    throw err instanceof ApiError ? err : new ApiError(503, UNREACHABLE)
+  }
+}
+
 // ─── Convenience helpers ──────────────────────────────────────────────────────
 
 export const get = <T>(path: string, opts?: FetchOptions) =>

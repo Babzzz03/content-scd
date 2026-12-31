@@ -142,15 +142,15 @@ export function CrossPostPanel({
                 )}
                 {platform === "instagram" && !mediaCount && (
                   <p className="text-xs text-destructive">
-                    Instagram needs a picture. Go back and add a flyer or photo.
+                    Instagram needs a picture or video. Go back and add one.
                   </p>
                 )}
                 {platform === "linkedin" && mediaCount > 1 && (
-                  <p className="text-xs text-muted-foreground">Only the first picture will be shared on LinkedIn.</p>
+                  <p className="text-xs text-muted-foreground">Only the first photo or video will be shared on LinkedIn.</p>
                 )}
                 {platform === "x" && mediaCount > PLATFORM_CONFIG.x.imageMax && (
                   <p className="text-xs text-muted-foreground">
-                    Only the first {PLATFORM_CONFIG.x.imageMax} pictures will be shared on X.
+                    Only the first {PLATFORM_CONFIG.x.imageMax} photos and videos will be shared on X.
                   </p>
                 )}
               </>

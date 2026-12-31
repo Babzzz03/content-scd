@@ -1,21 +1,28 @@
 /**
- * Reads one public X post from its link: the words and the photos.
+ * Reads one public X post from its link: the words, the photos and the videos.
  *
  * It uses the public endpoints behind X's own embedded posts, so no cookie, no
  * login and no browser are involved and the user's account is never at risk.
- * One gives words and photos but refuses some servers. The other is official and
- * always answers, with the words only.
+ * One gives everything but refuses some servers. The other is official and always
+ * answers, with the words only. For the rest the user can choose to open the post
+ * once with their own connected account, which importWithAccount does.
  *
  * Only the post id is taken from the link. The address we fetch is always our
  * own, so a pasted link can never make the server open anything else.
  */
+const path = require('path')
+const { Transform } = require('stream')
+const { pipeline } = require('stream/promises')
 const axios = require('axios')
 const logger = require('../utils/logger')
 
 const POST_URL = 'https://cdn.syndication.twimg.com/tweet-result'
 const OEMBED_URL = 'https://publish.x.com/oembed'
 const PHOTO_HOST = 'pbs.twimg.com'
+const VIDEO_HOST = 'video.twimg.com'
 const MAX_PHOTO_BYTES = 10 * 1024 * 1024
+// The same limit as an upload, since that is where the video goes next
+const maxVideoBytes = () => parseInt(process.env.MAX_FILE_SIZE_MB || '50', 10) * 1024 * 1024
 
 /** A problem the user can be told about. */
 class ImportError extends Error {
@@ -83,9 +90,58 @@ const downloadPhoto = async (address, name) => {
   const type = String(res.headers['content-type'] || '').split(';')[0]
   if (!/^image\/(jpeg|png|webp)$/.test(type)) throw new Error(`unexpected type ${type}`)
   return {
+    kind: 'photo',
     name: `${name}.${type === 'image/jpeg' ? 'jpg' : type.slice(6)}`,
     dataUrl: `data:${type};base64,${Buffer.from(res.data).toString('base64')}`,
   }
+}
+
+// ─── The videos ───────────────────────────────────────────────────────────────
+
+/** X keeps several sizes of a video. Take the best one that still fits in an upload. */
+const pickVideo = ({ video_info: info }, name) => {
+  const seconds = (info?.duration_millis || 0) / 1000
+  const files = (info?.variants || [])
+    .filter((v) => v.content_type === 'video/mp4' && v.url)
+    .sort((a, b) => (b.bitrate || 0) - (a.bitrate || 0))
+  // The bitrate is an average, so leave some room
+  const fits = files.find((v) => ((v.bitrate || 0) * seconds) / 8 < maxVideoBytes() * 0.9)
+  if (!fits) throw new Error(files.length ? 'too big' : 'no mp4')
+  return { kind: 'video', name: `${name}.mp4`, url: fits.url, seconds: Math.round(seconds) }
+}
+
+/** Pass a video on to the browser, which cannot fetch it from X itself. */
+const sendVideo = async (address, res) => {
+  let url
+  try { url = new URL(address) } catch { throw new ImportError('Video not found', 404) }
+  if (url.protocol !== 'https:' || url.host !== VIDEO_HOST || url.username || !url.pathname.endsWith('.mp4')) throw new ImportError('Video not found', 404)
+
+  let source
+  try {
+    source = await axios.get(url.href, { responseType: 'stream', timeout: 30_000, maxRedirects: 0 })
+  } catch (err) {
+    logger.warn('X import: video failed', { status: err.response?.status, code: err.code })
+    throw new ImportError('The video could not be loaded from X.', 502)
+  }
+  const size = Number(source.headers['content-length']) || 0
+  const isMp4 = /^video\/mp4/.test(source.headers['content-type'] || '')
+  if (!isMp4 || size > maxVideoBytes()) {
+    source.data.destroy()
+    logger.warn('X import: video refused', { type: source.headers['content-type'], size })
+    throw new ImportError(isMp4 ? 'That video is too big to import.' : 'The video could not be loaded from X.', 502)
+  }
+
+  res.set('Content-Type', 'video/mp4')
+  if (size) res.set('Content-Length', String(size))
+  let sent = 0
+  const limit = new Transform({
+    transform(chunk, _enc, done) {
+      sent += chunk.length
+      done(sent > maxVideoBytes() ? new Error('video over the limit') : null, chunk)
+    },
+  })
+  // The answer has started by now, so a failure can only cut it short. The browser sees that
+  await pipeline(source.data, limit, res).catch((err) => logger.warn('X import: video cut off', { sent, code: err.code, err: err.message }))
 }
 
 // ─── The post ─────────────────────────────────────────────────────────────────
@@ -141,41 +197,92 @@ const importPost = async (link) => {
       url: `https://x.com/${author.handle}/status/${id}`,
       author,
       text,
-      photos: [],
-      missingPhotos: 0,
-      hasVideo: false,
+      media: [],
+      missingMedia: 0,
       hasHiddenMedia: hasMedia,
       isCut: text.endsWith('…'),
     }
   }
 
+  return toResult(id, post)
+}
+
+const toResult = async (id, post) => {
   // A removed or restricted post comes back as a tombstone with a 200
   if (post?.__typename !== 'Tweet' || !post.user?.screen_name) {
     logger.warn('X import: no post in the answer', { id, type: post?.__typename })
     throw new ImportError(NOT_FOUND, 404)
   }
 
-  const media = post.mediaDetails || []
-  const wanted = media.filter((m) => m.type === 'photo')
-  const results = await Promise.allSettled(wanted.map((m, i) => downloadPhoto(m.media_url_https, `x-${id}-${i + 1}`)))
+  const wanted = post.mediaDetails || []
+  const results = await Promise.allSettled(wanted.map(async (m, i) => {
+    const name = `x-${id}-${i + 1}`
+    // An X "GIF" is really a short video without sound
+    return m.type === 'photo' ? downloadPhoto(m.media_url_https, name) : pickVideo(m, name)
+  }))
   results.forEach((r, i) => {
     if (r.status === 'rejected') {
-      logger.warn('X import: photo failed', { id, photo: i + 1, status: r.reason.response?.status, code: r.reason.code, err: r.reason.message })
+      logger.warn('X import: media failed', { id, item: i + 1, type: wanted[i].type, status: r.reason.response?.status, code: r.reason.code, err: r.reason.message })
     }
   })
-  const photos = results.filter((r) => r.status === 'fulfilled').map((r) => r.value)
+  const media = results.filter((r) => r.status === 'fulfilled').map((r) => r.value)
 
   return {
     url: `https://x.com/${post.user.screen_name}/status/${id}`,
     author: { name: post.user.name || post.user.screen_name, handle: post.user.screen_name },
     text: readText(post),
-    photos,
+    media,
     // Said out loud, so nobody publishes half a post without knowing
-    missingPhotos: wanted.length - photos.length,
-    hasVideo: media.some((m) => m.type !== 'photo'),
+    missingMedia: wanted.length - media.length,
     hasHiddenMedia: false,
     isCut: Boolean(post.note_tweet),
   }
 }
 
-module.exports = { importPost, parsePostId, readText, ImportError }
+// ─── With the user's own account ──────────────────────────────────────────────
+
+/**
+ * Opens the post once in a browser as the user. Only when they ask for it, and
+ * inside the same limits as every other use of their account.
+ */
+const importWithAccount = async (link, userId) => {
+  const id = parsePostId(link)
+  const PlatformAccount = require('../models/PlatformAccount')
+  const health = require('./accountHealth.service')
+  const { decryptObject } = require('./encryption.service')
+  const { browserJobsEnabled } = require('../jobs/agenda')
+  const AutomationHub = require('../../automation')
+
+  if (!browserJobsEnabled()) throw new ImportError('This server cannot open X for you. Save the photos or video from X and add them yourself.', 503)
+  const account = await PlatformAccount.findOne({ user: userId, platform: 'x', isActive: true, encryptedCredentials: { $ne: null } }).select('+encryptedCredentials')
+  if (!account) throw new ImportError('Connect your X account in Settings first.')
+  const verdict = health.canRun(account, { kind: 'import', siblings: await health.findSiblings('x', account.username) })
+  if (!verdict.ok) throw new ImportError(`Your X account is resting to keep it safe. ${verdict.reason}.`, 429)
+
+  const sessionsDir = path.resolve(process.env.SESSIONS_DIR || './automation/sessions')
+  // Counted before it opens, so a crash still uses up budget
+  await health.recordSessionStart(account)
+  let result
+  try {
+    result = await AutomationHub.runTask({
+      platform: 'x',
+      task: 'read-post',
+      postId: id,
+      cookie: decryptObject(account.encryptedCredentials),
+      username: account.username,
+      sessionFile: account.sessionFile ? path.resolve(sessionsDir, account.sessionFile) : null,
+    })
+  } catch (err) {
+    logger.warn('X import: account read failed', { id, err: err.message })
+    await health.recordFailure(account, err)
+    throw new ImportError(/cookie is invalid|decrypt/i.test(err.message)
+      ? 'Your X connection has expired. Reconnect it in Settings, then try again.'
+      : 'X could not be opened with your account. Please try again later.', 502)
+  }
+  if (result.sessionFile) account.sessionFile = path.relative(sessionsDir, result.sessionFile)
+  await health.recordSuccess(account)
+  if (!result.post) throw new ImportError('X did not show that post to your account. It may be deleted or private.', 404)
+  return toResult(id, result.post)
+}
+
+module.exports = { importPost, importWithAccount, sendVideo, pickVideo, parsePostId, readText, ImportError }

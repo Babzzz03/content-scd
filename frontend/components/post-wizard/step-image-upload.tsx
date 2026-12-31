@@ -7,6 +7,7 @@ import { Alert, AlertDescription } from "@/components/ui/alert"
 import { PhotoSearch } from "./photo-search"
 import { RemoveBackground } from "./remove-background"
 import { usePhotoInfo } from "@/lib/flyer-photo"
+import { MediaThumb } from "@/components/ui/media-thumb"
 import { cn } from "@/lib/utils"
 import type { FlyerTemplate, Platform, PostType } from "@/lib/types"
 
@@ -36,6 +37,14 @@ const readAsDataUrl = (file: File): Promise<string> =>
     reader.onerror = reject
     reader.readAsDataURL(file)
   })
+
+const isVideo = (file?: File) => Boolean(file?.type.startsWith("video/"))
+
+/** A video is far too big for a data URL, and is never drawn on a flyer. */
+const previewOf = (file: File) => (isVideo(file) ? URL.createObjectURL(file) : readAsDataUrl(file))
+
+/** A flyer background has to be a picture. */
+const isUsable = (file: File, hasFlyer: boolean) => file.type.startsWith("image/") || (!hasFlyer && isVideo(file))
 
 interface StepImageUploadProps {
   platform: Platform
@@ -100,24 +109,24 @@ export function StepImageUpload({
   // ── Multi-image handlers ───────────────────────────────────────────────────
   const handleMultiAdd = useCallback(
     async (e: React.ChangeEvent<HTMLInputElement>) => {
-      const newFiles = Array.from(e.target.files ?? []).filter(f => f.type.startsWith("image/"))
+      const newFiles = Array.from(e.target.files ?? []).filter((f) => isUsable(f, Boolean(selectedFlyer)))
       if (!newFiles.length) return
-      const newUrls = await Promise.all(newFiles.map(readAsDataUrl))
+      const newUrls = await Promise.all(newFiles.map(previewOf))
       onImagesChange([...imageFiles, ...newFiles], [...imagePreviewUrls, ...newUrls])
       e.target.value = ""
     },
-    [imageFiles, imagePreviewUrls, onImagesChange]
+    [imageFiles, imagePreviewUrls, onImagesChange, selectedFlyer]
   )
 
   const handleMultiDrop = useCallback(
     async (e: React.DragEvent) => {
       e.preventDefault()
-      const dropped = Array.from(e.dataTransfer.files).filter(f => f.type.startsWith("image/"))
+      const dropped = Array.from(e.dataTransfer.files).filter((f) => isUsable(f, Boolean(selectedFlyer)))
       if (!dropped.length) return
-      const urls = await Promise.all(dropped.map(readAsDataUrl))
+      const urls = await Promise.all(dropped.map(previewOf))
       onImagesChange([...imageFiles, ...dropped], [...imagePreviewUrls, ...urls])
     },
-    [imageFiles, imagePreviewUrls, onImagesChange]
+    [imageFiles, imagePreviewUrls, onImagesChange, selectedFlyer]
   )
 
   const removeImage = useCallback(
@@ -270,8 +279,8 @@ export function StepImageUpload({
                 <div className="grid grid-cols-3 gap-2">
                   {imagePreviewUrls.map((url, idx) => (
                     <div key={idx} className="relative aspect-square rounded-lg overflow-hidden border bg-muted">
-                      <img src={url} alt={`Slide ${idx + 2} bg`} className="w-full h-full object-cover" />
-                      <RemoveBackground compact url={url} onChange={(file, next) => replaceImage(idx, file, next)} className="absolute top-1 left-1" />
+                      <MediaThumb url={url} isVideo={isVideo(imageFiles[idx])} alt={`Slide ${idx + 2} bg`} className="size-full" />
+                      {!isVideo(imageFiles[idx]) && <RemoveBackground compact url={url} onChange={(file, next) => replaceImage(idx, file, next)} className="absolute top-1 left-1" />}
                       <button
                         type="button"
                         onClick={() => removeImage(idx)}
@@ -281,7 +290,7 @@ export function StepImageUpload({
                       </button>
                       <div className="absolute bottom-0 left-0 right-0 bg-black/50 py-0.5 px-1">
                         <p className="text-[10px] text-white text-center">
-                          {idx + 2 <= slideCount ? `Slide ${idx + 2}` : "Not used"}
+                          {idx + 2 <= slideCount && !isVideo(imageFiles[idx]) ? `Slide ${idx + 2}` : "Not used"}
                         </p>
                       </div>
                     </div>
@@ -325,10 +334,10 @@ export function StepImageUpload({
   }
 
   // ── No flyer: multi-image upload ───────────────────────────────────────────
-  const title = isCarousel ? "Upload carousel images" : "Upload image"
+  const title = isCarousel ? "Upload carousel photos and videos" : "Upload a photo or video"
   const subtitle = isCarousel
-    ? "Add 2–10 images — they'll appear as swipeable slides"
-    : "Add an image to accompany your post (optional)"
+    ? "Add 2 to 10 photos or videos. They appear as swipeable slides"
+    : "Add a photo or video to go with your post (optional)"
 
   return (
     <div className="space-y-4">
@@ -361,19 +370,19 @@ export function StepImageUpload({
           </div>
           <div className="text-center">
             <p className="text-sm font-medium">
-              Drop {isCarousel ? "images" : "an image"} here or{" "}
+              Drop {isCarousel ? "files" : "a photo or video"} here or{" "}
               <span className="text-primary">browse files</span>
             </p>
             <p className="text-xs text-muted-foreground mt-1">
               {isCarousel
-                ? "Select multiple images • PNG, JPG, WebP up to 10MB each"
-                : "PNG, JPG, WebP up to 10MB"}
+                ? "Select several files • PNG, JPG, WebP or MP4 up to 50MB each"
+                : "PNG, JPG, WebP or MP4 up to 50MB"}
             </p>
           </div>
           <input
             id="image-upload-multi"
             type="file"
-            accept="image/png,image/jpeg,image/webp"
+            accept="image/png,image/jpeg,image/webp,video/mp4,video/quicktime"
             multiple={isCarousel}
             className="sr-only"
             onChange={handleMultiAdd}
@@ -384,7 +393,7 @@ export function StepImageUpload({
           <div className="grid grid-cols-3 gap-2">
             {imagePreviewUrls.map((url, idx) => (
               <div key={idx} className="relative aspect-square rounded-lg overflow-hidden border bg-muted">
-                <img src={url} alt={`Image ${idx + 1}`} className="w-full h-full object-cover" />
+                <MediaThumb url={url} isVideo={isVideo(imageFiles[idx])} alt={`Image ${idx + 1}`} className="size-full" />
                 <button
                   type="button"
                   onClick={() => removeImage(idx)}
@@ -392,7 +401,7 @@ export function StepImageUpload({
                 >
                   <X className="size-3" />
                 </button>
-                {idx === 0 && (
+                {idx === 0 && !isVideo(imageFiles[idx]) && (
                   <div className="absolute bottom-0 left-0 right-0 bg-black/50 py-0.5 px-1">
                     <p className="text-[10px] text-white text-center">Cover</p>
                   </div>
@@ -411,7 +420,7 @@ export function StepImageUpload({
                 <input
                   id="image-upload-add"
                   type="file"
-                  accept="image/png,image/jpeg,image/webp"
+                  accept="image/png,image/jpeg,image/webp,video/mp4,video/quicktime"
                   multiple={isCarousel}
                   className="sr-only"
                   onChange={handleMultiAdd}
@@ -422,7 +431,7 @@ export function StepImageUpload({
 
           <div className="flex items-center justify-between">
             <p className="text-xs text-muted-foreground">
-              {imagePreviewUrls.length} image{imagePreviewUrls.length !== 1 ? "s" : ""} selected
+              {imagePreviewUrls.length} file{imagePreviewUrls.length !== 1 ? "s" : ""} selected
               {imagePreviewUrls.length > 1 ? " — carousel" : ""}
             </p>
             <Button

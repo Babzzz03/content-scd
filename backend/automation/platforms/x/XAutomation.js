@@ -4,6 +4,7 @@ const logger = require('../../../src/utils/logger')
 const { createPost } = require('./workflows/createPost')
 const { createReply, replyToTopTweets } = require('./workflows/createReply')
 const { search } = require('./workflows/search')
+const { readPost } = require('./workflows/readPost')
 const { sleep, actionDelay } = require('../../utils/random')
 
 class XAutomation extends BasePlatform {
@@ -34,6 +35,7 @@ class XAutomation extends BasePlatform {
   }
 
   async publish(payload) {
+    if (payload.task === 'read-post') return readPost(this.page, payload)
     if (payload.postType === 'reply' && payload.replyToUrl) {
       return createReply(this.page, this.human, payload)
     }

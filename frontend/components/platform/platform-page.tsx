@@ -410,7 +410,7 @@ export function PlatformDashboardPage({ platform }: { platform: Platform }) {
                 <ActionTile
                   icon={Link2}
                   title="Import from X"
-                  description="Paste the link of any X post to bring in its text and photos, then edit, schedule or publish it."
+                  description="Paste the link of any X post to bring in its text, photos and videos, then edit, schedule or publish it."
                   buttonLabel="Paste a link"
                   onClick={() => setOpenDialog("import")}
                   variant="outline"

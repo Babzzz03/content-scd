@@ -38,6 +38,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog"
+import { MediaThumb } from "@/components/ui/media-thumb"
 import { cn } from "@/lib/utils"
 import type { Platform, PostWizardState, GeneratedPostContent, FlyerContent, FlyerTemplate } from "@/lib/types"
 import { PLATFORM_CONFIG } from "@/lib/types"
@@ -111,6 +112,8 @@ export function StepPreview({
   const PlatformIcon = PLATFORM_ICONS[state.platform]
   const cfg = PLATFORM_CONFIG[state.platform]
 
+  const isVideo = (idx: number) => Boolean(state.imageFiles[idx]?.type.startsWith("video/"))
+
   // Return the correct background URL for flyer at position `index`.
   // Slide 0 uses the main uploaded background; slides 1..N use the extra
   // per-slide backgrounds from imagePreviewUrls[index-1].
@@ -118,7 +121,8 @@ export function StepPreview({
     if (flyer.imageUrl != null) return flyer.imageUrl
     if (index === 0) return state.imagePreviewUrl
     // A designed slide looks finished without a photo, so the cover's is not repeated
-    return state.imagePreviewUrls[index - 1] ?? (flyer.design ? null : state.imagePreviewUrl)
+    const own = isVideo(index - 1) ? undefined : state.imagePreviewUrls[index - 1]
+    return own ?? (flyer.design ? null : state.imagePreviewUrl)
   }
 
   const canvasProps = (f: FlyerContent, i: number) => ({
@@ -722,24 +726,27 @@ export function StepPreview({
       {!state.selectedFlyer && !state.customFlyerPreviewUrl && state.imagePreviewUrls.length > 0 && (
         <div className="space-y-2">
           <span className="text-[10px] font-semibold text-muted-foreground uppercase tracking-wide">
-            {state.postType === "carousel" ? "Carousel images" : "Photos"}
+            {state.postType === "carousel" ? "Carousel" : "Photos and videos"}
           </span>
           <div className="grid grid-cols-3 gap-2">
             {state.imagePreviewUrls.map((url, idx) => (
               <div key={idx} className="relative aspect-square rounded-lg overflow-hidden border bg-muted">
-                <img src={url} alt={`Photo ${idx + 1}`} className="w-full h-full object-cover" />
+                <MediaThumb url={url} isVideo={isVideo(idx)} alt={`${isVideo(idx) ? "Video" : "Photo"} ${idx + 1}`} className="size-full" />
                 <button
                   type="button"
-                  aria-label={`Remove photo ${idx + 1}`}
+                  aria-label={`Remove ${isVideo(idx) ? "video" : "photo"} ${idx + 1}`}
                   onClick={() => onRemoveImage(idx)}
                   disabled={isBusy}
                   className="absolute top-1 right-1 flex size-6 items-center justify-center rounded-full bg-black/60 text-white hover:bg-black/80 transition-colors"
                 >
                   <X className="size-3.5" />
                 </button>
-                <div className="absolute bottom-0 left-0 right-0 bg-black/50 py-0.5 px-1">
-                  <p className="text-[10px] text-white text-center">{state.postType === "carousel" ? "Slide" : "Photo"} {idx + 1}</p>
-                </div>
+                {/* A video has its own controls there */}
+                {!isVideo(idx) && (
+                  <div className="absolute bottom-0 left-0 right-0 bg-black/50 py-0.5 px-1">
+                    <p className="text-[10px] text-white text-center">{state.postType === "carousel" ? "Slide" : "Photo"} {idx + 1}</p>
+                  </div>
+                )}
               </div>
             ))}
           </div>

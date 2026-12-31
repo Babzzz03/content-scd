@@ -13,6 +13,7 @@ const sel = require('../selectors')
 const { sleep, randInt, actionDelay } = require('../../../utils/random')
 const logger = require('../../../../src/utils/logger')
 const path = require('path')
+const { isVideo, VIDEO_WAIT_MS } = require('../../../utils/media')
 
 /** Click whichever selector resolves first, with a shared timeout. */
 const clickFirstVisible = async (page, selectors, timeout = 10000) => {
@@ -234,10 +235,17 @@ const createPost = async (page, human, { content, hashtags = [], mediaUrls = [],
     logger.info(`Instagram: all ${mediaPaths.length} images loaded via filechooser`)
   }
 
+  // Instagram explains once that videos become reels, and waits for OK
+  const hasVideo = mediaPaths.some(isVideo)
+  if (hasVideo) {
+    const okBtn = page.locator('[role="dialog"]').getByRole('button', { name: 'OK', exact: true }).first()
+    await okBtn.waitFor({ state: 'visible', timeout: 5000 }).then(() => okBtn.click(), () => {})
+  }
+
   // ── Step 5: Crop — keep the picture's own shape, then click Next ─────────
   // Instagram starts on a square, which cuts the top and bottom off our 4:5 flyers.
   logger.info('Instagram: crop step, keeping the original shape')
-  await page.waitForSelector(sel.nextButton, { timeout: 20000 })
+  await page.waitForSelector(sel.nextButton, { timeout: hasVideo ? 60000 : 20000 })
   await sleep(randInt(800, 1200))
 
   const cropBtn = page.locator('button:has-text("Select Crop"), div[role="button"]:has-text("Select Crop")').first()
@@ -320,6 +328,17 @@ const createPost = async (page, human, { content, hashtags = [], mediaUrls = [],
   await shareBtn.click()
   logger.info('Instagram: Share clicked')
 
+  // The Share button goes away while a video is still uploading, so only
+  // Instagram's own message counts. Leaving earlier would cut the upload off.
+  // sel.shareSuccess is too wide for this: a caption in the feed could match it.
+  if (hasVideo) {
+    await page.getByText(/your (reel|post|video) has been shared/i).first().waitFor({ state: 'visible', timeout: VIDEO_WAIT_MS })
+      .catch(() => { throw new Error('Instagram did not confirm that the video was shared') })
+    await sleep(randInt(2000, 3000))
+    logger.info('Instagram: video shared')
+    return { postId: null }
+  }
+
   // Wait for share to complete — the Share button disappears from the dialog header
   try {
     await page.waitForFunction(
@@ -329,6 +348,7 @@ const createPost = async (page, human, { content, hashtags = [], mediaUrls = [],
         const btns = Array.from(dialog.querySelectorAll('div[role="button"], button'))
         return !btns.some(b => b.textContent && b.textContent.trim() === 'Share')
       },
+      null,
       { timeout: 90000 }
     )
     logger.info('Instagram: Share button gone — post submitted')

@@ -12,6 +12,32 @@ const sel = require('../selectors')
 const { sleep, actionDelay, randInt } = require('../../../utils/random')
 const logger = require('../../../../src/utils/logger')
 const path = require('path')
+const { isVideo, VIDEO_WAIT_MS } = require('../../../utils/media')
+
+/**
+ * Choosing a file opens an editor with its own "Next" or "Done" button. Press it
+ * until the composer is back with a "Post" button that can be used. The editor can
+ * be slow to open, so a "Post" button seen before it only counts after a while.
+ */
+const finishVideo = async (page) => {
+  const start = Date.now()
+  let sawEditor = false
+  const visible = (name) => page.locator('[role="dialog"], .share-creation-state').getByRole('button', { name, exact: true }).last()
+  while (Date.now() - start < VIDEO_WAIT_MS) {
+    for (const name of ['Next', 'Done']) {
+      const button = visible(name)
+      if (await button.isVisible().catch(() => false) && await button.isEnabled().catch(() => false)) {
+        await button.click({ timeout: 5000 }).then(() => { sawEditor = true }, () => {})
+        await sleep(1000)
+      }
+    }
+    const post = visible('Post')
+    const isPastEditor = sawEditor || Date.now() - start > 20_000
+    if (isPastEditor && await post.isVisible().catch(() => false) && await post.isEnabled().catch(() => false)) return
+    await sleep(500)
+  }
+  throw new Error('LinkedIn: the media did not finish uploading')
+}
 
 const createPost = async (page, human, { content, hashtags = [], mediaUrls = [], onSubmit }) => {
   // Navigate to feed if not already there
@@ -40,6 +66,7 @@ const createPost = async (page, human, { content, hashtags = [], mediaUrls = [],
   await sleep(300)
 
   // Build full text — content + hashtags
+  const hasVideo = mediaUrls.length > 0 && isVideo(mediaUrls[0])
   const fullText = hashtags.length
     ? `${content}\n\n${hashtags.map(h => `#${h.replace(/^#/, '')}`).join(' ')}`
     : content
@@ -69,12 +96,18 @@ const createPost = async (page, human, { content, hashtags = [], mediaUrls = [],
           await fileInput.setInputFiles(mediaPath)
           await sleep(randInt(3000, 5000))
           logger.debug('LinkedIn: media attached via hidden input')
+        } else if (hasVideo) {
+          throw new Error('no file input')
         }
       } catch (err) {
+        // A video post without its video makes no sense, and nothing is sent yet
+        if (hasVideo) throw new Error(`LinkedIn: could not attach the media: ${err.message}`)
         logger.warn('LinkedIn: could not attach media, posting without it', { error: err.message })
       }
     }
   }
+
+  if (hasVideo) await finishVideo(page)
 
   await sleep(randInt(1000, 2500))
 
@@ -114,6 +147,13 @@ const createPost = async (page, human, { content, hashtags = [], mediaUrls = [],
   } catch {
     // Modal may close very fast or selector may flicker — verify we're back on feed
     await page.waitForSelector(sel.shareBoxTrigger, { timeout: 15000 })
+  }
+
+  // The composer closes at once and the video uploads behind it. Leaving now would
+  // cut the upload off, so wait until LinkedIn says the post is up.
+  if (hasVideo) {
+    await page.getByText(/post successful/i).first().waitFor({ state: 'visible', timeout: VIDEO_WAIT_MS })
+      .catch(() => { throw new Error('LinkedIn did not confirm that the video was posted') })
   }
 
   await sleep(actionDelay())

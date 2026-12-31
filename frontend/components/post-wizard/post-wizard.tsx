@@ -127,10 +127,13 @@ export interface PostWizardPrefill {
 /** A finished post brought in from somewhere else. It opens in the editor as it is, with no AI step. */
 export interface ImportedPost {
   text: string
-  photos: { file: File; previewUrl: string }[]
+  /** Photos and videos, in order */
+  media: { file: File; previewUrl: string }[]
   /** Where it came from, for the note at the top */
   from: string
 }
+
+const isVideoFile = (file?: File) => Boolean(file?.type.startsWith("video/"))
 
 /** The post type that fits a plain post with this many pictures. */
 const plainPostType = (platform: Platform, pictures: number): PostType =>
@@ -138,22 +141,23 @@ const plainPostType = (platform: Platform, pictures: number): PostType =>
   : platform === "instagram" && pictures > 1 ? "carousel"
   : "single"
 
-function importedState(platform: Platform, { text, photos }: ImportedPost): PostWizardState {
+function importedState(platform: Platform, { text, media }: ImportedPost): PostWizardState {
   const initial = INITIAL_STATE(platform)
+  const firstPhoto = media.find((m) => !isVideoFile(m.file))
   const headline = text.split("\n")[0]
   return {
     ...initial,
     // "text" has no photo step, and the user may want to add one
-    postType: platform === "linkedin" ? "image" : plainPostType(platform, photos.length),
+    postType: platform === "linkedin" ? "image" : plainPostType(platform, media.length),
     // Going back to the AI step rewrites this post rather than starting from nothing
     aiInput: { ...initial.aiInput, topic: text },
-    imageFiles: photos.map((p) => p.file),
-    imagePreviewUrls: photos.map((p) => p.previewUrl),
+    imageFiles: media.map((m) => m.file),
+    imagePreviewUrls: media.map((m) => m.previewUrl),
     stylePicked: true,
     generatedContent: {
       caption: text,
       // Only used if the user goes back and picks a flyer design
-      flyers: [{ id: "f1", text: headline.length > 80 ? `${headline.slice(0, 80).replace(/\s+\S*$/, "")}…` : headline, imageUrl: photos[0]?.previewUrl }],
+      flyers: [{ id: "f1", text: headline.length > 80 ? `${headline.slice(0, 80).replace(/\s+\S*$/, "")}…` : headline, imageUrl: firstPhoto?.previewUrl }],
       imageSuggestion: "",
       hashtags: [],
     },
@@ -437,8 +441,11 @@ export function PostWizard({ platform, open, onClose, prefill, imported }: PostW
     if (unconnected.length) {
       return refuse("Account not connected", `Go to Settings → Platform Connections to connect ${names(unconnected)} first`)
     }
+    if (state.platform === "linkedin" && mediaCount > 1 && !state.selectedFlyer && state.imageFiles.some(isVideoFile)) {
+      return refuse("LinkedIn takes a video on its own", "Remove the video, or remove everything else")
+    }
     if (targets.includes("instagram") && !mediaCount) {
-      return refuse("Instagram needs a picture", state.platform === "instagram"
+      return refuse("Instagram needs a picture or video", state.platform === "instagram"
         ? "Go back and add a flyer or photo"
         : "Go back and add a flyer or photo, or switch Instagram off")
     }
@@ -627,7 +634,7 @@ export function PostWizard({ platform, open, onClose, prefill, imported }: PostW
             <div className="flex items-start gap-2 rounded-lg border bg-muted/50 px-4 py-3 mb-4">
               <Info className="size-3.5 text-muted-foreground shrink-0 mt-0.5" />
               <p className="text-xs text-muted-foreground">
-                Imported from {imported.from}. Edit it here, or press <strong>Back</strong> to change the photos, add a flyer or have the AI rewrite it.
+                Imported from {imported.from}. Edit it here, or press <strong>Back</strong> to change the photos and videos, use a flyer instead or have the AI rewrite it.
               </p>
             </div>
           )}

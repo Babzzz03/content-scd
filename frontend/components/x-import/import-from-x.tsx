@@ -6,36 +6,41 @@ import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
+import { MediaThumb } from "@/components/ui/media-thumb"
 import { Label } from "@/components/ui/label"
 import { PLATFORM_ICONS, PLATFORM_LABELS } from "@/components/ui/platform-icons"
 import { Switch } from "@/components/ui/switch"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { PostWizard, type ImportedPost } from "@/components/post-wizard/post-wizard"
 import { importApi, type XPost } from "@/lib/api/import"
+import { useAccounts } from "@/lib/accounts-context"
 import { ApiError } from "@/lib/api/client"
 import type { Platform } from "@/lib/types"
 
 const PLATFORMS: Platform[] = ["x", "instagram", "linkedin"]
 
+// X refuses anything longer from accounts without Premium
+const X_MAX_SECONDS = 140
+
+type Media = ImportedPost["media"]
+
 /** What did not come across, so nobody publishes half a post without knowing. */
-const gapsIn = (post: XPost) => [
+const gapsIn = (post: XPost, missing: number, platform: Platform) => [
   post.isCut && "X only shares the start of long posts. Copy the rest from X if you need it.",
-  post.hasHiddenMedia && "X did not share the photos or video this time. Save the photos from X and add them below.",
-  post.hasVideo && "This post has a video or GIF, which is not imported.",
-  post.missingPhotos > 0 && `${post.missingPhotos} of its photos could not be loaded. Import it again, or add them below.`,
+  post.hasHiddenMedia && "X did not share the photos or video of this post.",
+  missing > 0 && `${missing} of its photos or videos could not be loaded.`,
+  platform === "x" && post.media.some((m) => m.kind === "video" && m.seconds > X_MAX_SECONDS)
+    && "This video is longer than 2:20. X only takes that from accounts with Premium.",
 ].filter((gap): gap is string => Boolean(gap))
 
-const toImported = async (post: XPost, withCredit: boolean, added: ImportedPost["photos"]): Promise<ImportedPost> => ({
-  text: [post.text, withCredit && `via @${post.author.handle} on X`].filter(Boolean).join("\n\n"),
-  photos: [
-    ...await Promise.all(post.photos.map(async ({ name, dataUrl }) => {
-      const blob = await (await fetch(dataUrl)).blob()
-      return { file: new File([blob], name, { type: blob.type }), previewUrl: dataUrl }
-    })),
-    ...added,
-  ],
-  from: `@${post.author.handle} on X`,
-})
+const toMedia = (file: File) => ({ file, previewUrl: URL.createObjectURL(file) })
+
+/** One broken video must not lose the rest of the post. */
+const loadMedia = async (post: XPost) => {
+  const results = await Promise.allSettled(post.media.map(importApi.file))
+  const media = results.flatMap((r) => (r.status === "fulfilled" ? [toMedia(r.value)] : []))
+  return { media, missing: post.missingMedia + results.length - media.length }
+}
 
 interface ImportFromXProps {
   /** Chosen to begin with. The user can change it */
@@ -48,11 +53,14 @@ export function ImportFromX({ platform: initialPlatform, onClose }: ImportFromXP
   const [link, setLink] = useState("")
   const [platform, setPlatform] = useState(initialPlatform)
   const [post, setPost] = useState<XPost | null>(null)
-  /** Photos the user picked because X did not share them */
-  const [added, setAdded] = useState<ImportedPost["photos"]>([])
+  const [loaded, setLoaded] = useState<{ media: Media; missing: number }>({ media: [], missing: 0 })
+  /** Files the user picked because X did not share them */
+  const [added, setAdded] = useState<Media>([])
   const [withCredit, setWithCredit] = useState(true)
   const [imported, setImported] = useState<ImportedPost | null>(null)
   const [isBusy, setIsBusy] = useState(false)
+  const [isUsingAccount, setIsUsingAccount] = useState(false)
+  const { getAccount } = useAccounts()
   const [error, setError] = useState<string | null>(null)
 
   const run = async (work: () => Promise<void>) => {
@@ -71,23 +79,39 @@ export function ImportFromX({ platform: initialPlatform, onClose }: ImportFromXP
     e.preventDefault()
     setPost(null)
     setAdded([])
-    run(async () => {
-      const { data } = await importApi.fromX(link)
-      setPost(data.post)
-    })
+    run(() => load(link))
   }
+
+  const load = async (url: string, useAccount = false) => {
+    const { data } = await importApi.fromX(url, useAccount)
+    setLoaded(await loadMedia(data.post))
+    setPost(data.post)
+  }
+
+  const handleUseAccount = async (url: string) => {
+    setIsUsingAccount(true)
+    await run(() => load(url, true))
+    setIsUsingAccount(false)
+  }
+
+  const handleContinue = (current: XPost) => setImported({
+    text: [current.text, withCredit && `via @${current.author.handle} on X`].filter(Boolean).join("\n\n"),
+    media: [...loaded.media, ...added],
+    from: `@${current.author.handle} on X`,
+  })
 
   if (imported) return <PostWizard platform={platform} open onClose={onClose} imported={imported} />
 
-  const gaps = post ? gapsIn(post) : []
-  const pictures = [...(post?.photos.map((p) => p.dataUrl) ?? []), ...added.map((p) => p.previewUrl)]
+  const gaps = post ? gapsIn(post, loaded.missing, platform) : []
+  const isIncomplete = Boolean(post?.hasHiddenMedia) || loaded.missing > 0
+  const media = [...loaded.media, ...added]
 
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
       <DialogContent className="flex max-h-[90vh] flex-col overflow-y-auto sm:max-w-lg">
         <DialogHeader>
           <DialogTitle>Import from X</DialogTitle>
-          <DialogDescription>Paste the link of a public X post to bring in its text and photos.</DialogDescription>
+          <DialogDescription>Paste the link of a public X post to bring in its text, photos and videos.</DialogDescription>
         </DialogHeader>
 
         <form onSubmit={handleFetch} className="flex gap-2">
@@ -118,10 +142,16 @@ export function ImportFromX({ platform: initialPlatform, onClose }: ImportFromXP
                 {post.author.name} <span className="font-normal text-muted-foreground">@{post.author.handle}</span>
               </p>
               {post.text && <p className="max-h-48 overflow-y-auto whitespace-pre-wrap wrap-anywhere text-sm">{post.text}</p>}
-              {pictures.length > 0 && (
-                <div className="grid grid-cols-4 gap-2">
-                  {pictures.map((url, i) => (
-                    <img key={i} src={url} alt={`Photo ${i + 1}`} className="aspect-square w-full rounded-lg border object-cover" />
+              {media.length > 0 && (
+                <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+                  {media.map(({ file, previewUrl }, i) => (
+                    <MediaThumb
+                      key={previewUrl}
+                      url={previewUrl}
+                      isVideo={file.type.startsWith("video/")}
+                      alt={`${file.type.startsWith("video/") ? "Video" : "Photo"} ${i + 1}`}
+                      className="aspect-square w-full rounded-lg border"
+                    />
                   ))}
                 </div>
               )}
@@ -133,20 +163,34 @@ export function ImportFromX({ platform: initialPlatform, onClose }: ImportFromXP
               </Alert>
             )}
 
-            {(post.hasHiddenMedia || post.missingPhotos > 0) && (
-              <Input
-                type="file"
-                multiple
-                accept="image/png,image/jpeg,image/webp"
-                aria-label="Add the photos"
-                onChange={(e) => setAdded(Array.from(e.target.files ?? []).map((file) => ({ file, previewUrl: URL.createObjectURL(file) })))}
-              />
+            {isIncomplete && (
+              <div className="flex flex-col gap-3">
+                {getAccount("x").cookieAccountId && (
+                  <div className="flex flex-col gap-1">
+                    <Button variant="outline" disabled={isBusy} onClick={() => handleUseAccount(post.url)}>
+                      {isUsingAccount && <Loader2 data-icon="inline-start" className="animate-spin" />}
+                      {isUsingAccount ? "Opening the post on X..." : "Get them with my X account"}
+                    </Button>
+                    <p className="text-xs text-muted-foreground">Opens this post once as @{getAccount("x").cookieUsername}. Takes up to a minute.</p>
+                  </div>
+                )}
+                <div className="flex flex-col gap-1">
+                  <Label htmlFor="import-files">Or add the files yourself</Label>
+                  <Input
+                    id="import-files"
+                    type="file"
+                    multiple
+                    accept="image/png,image/jpeg,image/webp,video/mp4,video/quicktime"
+                    onChange={(e) => setAdded(Array.from(e.target.files ?? []).map(toMedia))}
+                  />
+                </div>
+              </div>
             )}
 
             <div className="flex items-center justify-between gap-3">
               <div className="flex flex-col gap-1">
                 <Label htmlFor="import-credit">Credit @{post.author.handle}</Label>
-                <p className="text-xs text-muted-foreground">Ask before reusing someone else&apos;s photos. Switch this off for your own posts.</p>
+                <p className="text-xs text-muted-foreground">Ask before reusing someone else&apos;s photos or videos. Switch this off for your own posts.</p>
               </div>
               <Switch id="import-credit" checked={withCredit} onCheckedChange={setWithCredit} />
             </div>
@@ -169,7 +213,7 @@ export function ImportFromX({ platform: initialPlatform, onClose }: ImportFromXP
               <p className="text-xs text-muted-foreground">You can add the other platforms in the next step, each with its own wording.</p>
             </div>
 
-            <Button disabled={isBusy} onClick={() => run(async () => setImported(await toImported(post, withCredit, added)))}>
+            <Button disabled={isBusy} onClick={() => handleContinue(post)}>
               Edit and schedule
               <ArrowRight data-icon="inline-end" />
             </Button>

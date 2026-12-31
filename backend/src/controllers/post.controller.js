@@ -191,7 +191,7 @@ const deletePost = async (req, res) => {
       const match = url.match(/\/postflow\/uploads\/(.+?)(?:\.[^.]+)?$/)
       if (match) {
         const publicId = `postflow/uploads/${match[1]}`
-        cloudinary.uploader.destroy(publicId).catch(() => {})
+        cloudinary.uploader.destroy(publicId, { resource_type: url.includes('/video/upload/') ? 'video' : 'image' }).catch(() => {})
       }
     })
   }

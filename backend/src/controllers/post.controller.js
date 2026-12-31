@@ -2,6 +2,7 @@ const { canRun, findSiblings } = require('../services/accountHealth.service')
 const { DAILY_LIMIT, leftToday } = require('../services/outreachComments.service')
 const Post = require('../models/Post')
 const { publishPost } = require('../services/posting.service')
+const { takeBack } = require('../services/social.service')
 const { ok, created, notFound, badRequest, forbidden } = require('../utils/apiResponse')
 const { hasFeature } = require('../middleware/plan.middleware')
 const PlatformAccount = require('../models/PlatformAccount')
@@ -39,7 +40,9 @@ const clearFailure = (post) => {
   post.automationError = null
   post.submittedAt = null
   post.publishKey = null
+  post.queuedFor = null
   post.externalPostId = null
+  post.claimedAt = null
 }
 
 const NO_SCHEDULING = 'Your plan does not include scheduling or publishing. Upgrade to send posts, or save this as a draft.'
@@ -153,6 +156,7 @@ const updatePost = async (req, res) => {
     return badRequest(res, 'Invalid status')
   }
 
+  const wasScheduled = post.status === 'scheduled'
   const allowed = ['content', 'hashtags', 'scheduledAt', 'status', 'postType', 'threadParts', 'platformAccountId']
   allowed.forEach((field) => {
     if (req.body[field] !== undefined) post[field] = req.body[field]
@@ -164,6 +168,8 @@ const updatePost = async (req, res) => {
     post.platformAccountId = await resolveAccountId(req.user._id, post.platform, post.platformAccountId)
     if (!post.platformAccountId) return badRequest(res, noAccountMessage(post.platform))
   }
+  // Last, when nothing else can refuse the change
+  if (wasScheduled) await takeBack(post)
   if (post.isModified('status')) clearFailure(post)
 
   await post.save()
@@ -173,8 +179,10 @@ const updatePost = async (req, res) => {
 // ── Delete post ───────────────────────────────────────────────────────────────
 
 const deletePost = async (req, res) => {
-  const post = await Post.findOneAndDelete({ _id: req.params.id, user: req.user._id })
+  const post = await Post.findOne({ _id: req.params.id, user: req.user._id })
   if (!post) return notFound(res, 'Post not found')
+  if (post.status === 'scheduled') await takeBack(post)
+  await post.deleteOne()
 
   // Clean up Cloudinary assets (fire-and-forget)
   if (post.mediaUrls?.length) {
@@ -202,6 +210,7 @@ const publishNow = async (req, res) => {
   const accountId = await resolveAccountId(req.user._id, post.platform, post.platformAccountId)
   if (!accountId) return badRequest(res, noAccountMessage(post.platform))
   post.platformAccountId = accountId
+  if (post.status === 'scheduled') await takeBack(post)
   if (post.status === 'failed') {
     post.status = 'scheduled'
     clearFailure(post)

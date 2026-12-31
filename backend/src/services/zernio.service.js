@@ -134,15 +134,18 @@ const toMedia = (url) => {
   return { type: 'image', url: isPlain ? url : url.replace('/image/upload/', '/image/upload/f_jpg/') }
 }
 
-/** Sending the same key again returns the first post instead of making another. */
-const createPost = async ({ key, accountId, platform, text, mediaUrls = [], isStory = false, isDraft = false }) => {
+/**
+ * Goes out at once, or at the given time without us. Sending the same key again
+ * returns the first post instead of making another.
+ */
+const createPost = async ({ key, accountId, platform, text, mediaUrls = [], isStory = false, isDraft = false, at = null }) => {
   const post = await call('post', '/posts', {
     key,
     body: {
       content: text,
       mediaItems: mediaUrls.map(toMedia),
       platforms: [{ platform, accountId, ...(isStory && { platformOptions: { contentType: 'story' } }) }],
-      ...(isDraft ? { isDraft: true } : { publishNow: true }),
+      ...(isDraft ? { isDraft: true } : at ? { scheduledFor: at.toISOString() } : { publishNow: true }),
     },
   })
   return post.id
@@ -154,14 +157,24 @@ const getPost = async (id) => {
   const states = { published: 'published', failed: 'failed', cancelled: 'failed' }
   return {
     state: states[target.status] || 'waiting',
+    // Nothing has been sent to the platform yet, so it can still be stopped
+    canCancel: post.status === 'scheduled' && target.status === 'pending',
+    publishedAt: target.publishedAt ? new Date(target.publishedAt) : null,
     platformPostId: target.platformPostId || null,
     url: target.platformPostUrl || null,
-    error: target.error?.message || null,
+    // They cancel a waiting post when its account is disconnected
+    error: target.error?.message || (target.status === 'cancelled' ? 'account needs to reconnect' : null),
     needsReconnect: target.hold?.reason === 'account_inactive',
   }
 }
 
-const deletePost = (id) => call('delete', `/posts/${encodeURIComponent(id)}`, { key: crypto.randomUUID() })
+const deletePost = async (id) => {
+  try {
+    await call('delete', `/posts/${encodeURIComponent(id)}`, { key: crypto.randomUUID() })
+  } catch (err) {
+    if (err.httpStatus !== 404) throw err
+  }
+}
 
 // ─── Comments on our customers' own posts ─────────────────────────────────────
 

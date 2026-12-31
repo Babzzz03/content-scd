@@ -128,7 +128,17 @@ const connect = async (user, platform) => {
 
 /** Told to the provider first: if that fails, the user must still see it as connected. */
 const disconnect = async (account) => {
-  if (account.externalAccountId) await provider.removeAccount(account.externalAccountId)
+  if (!account.externalAccountId) return
+  // Its waiting posts come back first, so none can go out from a removed account
+  const waiting = await Post.find({ platformAccountId: account._id, status: 'scheduled', publishKey: { $ne: null } })
+  for (const post of waiting) {
+    await takeBack(post).catch((err) => {
+      throw err.statusCode === 409
+        ? fail('A post is about to go out from this account. Please disconnect it in a few minutes.', 409)
+        : err
+    })
+  }
+  await provider.removeAccount(account.externalAccountId)
 }
 
 // ─── Publish ──────────────────────────────────────────────────────────────────
@@ -163,15 +173,18 @@ const textOf = (post) => {
   return tags ? `${post.content}\n\n${tags}` : post.content
 }
 
-const send = async (post) => {
+/**
+ * The account a post may go out from, or null. Checked before every post: it
+ * must still work and must still belong to this customer, whatever our own
+ * records say.
+ */
+const findWorkingAccount = async (post) => {
   const [user, account] = await Promise.all([
     User.findById(post.user).select('socialProfileId'),
     PlatformAccount.findOne({ _id: post.platformAccountId, user: post.user, platform: post.platform, isActive: true }),
   ])
-  if (!account?.externalAccountId || !user?.socialProfileId) return markFailed(post, reconnectMessage(post.platform))
+  if (!account?.externalAccountId || !user?.socialProfileId) return null
 
-  // Checked before every post: the account must still work and must still
-  // belong to this customer, whatever our own records say
   let remote
   try {
     remote = await provider.getAccount(account.externalAccountId)
@@ -179,41 +192,53 @@ const send = async (post) => {
     if (err.httpStatus !== 404) throw err
   }
   const isTheirs = remote?.ownerId === user.socialProfileId && remote.platform === post.platform
-  if (!isTheirs || !remote.isWorking) {
-    if (remote && !isTheirs) logger.error('Account belongs to another profile, nothing sent', { postId: post._id })
-    account.needsReconnect = true
-    await account.save()
-    // On a second try the first one may have worked before the connection ended
-    return markFailed(post, post.submittedAt ? maybeLive(post.platform) : reconnectMessage(post.platform))
-  }
+  if (isTheirs && remote.isWorking) return account
 
-  const isRetry = Boolean(post.submittedAt)
-  post.submittedAt ||= new Date()
-  await post.save()
+  if (remote && !isTheirs) logger.error('Account belongs to another profile, nothing sent', { postId: post._id })
+  account.needsReconnect = true
+  await account.save()
+  return null
+}
 
+const create = async (post, account, { isRetry }) => {
   try {
-    post.externalPostId = await provider.createPost({
+    return await provider.createPost({
       key: post.publishKey,
       accountId: account.externalAccountId,
       platform: post.platform,
       text: textOf(post),
       mediaUrls: post.mediaUrls,
       isStory: post.postType === 'story',
+      at: post.queuedFor,
     })
   } catch (err) {
+    // An earlier try did go through, we only missed the answer
+    const isOurs = isRetry && err.code === 'duplicate_content' && err.details?.existingPostId
+    if (isOurs) return err.details.existingPostId
+    throw err
+  }
+}
+
+const send = async (post) => {
+  const account = await findWorkingAccount(post)
+  // On a second try the first one may have worked before the connection ended
+  if (!account) return markFailed(post, post.submittedAt ? maybeLive(post.platform) : reconnectMessage(post.platform))
+
+  const isRetry = Boolean(post.submittedAt)
+  post.submittedAt ||= new Date()
+  await post.save()
+
+  try {
+    post.externalPostId = await create(post, account, { isRetry })
+  } catch (err) {
     if (!err.refused) throw err
-    if (isRetry && err.code === 'duplicate_content' && err.details?.existingPostId) {
-      // The first try did go through, we only missed the answer
-      post.externalPostId = err.details.existingPostId
-    } else {
-      if (!isRetry) post.submittedAt = null
-      if (isBusy(err)) {
-        await post.save()
-        throw err
-      }
-      logger.error('Post refused', { postId: post._id, code: err.code, err: err.message })
-      return markFailed(post, explainRefusal(err, post.platform))
+    if (!isRetry) post.submittedAt = null
+    if (isBusy(err)) {
+      await post.save()
+      throw err
     }
+    logger.error('Post refused', { postId: post._id, code: err.code, err: err.message })
+    return markFailed(post, explainRefusal(err, post.platform))
   }
   await post.save()
 }
@@ -222,7 +247,7 @@ const settle = async (post) => {
   const result = await provider.getPost(post.externalPostId)
   if (result.state === 'published') {
     post.status = 'published'
-    post.publishedAt = new Date()
+    post.publishedAt = result.publishedAt || new Date()
     post.platformPostId = result.platformPostId
     post.postUrl = result.url
     post.automationError = null
@@ -239,12 +264,20 @@ const settle = async (post) => {
 }
 
 const publishDirect = async (postId) => {
+  // Already with the provider, which sends it on time by itself. All that is
+  // left is to collect the result, and checkDirectPosts does that
+  const queued = await Post.findOneAndUpdate(
+    { _id: postId, status: 'scheduled', publishKey: { $ne: null } },
+    { $set: { status: 'publishing', claimedAt: new Date(), submittedAt: new Date() }, $inc: { automationAttempts: 1 } }
+  )
+  if (queued) return
+
   const post = await Post.findOneAndUpdate(
-    { _id: postId, status: { $in: ['scheduled', 'draft'] } },
+    { _id: postId, status: { $in: ['scheduled', 'draft'] }, publishKey: null },
     {
       $set: {
         status: 'publishing', publishKey: crypto.randomUUID(), claimedAt: new Date(),
-        submittedAt: null, externalPostId: null,
+        submittedAt: null, externalPostId: null, queuedFor: null,
       },
       $inc: { automationAttempts: 1 },
     },
@@ -268,8 +301,13 @@ const checkDirectPosts = async (now = Date.now()) => {
     const age = now - post.claimedAt
     try {
       if (post.externalPostId) {
-        if (age > STOP_WAITING_MS) await markFailed(post, maybeLive(post.platform))
-        else await settle(post)
+        if (age > STOP_WAITING_MS) {
+          // Otherwise it could still go out days later, next to the user's own second try
+          await provider.deletePost(post.externalPostId).catch((err) => {
+            logger.warn('Could not cancel an unanswered post', { postId: post._id, code: err.code, err: err.message })
+          })
+          await markFailed(post, maybeLive(post.platform))
+        } else await settle(post)
       } else if (age > STOP_SENDING_MS) {
         await markFailed(post, post.submittedAt
           ? maybeLive(post.platform)
@@ -284,8 +322,115 @@ const checkDirectPosts = async (now = Date.now()) => {
   }
 }
 
+// ─── Ahead of time ────────────────────────────────────────────────────────────
+//
+// A scheduled post is given to the provider as soon as possible, so it goes out
+// on time even when our server is asleep or down. Until then nothing depends on
+// it: a post that could not be given ahead is sent from here when it is due.
+
+/** Closer than this, our own schedule is just as quick */
+const QUEUE_LEAD_MS = 5 * 60_000
+const QUEUE_AGAIN_MS = 30 * 60_000
+const QUEUE_BATCH = 20
+/** The provider promises to stop a post up to a minute before its time */
+const LOCKED_MS = 90_000
+
+const NOT_QUEUED = { publishKey: null, queuedFor: null, externalPostId: null }
+
+const queuePost = async (post, now) => {
+  const isRetry = Boolean(post.publishKey)
+  // Taken only if it is still as we read it. An edit in between wins
+  const claimed = await Post.findOneAndUpdate(
+    { _id: post._id, status: 'scheduled', publishKey: post.publishKey, claimedAt: post.claimedAt, scheduledAt: post.scheduledAt },
+    { $set: { claimedAt: new Date(now), ...(!isRetry && { publishKey: crypto.randomUUID(), queuedFor: post.scheduledAt }) } },
+    { new: true }
+  )
+  if (!claimed) return
+  const mine = { _id: claimed._id, publishKey: claimed.publishKey }
+
+  try {
+    const account = await findWorkingAccount(claimed)
+    if (!account) {
+      if (!isRetry) await Post.updateOne(mine, { $set: NOT_QUEUED })
+      return
+    }
+    const externalPostId = await create(claimed, account, { isRetry })
+    const { matchedCount } = await Post.updateOne(mine, { $set: { externalPostId } })
+    // Deleted or changed while we were asking
+    if (!matchedCount) await provider.deletePost(externalPostId)
+  } catch (err) {
+    logger.warn('Post not given ahead, it stays on our own schedule', { postId: post._id, code: err.code, err: err.message })
+    // No clear answer keeps the key, so the next try asks about the same post
+    const isUnclear = !err.refused || ['idempotency_conflict', 'idempotency_key_reused'].includes(err.code)
+    if (!isUnclear) await Post.updateOne({ ...mine, externalPostId: null }, { $set: NOT_QUEUED })
+  }
+}
+
+/** Every minute: give waiting posts to the provider. */
+const queuePosts = async (now = Date.now()) => {
+  if (!provider.isConfigured()) return
+  const accounts = await PlatformAccount.distinct('_id', {
+    isActive: true, externalAccountId: { $ne: null }, needsReconnect: { $ne: true },
+  })
+  const posts = await Post.find({
+    status: 'scheduled',
+    platformAccountId: { $in: accounts },
+    externalPostId: null,
+    scheduledAt: { $gt: new Date(now + QUEUE_LEAD_MS) },
+    $or: [
+      { claimedAt: null },
+      { publishKey: null, claimedAt: { $lt: new Date(now - QUEUE_AGAIN_MS) } },
+      { publishKey: { $ne: null }, claimedAt: { $lt: new Date(now - RESEND_AFTER_MS) } },
+    ],
+  }).sort({ scheduledAt: 1 }).limit(QUEUE_BATCH)
+  for (const post of posts) await queuePost(post, now)
+}
+
+/**
+ * Before a scheduled post is changed, deleted or sent early. Afterwards it is
+ * only here, and it is not given away again until claimedAt is cleared, which
+ * saving the post does. Throws when the post can no longer be stopped: saying
+ * "deleted" about a post that still goes out is the one thing to avoid.
+ */
+const takeBack = async (post) => {
+  const current = await Post.findOneAndUpdate(
+    { _id: post._id, status: 'scheduled' }, { $set: { claimedAt: new Date() } }, { new: true }
+  )
+  const tooLate = () => fail('This post is going out right now, so it can no longer be changed here.', 409)
+  if (!current) throw tooLate()
+
+  if (current.publishKey) {
+    if (current.queuedFor - Date.now() < LOCKED_MS) throw tooLate()
+    try {
+      let id = current.externalPostId
+      if (!id) {
+        // We never heard back. The same key tells us which post it became
+        const account = await findWorkingAccount(current)
+        if (!account) throw new Error('No working account to ask with')
+        id = await create(current, account, { isRetry: true })
+      }
+      const remote = await provider.getPost(id).catch((err) => {
+        if (err.httpStatus !== 404) throw err
+      })
+      if (remote && !remote.canCancel) throw tooLate()
+      if (remote) await provider.deletePost(id)
+    } catch (err) {
+      if (err.statusCode) throw err
+      logger.warn('Could not take a post back', { postId: post._id, code: err.code, err: err.message })
+      throw fail('We could not change this post just now, so it is still scheduled as before. Please try again in a moment.', 503)
+    }
+    await Post.updateOne({ _id: post._id, publishKey: current.publishKey }, { $set: NOT_QUEUED })
+  }
+
+  Object.assign(post, NOT_QUEUED, { claimedAt: null })
+  // It was changed in the database, not in the copy the caller is about to save
+  post.markModified('claimedAt')
+}
+
 /** Which job sends a post. Only cookie accounts need an instance with a browser. */
 const publishJobFor = async (post) => {
+  // It must never also go out through a browser
+  if (post.publishKey) return 'publish-direct'
   const isDirect = provider.isConfigured() &&
     await PlatformAccount.exists({ _id: post.platformAccountId, externalAccountId: { $ne: null } })
   return isDirect ? 'publish-direct' : 'publish-post'
@@ -349,6 +494,6 @@ const answerComment = async (user, { postId, commentId, text }) => {
 
 module.exports = {
   directPlatforms, hasRoomFor, noRoomMessage, connect, syncAccounts, disconnect,
-  publishDirect, checkDirectPosts, publishJobFor,
+  publishDirect, checkDirectPosts, publishJobFor, queuePosts, takeBack,
   waitingComments, findComment, answerComment,
 }

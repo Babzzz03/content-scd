@@ -8,11 +8,11 @@ const User = require('../../models/User')
 const Post = require('../../models/Post')
 const PlatformAccount = require('../../models/PlatformAccount')
 const zernio = require('../zernio.service')
-const { publishDirect, answerComment } = require('../social.service')
+const { publishDirect, answerComment, queuePosts, takeBack, publishJobFor } = require('../social.service')
 
 // ─── A stand-in Zernio, no network and no database ───
 
-const real = { adapter: axios.defaults.adapter, claim: Post.findOneAndUpdate, user: User.findById, account: PlatformAccount.findOne, post: Post.findOne }
+const real = { adapter: axios.defaults.adapter, claim: Post.findOneAndUpdate, find: Post.find, update: Post.updateOne, distinct: PlatformAccount.distinct, user: User.findById, account: PlatformAccount.findOne, post: Post.findOne }
 let requests, answer
 beforeEach(() => {
   requests = []
@@ -28,6 +28,9 @@ beforeEach(() => {
 afterEach(() => {
   axios.defaults.adapter = real.adapter
   Post.findOneAndUpdate = real.claim
+  Post.find = real.find
+  Post.updateOne = real.update
+  PlatformAccount.distinct = real.distinct
   User.findById = real.user
   PlatformAccount.findOne = real.account
   Post.findOne = real.post
@@ -39,7 +42,8 @@ const remote = (extra) => ({ id: 'acc_ada', profileId: 'prof_ada', platform: 'in
 const adaHasPost = () => {
   const post = { _id: 'post_1', user: 'ada', platform: 'instagram', platformAccountId: 'row_1', content: 'Hello', hashtags: ['cake'], mediaUrls: [], save: async () => {} }
   const account = { externalAccountId: 'acc_ada', save: async () => {} }
-  Post.findOneAndUpdate = async (_filter, { $set }) => Object.assign(post, $set)
+  // Not with the provider yet, unless a test says so
+  Post.findOneAndUpdate = async ({ publishKey }, { $set }) => (publishKey?.$ne === null && !post.publishKey ? null : Object.assign(post, $set))
   User.findById = () => ({ select: async () => ({ socialProfileId: 'prof_ada' }) })
   PlatformAccount.findOne = async () => account
   return { post, account }
@@ -103,6 +107,75 @@ test('an error never carries our key', async () => {
     assert.equal(require('util').inspect(err, { depth: 9 }).includes('sk_secret_key'), false)
     return true
   })
+})
+
+// ─── Ahead of time ───
+
+const DAY = 24 * 60 * 60_000
+const remotePost = (status, target = 'pending') => ({ id: 'z_1', status, platforms: [{ status: target }] })
+
+/** Ada's post for tomorrow. */
+const adaHasPlan = (extra) => {
+  const { post } = adaHasPost()
+  Object.assign(post, { status: 'scheduled', publishKey: null, externalPostId: null, queuedFor: null, scheduledAt: new Date(Date.now() + DAY), markModified: () => {}, ...extra })
+  PlatformAccount.distinct = async () => ['row_1']
+  Post.find = () => ({ sort: () => ({ limit: async () => [post] }) })
+  Post.findOneAndUpdate = async (_filter, { $set }) => Object.assign(post, $set)
+  Post.updateOne = async (_filter, { $set }) => { Object.assign(post, $set); return { matchedCount: 1 } }
+  return post
+}
+
+test('a scheduled post is given ahead with its exact time, and stays scheduled', async () => {
+  const post = adaHasPlan()
+  answer = ({ method }) => ({ data: method === 'get' ? remote() : { id: 'z_1' } })
+  await queuePosts()
+  assert.equal(sent()[0].body.scheduledFor, post.scheduledAt.toISOString())
+  assert.equal('publishNow' in sent()[0].body, false)
+  assert.deepEqual([post.status, post.externalPostId], ['scheduled', 'z_1'])
+  // A second sender, such as a browser, would post it twice
+  assert.equal(await publishJobFor(post), 'publish-direct')
+})
+
+test('a post given ahead is not sent again when it is due', async () => {
+  const post = adaHasPlan({ publishKey: 'k', externalPostId: 'z_1' })
+  answer = () => ({ data: { id: 'z_2' } })
+  await publishDirect('post_1')
+  assert.equal(requests.length, 0)
+  assert.deepEqual([post.status, post.publishKey, post.externalPostId], ['publishing', 'k', 'z_1'])
+})
+
+test('a refusal keeps the post, no answer keeps the key', async () => {
+  const refused = adaHasPlan()
+  answer = ({ method }) => (method === 'get' ? { data: remote() } : { status: 402, data: { error: { code: 'payment_required' } } })
+  await queuePosts()
+  assert.deepEqual([refused.status, refused.publishKey], ['scheduled', null])
+
+  const unanswered = adaHasPlan()
+  answer = ({ method }) => (method === 'get' ? { data: remote() } : { status: 502 })
+  await queuePosts()
+  assert.ok(unanswered.publishKey)
+  assert.equal(unanswered.status, 'scheduled')
+})
+
+test('taking a post back removes it there first', async () => {
+  const post = adaHasPlan({ publishKey: 'k', externalPostId: 'z_1', queuedFor: new Date(Date.now() + DAY) })
+  answer = () => ({ data: remotePost('scheduled') })
+  await takeBack(post)
+  assert.deepEqual(requests.map((r) => r.method), ['get', 'delete'])
+  assert.equal(post.publishKey, null)
+})
+
+test('a post that may still go out is never called stopped', async () => {
+  const given = (extra) => adaHasPlan({ publishKey: 'k', externalPostId: 'z_1', queuedFor: new Date(Date.now() + DAY), ...extra })
+  answer = () => ({ data: remotePost('publishing', 'processing') })
+  await assert.rejects(takeBack(given()), { statusCode: 409 })
+  answer = () => ({ status: 503 })
+  await assert.rejects(takeBack(given()), { statusCode: 503 })
+  answer = () => ({ data: remotePost('scheduled') })
+  const post = given({ queuedFor: new Date(Date.now() + 60_000) })
+  await assert.rejects(takeBack(post), { statusCode: 409 })
+  assert.equal(post.publishKey, 'k')
+  assert.equal(requests.some((r) => r.method === 'delete'), false)
 })
 
 // ─── Answering comments ───

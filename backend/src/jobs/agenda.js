@@ -134,6 +134,11 @@ const initAgenda = async () => {
     await checkDirectPosts()
   })
 
+  agenda.define('queue-posts', { concurrency: 1 }, async () => {
+    const { queuePosts } = require('../services/social.service')
+    await queuePosts()
+  })
+
   // ── Check and queue due scheduled posts ──────────────────────────────────
   // Runs everywhere. A post that needs a browser waits in the queue for an
   // instance that has one, the others go out from here.
@@ -152,7 +157,7 @@ const initAgenda = async () => {
       .sort({ scheduledAt: 1 })
       .limit(SCHEDULER_BATCH_SIZE)
       .lean()
-      .select('platformAccountId')
+      .select('platformAccountId publishKey')
 
     for (const post of duePosts) {
       await agenda.now(await publishJobFor(post), { postId: post._id })
@@ -469,6 +474,7 @@ const initAgenda = async () => {
   }
   await agenda.every('1 minute', 'check-scheduled-posts', {}, { skipImmediate: true })
   await agenda.every('1 minute', 'check-direct-posts', {}, { skipImmediate: true })
+  await agenda.every('1 minute', 'queue-posts', {}, { skipImmediate: true })
   await agenda.every('1 day', 'reset-daily-counts', {}, { skipImmediate: true })
   await agenda.every('30 seconds', 'whatsapp:drain-queue', {}, { skipImmediate: true })
   await agenda.every('1 hour', 'prepare-followups', {}, { skipImmediate: true })

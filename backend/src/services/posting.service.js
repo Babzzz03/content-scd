@@ -109,8 +109,8 @@ const publishPost = async (postId, options) => {
   // Claimed in one step. Reading first and saving after would let "Publish now"
   // and the scheduler both take the same post and send it twice.
   const post = await Post.findOneAndUpdate(
-    { _id: postId, status: { $in: ['scheduled', 'draft'] } },
-    { $set: { status: 'publishing', submittedAt: null, publishKey: null }, $inc: { automationAttempts: 1 } },
+    { _id: postId, status: { $in: ['scheduled', 'draft'] }, publishKey: null },
+    { $set: { status: 'publishing', submittedAt: null }, $inc: { automationAttempts: 1 } },
     { new: true }
   )
   if (!post) {

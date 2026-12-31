@@ -239,7 +239,8 @@ function ScheduledPostCard({
             <MoreHorizontal className="size-3.5" />
           </Button>
         </DropdownMenuTrigger>
-        <DropdownMenuContent align="end">
+        {/* A choice in the menu is not also a click on the card, which opens the editor */}
+        <DropdownMenuContent align="end" onClick={(e) => e.stopPropagation()}>
           <DropdownMenuItem onClick={() => onEdit(post)}>
             Edit post
           </DropdownMenuItem>
@@ -888,8 +889,8 @@ function ScheduleContent() {
                     variant="ghost"
                     size="sm"
                     className="text-destructive hover:text-destructive"
-                    onClick={() => {
-                      removeScheduledPost(viewIdea.id)
+                    onClick={async () => {
+                      if (!(await removeScheduledPost(viewIdea.id))) return
                       setViewIdea(null)
                       toast.success("Removed from calendar")
                     }}

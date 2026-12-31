@@ -37,7 +37,7 @@ export function FailedPosts({ platform }: { platform?: Platform }) {
   const act = async (id: string, action: () => Promise<unknown>, done: string) => {
     setBusyId(id)
     try {
-      await action()
+      if ((await action()) === false) return
       setPosts((prev) => prev.filter((p) => p._id !== id))
       setTotal((n) => n - 1)
       toast.success(done)

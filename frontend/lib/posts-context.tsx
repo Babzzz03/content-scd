@@ -1,6 +1,7 @@
 "use client"
 
 import { createContext, useContext, useState, useEffect, useCallback } from "react"
+import { toast } from "sonner"
 import { postsApi, type ApiPost } from "@/lib/api/posts"
 import { getAccessToken } from "@/lib/api/client"
 import type { ScheduledPost, Platform, PostType, ContentIdea } from "@/lib/types"
@@ -24,7 +25,8 @@ interface PostsContextValue {
   scheduledPosts: ScheduledPost[]
   isLoading: boolean
   addScheduledPost: (payload: NewPostPayload) => Promise<ScheduledPost>
-  removeScheduledPost: (id: string) => Promise<void>
+  /** False when it could not be deleted. The user has been told why by then */
+  removeScheduledPost: (id: string) => Promise<boolean>
   reschedulePost: (id: string, newDate: Date) => Promise<void>
   updateScheduledPost: (id: string, updates: Partial<ScheduledPost>) => Promise<void>
   duplicatePost: (id: string) => Promise<ScheduledPost | null>
@@ -120,9 +122,17 @@ export function PostsProvider({ children }: { children: React.ReactNode }) {
     )
   }
 
+  // Says so itself when it fails, so no button can claim a post is gone while it
+  // is still going out
   const removeScheduledPost = async (id: string) => {
-    await postsApi.delete(id)
+    try {
+      await postsApi.delete(id)
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Could not delete the post. Please try again.")
+      return false
+    }
     setScheduledPosts((prev) => prev.filter((p) => p.id !== id))
+    return true
   }
 
   const reschedulePost = async (id: string, newDate: Date) => {

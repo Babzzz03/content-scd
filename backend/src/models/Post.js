@@ -37,8 +37,11 @@ const postSchema = new mongoose.Schema(
     // post may be live even if we never saw it confirmed, so it is never retried
     // without the user checking first.
     submittedAt: { type: Date, default: null },
-    // Direct posts only. The key makes asking twice safe, see social.service.js
+    // Direct posts only. The key makes asking twice safe, see social.service.js.
+    // A "scheduled" post with a key is already with the provider
     publishKey: { type: String, default: null },
+    /** The time the provider was given. Empty when the post was sent at once */
+    queuedFor: { type: Date, default: null },
     claimedAt: { type: Date, default: null },
     externalPostId: { type: String, default: null },
     postUrl: { type: String, default: null },

@@ -72,9 +72,9 @@ const GETTING_STARTED_STEPS = [
     number: "01",
     title: "Connect Your Accounts",
     description:
-      "Go to Settings → Connected Accounts. Each platform uses a session cookie to authenticate — no password is ever stored. Follow the step-by-step DevTools guide inside the app to grab your cookie.",
+      "Go to Settings and press Connect on each platform you use. Instagram and LinkedIn can be connected by signing in. X connects through our browser extension. Your password is never asked for or stored.",
     icon: UserCheck,
-    tip: "Use the PostFlow Browser Extension to capture cookies in one click without opening DevTools.",
+    tip: "Add the PostFlow Connect extension to Chrome to connect X, comments and lead messages in one click.",
   },
   {
     number: "02",
@@ -307,16 +307,15 @@ export default function HowItWorksPage() {
                 <Badge variant="secondary" className="text-[10px]">Easiest</Badge>
               </div>
               <p className="text-sm text-muted-foreground leading-relaxed">
-                Install the PostFlow Chrome Extension. While logged in to each platform, click the
-                extension icon and hit <strong>Capture Cookies</strong>. It reads the session
-                cookie directly from Chrome's cookie store and copies it to your clipboard — no
-                DevTools needed.
+                Add the PostFlow Connect extension to Chrome and sign in to the platform as usual. Then
+                press <strong>Connect with the extension</strong> in PostFlow Settings. It sends your
+                session to PostFlow, where it is stored encrypted. There is nothing to copy or paste.
               </p>
               <div className="flex items-start gap-2 rounded-lg bg-amber-500/10 border border-amber-500/20 px-3 py-2">
                 <Info className="size-3.5 text-amber-500 shrink-0 mt-0.5" />
                 <p className="text-xs text-amber-600 dark:text-amber-400 leading-relaxed">
-                  Session cookies expire when you log out. If automation stops working, reconnect
-                  your account by capturing a fresh cookie.
+                  Session cookies expire when you log out. If automation stops working, sign in
+                  again and press Connect in Settings.
                 </p>
               </div>
             </div>

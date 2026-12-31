@@ -327,6 +327,8 @@ export interface ConnectedAccount {
   needsReconnect?: boolean
   /** The account holding a session cookie. Comments and lead messages need one */
   cookieAccountId?: string
+  /** Its name. Can differ from the account that posts go out from */
+  cookieUsername?: string
 }
 
 // ─── Marketing Strategy ───────────────────────────────────────────────────────

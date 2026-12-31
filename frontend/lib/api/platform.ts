@@ -1,4 +1,4 @@
-import { get, post, patch, del } from './client'
+import { get, post, del } from './client'
 
 export interface PlatformAccount {
   _id: string
@@ -38,8 +38,12 @@ export const platformApi = {
     profileImageUrl?: string
   }) => post<{ data: { account: PlatformAccount } }>('/platforms', body),
 
-  updateCookie: (id: string, cookie: string) =>
-    patch(`/platforms/${id}`, { cookie }),
+  /** Lets the browser extension save one cookie for this user. Lasts 2 minutes */
+  linkCode: (platform: PlatformAccount['platform']) =>
+    post<{ data: { code: string } }>('/platforms/link-code', { platform }),
+
+  /** Forgets the cookie. An account that is also signed in stays connected */
+  removeCookie: (id: string) => del(`/platforms/${id}/cookie`),
 
   verify: (id: string) =>
     post<{ data: { valid: boolean }; message: string }>(`/platforms/${id}/verify`, {}),

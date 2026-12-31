@@ -1,6 +1,7 @@
 "use client"
 
 import { createContext, useContext, useState, useEffect, useCallback } from "react"
+import { sendToExtension } from "@/lib/extension"
 import { platformApi, type PlatformAccount as ApiAccount } from "@/lib/api/platform"
 import { getAccessToken } from "@/lib/api/client"
 import type { ConnectedAccount, Platform } from "@/lib/types"
@@ -10,7 +11,8 @@ const toAccounts = (list: ApiAccount[]): ConnectedAccount[] =>
   PLATFORM_LIST.map((platform) => {
     const own = list.filter((a) => a.platform === platform)
     if (!own.length) return { platform, connected: false }
-    return { ...mapApiAccount(own[0]), cookieAccountId: own.find((a) => a.hasCookie)?._id }
+    const withCookie = own.find((a) => a.hasCookie)
+    return { ...mapApiAccount(own[0]), cookieAccountId: withCookie?._id, cookieUsername: withCookie?.username }
   })
 
 function mapApiAccount(a: ApiAccount): ConnectedAccount {
@@ -24,7 +26,6 @@ function mapApiAccount(a: ApiAccount): ConnectedAccount {
     accountId:       a._id,
     isDirect:        a.isDirect,
     needsReconnect:  a.needsReconnect,
-    cookieAccountId: a.hasCookie ? a._id : undefined,
   }
 }
 
@@ -35,6 +36,9 @@ interface AccountsContextValue {
   directPlatforms: Platform[]
   getAccount: (platform: Platform) => ConnectedAccount
   saveCookie: (platform: Platform, username: string, cookie: string) => Promise<void>
+  /** Returns the name of the account that was connected */
+  connectWithExtension: (platform: Platform, username: string) => Promise<string>
+  removeCookie: (platform: Platform) => Promise<void>
   disconnect: (platform: Platform) => Promise<void>
   refresh: () => Promise<void>
   /** Ask the platform side what is connected. Returns the updated accounts */
@@ -87,12 +91,21 @@ export function AccountsProvider({ children }: { children: React.ReactNode }) {
     accounts.find((a) => a.platform === platform) ?? { platform, connected: false }
 
   const saveCookie = async (platform: Platform, username: string, cookie: string) => {
-    const existing = accounts.find((a) => a.platform === platform)
-    if (existing?.cookieAccountId) {
-      await platformApi.updateCookie(existing.cookieAccountId, cookie)
-    } else {
-      await platformApi.connect({ platform, username, cookie })
-    }
+    await platformApi.connect({ platform, username, cookie })
+    await refresh()
+  }
+
+  const connectWithExtension = async (platform: Platform, username: string) => {
+    const { data } = await platformApi.linkCode(platform)
+    const connected = await sendToExtension({ platform, code: data.code, username })
+    await refresh()
+    return connected
+  }
+
+  const removeCookie = async (platform: Platform) => {
+    const account = accounts.find((a) => a.platform === platform)
+    if (!account?.cookieAccountId) return
+    await platformApi.removeCookie(account.cookieAccountId)
     await refresh()
   }
 
@@ -104,7 +117,7 @@ export function AccountsProvider({ children }: { children: React.ReactNode }) {
   }
 
   return (
-    <AccountsContext.Provider value={{ accounts, isLoading, directPlatforms, getAccount, saveCookie, disconnect, refresh, sync }}>
+    <AccountsContext.Provider value={{ accounts, isLoading, directPlatforms, getAccount, saveCookie, connectWithExtension, removeCookie, disconnect, refresh, sync }}>
       {children}
     </AccountsContext.Provider>
   )

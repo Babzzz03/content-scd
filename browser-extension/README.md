@@ -1,42 +1,38 @@
-# PostFlow Cookie Helper — Chrome Extension
+# PostFlow Connect, Chrome extension
 
-Instantly reads your X, LinkedIn, and Instagram session cookies so you can paste them into PostFlow Settings without touching DevTools.
+Connects X, LinkedIn and Instagram to PostFlow in one click, with no copying and
+pasting. It is only needed for features that use a session cookie: posting to X,
+Instagram lead messages and comments on other people's posts.
 
-## Install (Developer Mode)
+## Install (developer mode)
 
-1. Open Chrome and go to `chrome://extensions`
-2. Enable **Developer mode** (toggle, top-right)
-3. Click **Load unpacked**
-4. Select this `browser-extension/` folder
-5. The PostFlow icon appears in your toolbar
+1. Open `chrome://extensions`
+2. Turn on **Developer mode** (top right)
+3. Click **Load unpacked** and choose this `browser-extension/` folder
+4. Reload PostFlow Settings if it was already open
 
-## How to use
+If version 1 is installed, press the reload arrow on its card instead.
 
-1. Log into X, LinkedIn, and/or Instagram in Chrome as normal
-2. Click the PostFlow extension icon
-3. Each platform shows **green** if the cookie was found
-4. Click the **copy** button next to a platform
-5. Go to PostFlow → Settings → Platform Connections
-6. Paste into the cookie field and click **Save & Connect**
+## Use
 
-## Cookie names
+1. Sign in to the platform in the same Chrome
+2. In PostFlow, open Settings and press **Connect with the extension**
 
-| Platform  | Cookie       |
-|-----------|-------------|
-| X         | `auth_token` |
-| LinkedIn  | `li_at`      |
-| Instagram | `sessionid`  |
+## How it works
 
-## Permissions used
+1. Settings asks the server for a code that lasts 2 minutes and only fits this
+   user and platform (`POST /api/platforms/link-code`)
+2. `bridge.js` passes the code to `background.js`
+3. `background.js` reads the cookie and sends it with the code straight to
+   `POST /api/platforms/link`, where it is encrypted
+4. The page hears whether it worked and the account name, never the cookie
 
-| Permission       | Why |
-|-----------------|-----|
-| `cookies`        | Read session cookies from platform domains |
-| `clipboardWrite` | Copy cookie value to clipboard |
-| Host permissions | Required to access cookies per domain |
+A cookie is only ever read after Connect is pressed on PostFlow's own site, and
+only ever sent to the address in `config.js`. The popup checks whether a cookie
+exists, so it can say who is signed in, and shows no values.
 
-## Notes
+## Before deploying
 
-- Cookies are read **locally** — nothing is sent to any server
-- Cookies expire when you log out of the platform
-- Re-open the extension popup after logging in to refresh
+Change the site and API addresses in `config.js` **and** in `manifest.json`
+(`content_scripts.matches` and `host_permissions`). Both must be `https`.
+Set `NEXT_PUBLIC_EXTENSION_URL` on the website to the Chrome Web Store page.

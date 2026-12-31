@@ -1,17 +1,11 @@
 const PlatformAccount = require('../models/PlatformAccount')
-const { encryptObject, decryptObject } = require('../services/encryption.service')
-const { ok, created, notFound, badRequest, forbidden, error: apiError } = require('../utils/apiResponse')
+const { decryptObject } = require('../services/encryption.service')
+const { ok, created, notFound, badRequest, error: apiError } = require('../utils/apiResponse')
 const social = require('../services/social.service')
+const cookieAccounts = require('../services/cookieAccounts.service')
 const AutomationHub = require('../../automation')
 const accountHealth = require('../services/accountHealth.service')
 const logger = require('../utils/logger')
-
-// Cookie name per platform
-const PLATFORM_COOKIE_NAME = {
-  x:         'auth_token',
-  linkedin:  'li_at',
-  instagram: 'sessionid',
-}
 
 // ── List connected accounts ───────────────────────────────────────────────────
 
@@ -67,64 +61,26 @@ const syncAccounts = async (req, res) => {
   return listAccounts(req, res)
 }
 
-// ── Connect / update a platform account (cookie-based) ────────────────────────
+// ── Connect with a cookie ─────────────────────────────────────────────────────
 
 const connectAccount = async (req, res) => {
-  const { platform, username, displayName, profileImageUrl, cookie } = req.body
-
-  if (!PLATFORM_COOKIE_NAME[platform]) return badRequest(res, 'Invalid platform')
-  if (!username || !cookie) return badRequest(res, 'username and cookie are required')
-
-  if (!(await social.hasRoomFor(req.user, platform))) return forbidden(res, social.noRoomMessage(req.user))
-
-  const cookieName = PLATFORM_COOKIE_NAME[platform]
-  const encryptedCredentials = encryptObject({ cookieName, cookieValue: cookie })
-
-  const account = await PlatformAccount.findOneAndUpdate(
-    { user: req.user._id, platform, username },
-    {
-      user: req.user._id,
-      platform,
-      username,
-      displayName:     displayName || username,
-      profileImageUrl: profileImageUrl || null,
-      encryptedCredentials,
-      isActive:  true,
-      // Clear cached session so automation re-injects the fresh cookie
-      sessionFile: null,
-    },
-    { upsert: true, new: true }
-  )
-
-  created(res, { account: toPublic({ ...account.toObject(), encryptedCredentials }) }, 'Account connected')
+  const account = await cookieAccounts.saveCookie(req.user, req.body)
+  created(res, { account: toPublic(account.toObject()) }, 'Account connected')
 }
 
-// ── Update cookie ─────────────────────────────────────────────────────────────
+const createLinkCode = async (req, res) => {
+  created(res, { code: await cookieAccounts.createLinkCode(req.user, req.body.platform) })
+}
 
-const updateCredentials = async (req, res) => {
-  const account = await PlatformAccount.findOne({ _id: req.params.id, user: req.user._id })
-    .select('+encryptedCredentials')
-  if (!account) return notFound(res, 'Account not found')
+/** Called by the browser extension, which has a code but is not logged in. */
+const linkAccount = async (req, res) => {
+  const { username } = await cookieAccounts.linkWithCode(req.body)
+  ok(res, { username }, 'Account connected')
+}
 
-  const { cookie } = req.body
-  if (!cookie) return badRequest(res, 'cookie is required')
-
-  account.encryptedCredentials = encryptObject({
-    cookieName:  PLATFORM_COOKIE_NAME[account.platform],
-    cookieValue: cookie,
-  })
-  // Invalidate cached session — next automation run will re-inject
-  account.sessionFile = null
-  account.isVerified = false
-  await account.save()
-  // Reconnecting with a fresh cookie is exactly what the checkpoint message
-  // asks the user to do, so it clears the flag that was blocking automation.
-  await accountHealth.clearHealth(account._id)
-  for (const sib of await accountHealth.findSiblings(account.platform, account.username)) {
-    if (String(sib._id) !== String(account._id)) await accountHealth.clearHealth(sib._id)
-  }
-
-  ok(res, {}, 'Cookie updated')
+const removeCookie = async (req, res) => {
+  await cookieAccounts.removeCookie(req.user._id, req.params.id)
+  ok(res, {}, 'Cookie removed')
 }
 
 // ── Disconnect account ────────────────────────────────────────────────────────
@@ -234,6 +190,6 @@ const clearAccountHealth = async (req, res) => {
 }
 
 module.exports = {
-  listAccounts, connectAccount, updateCredentials, disconnectAccount,
+  listAccounts, connectAccount, createLinkCode, linkAccount, removeCookie, disconnectAccount,
   verifyCookie, clearAccountHealth, connectDirect, syncAccounts,
 }

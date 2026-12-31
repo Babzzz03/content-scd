@@ -22,13 +22,19 @@ const allowedOrigins = [
   process.env.FRONTEND_URL || 'http://localhost:3000',
   'http://localhost:3001',
 ]
-app.use(cors({
-  origin: (origin, cb) => {
-    if (!origin || allowedOrigins.includes(origin)) return cb(null, true)
-    cb(new Error(`CORS blocked: ${origin}`))
-  },
-  credentials: true,
-  methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+// The extension may reach this one address. It takes a one-time code and never a login
+const isExtensionCall = (req, origin) =>
+  req.path === '/api/platforms/link' && Boolean(origin?.startsWith('chrome-extension://'))
+
+app.use(cors((req, done) => {
+  const origin = req.get('origin')
+  const isAllowed = !origin || allowedOrigins.includes(origin)
+  if (!isAllowed && !isExtensionCall(req, origin)) return done(new Error(`CORS blocked: ${origin}`))
+  done(null, {
+    origin: true,
+    credentials: isAllowed,
+    methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+  })
 }))
 
 // ─── Body parsing ─────────────────────────────────────────────────────────────

@@ -44,6 +44,12 @@ export function useCrossPosts() {
     }
   }
 
+  /** The main post word for word. Taking a new id drops any AI answer still on its way. */
+  const copy = (platform: Platform, source: string) => {
+    const requestId = ++lastRequest.current
+    setVersions((prev) => ({ ...prev, [platform]: { status: "ready", text: source, source, requestId } }))
+  }
+
   const edit = (platform: Platform, text: string) =>
     setVersions((prev) => {
       const current = prev[platform]
@@ -57,5 +63,5 @@ export function useCrossPosts() {
       return next
     })
 
-  return { versions, write, edit, remove, reset: () => setVersions({}) }
+  return { versions, write, copy, edit, remove, reset: () => setVersions({}) }
 }

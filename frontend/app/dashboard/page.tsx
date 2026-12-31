@@ -17,12 +17,14 @@ import {
   ArrowRight,
   CheckCircle2,
   FileText,
+  Link2,
 } from "lucide-react"
 import { XIcon, LinkedInIcon, InstagramIcon } from "@/components/ui/platform-icons"
 import { Button } from "@/components/ui/button"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { FailedPosts } from "@/components/dashboard/failed-posts"
 import { PostWizard } from "@/components/post-wizard/post-wizard"
+import { ImportFromX } from "@/components/x-import/import-from-x"
 import { usePostsContext } from "@/lib/posts-context"
 import { useUser } from "@/lib/user-context"
 import { postsApi } from "@/lib/api/posts"
@@ -80,7 +82,7 @@ const TOOLS: {
   desc: string
   icon: React.ElementType
   href: string | null
-  isCreate?: boolean
+  opens?: "create" | "import"
   iconColor: string
   iconBg: string
 }[] = [
@@ -89,9 +91,18 @@ const TOOLS: {
     desc: "AI-powered post wizard",
     icon: PenLine,
     href: null,
-    isCreate: true,
+    opens: "create",
     iconColor: "text-primary",
     iconBg: "bg-primary/10",
+  },
+  {
+    label: "Import from X",
+    desc: "Reuse a post from its link",
+    icon: Link2,
+    href: null,
+    opens: "import",
+    iconColor: "text-sky-600 dark:text-sky-400",
+    iconBg: "bg-sky-50 dark:bg-sky-950/40",
   },
   {
     label: "Content Ideas",
@@ -220,6 +231,7 @@ function DashboardContent() {
   const { scheduledPosts } = usePostsContext()
   const { user } = useUser()
   const [createOpen, setCreateOpen] = useState(false)
+  const [importOpen, setImportOpen] = useState(false)
   const [greeting, setGreeting] = useState("")
   const [todayLabel, setTodayLabel] = useState("")
   const [stats, setStats] = useState({ scheduled: 0, drafts: 0, published: 0 })
@@ -365,9 +377,9 @@ function DashboardContent() {
                   </>
                 )
                 const cls = "flex items-center gap-2.5 rounded-xl border bg-card p-3 hover:bg-accent/50 active:scale-[0.99] transition-all text-left w-full"
-                if (tool.isCreate) {
+                if (tool.opens) {
                   return (
-                    <button key={tool.label} onClick={() => setCreateOpen(true)} className={cn(cls, "col-span-2 sm:col-span-1")}>
+                    <button key={tool.label} onClick={() => (tool.opens === "import" ? setImportOpen(true) : setCreateOpen(true))} className={cls}>
                       {inner}
                     </button>
                   )
@@ -414,6 +426,7 @@ function DashboardContent() {
       {createOpen && (
         <PostWizard platform="x" open onClose={() => setCreateOpen(false)} />
       )}
+      {importOpen && <ImportFromX platform="x" onClose={() => setImportOpen(false)} />}
     </div>
   )
 }

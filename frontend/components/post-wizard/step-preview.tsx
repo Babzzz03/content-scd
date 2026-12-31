@@ -61,6 +61,7 @@ interface StepPreviewProps {
   onUpdateThreadPost: (idx: number, text: string) => void
   onAddThreadPost: () => void
   onDeleteThreadPost: (idx: number) => void
+  onRemoveImage: (idx: number) => void
   onSetThreadImages: (mode: "first" | "each") => void
   onSetLogo: (file: File, url: string) => void
   onClearLogo: () => void
@@ -89,6 +90,7 @@ export function StepPreview({
   onUpdateThreadPost,
   onAddThreadPost,
   onDeleteThreadPost,
+  onRemoveImage,
   onSetThreadImages,
   onSetLogo,
   onClearLogo,
@@ -720,14 +722,23 @@ export function StepPreview({
       {!state.selectedFlyer && !state.customFlyerPreviewUrl && state.imagePreviewUrls.length > 0 && (
         <div className="space-y-2">
           <span className="text-[10px] font-semibold text-muted-foreground uppercase tracking-wide">
-            Carousel images
+            {state.postType === "carousel" ? "Carousel images" : "Photos"}
           </span>
           <div className="grid grid-cols-3 gap-2">
             {state.imagePreviewUrls.map((url, idx) => (
               <div key={idx} className="relative aspect-square rounded-lg overflow-hidden border bg-muted">
-                <img src={url} alt={`Slide ${idx + 1}`} className="w-full h-full object-cover" />
+                <img src={url} alt={`Photo ${idx + 1}`} className="w-full h-full object-cover" />
+                <button
+                  type="button"
+                  aria-label={`Remove photo ${idx + 1}`}
+                  onClick={() => onRemoveImage(idx)}
+                  disabled={isBusy}
+                  className="absolute top-1 right-1 flex size-6 items-center justify-center rounded-full bg-black/60 text-white hover:bg-black/80 transition-colors"
+                >
+                  <X className="size-3.5" />
+                </button>
                 <div className="absolute bottom-0 left-0 right-0 bg-black/50 py-0.5 px-1">
-                  <p className="text-[10px] text-white text-center">Slide {idx + 1}</p>
+                  <p className="text-[10px] text-white text-center">{state.postType === "carousel" ? "Slide" : "Photo"} {idx + 1}</p>
                 </div>
               </div>
             ))}

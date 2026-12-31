@@ -124,14 +124,52 @@ export interface PostWizardPrefill {
   postNow?: boolean  // if true, skip to preview immediately after generation
 }
 
+/** A finished post brought in from somewhere else. It opens in the editor as it is, with no AI step. */
+export interface ImportedPost {
+  text: string
+  photos: { file: File; previewUrl: string }[]
+  /** Where it came from, for the note at the top */
+  from: string
+}
+
+/** The post type that fits a plain post with this many pictures. */
+const plainPostType = (platform: Platform, pictures: number): PostType =>
+  platform === "linkedin" ? (pictures ? "image" : "text")
+  : platform === "instagram" && pictures > 1 ? "carousel"
+  : "single"
+
+function importedState(platform: Platform, { text, photos }: ImportedPost): PostWizardState {
+  const initial = INITIAL_STATE(platform)
+  const headline = text.split("\n")[0]
+  return {
+    ...initial,
+    // "text" has no photo step, and the user may want to add one
+    postType: platform === "linkedin" ? "image" : plainPostType(platform, photos.length),
+    // Going back to the AI step rewrites this post rather than starting from nothing
+    aiInput: { ...initial.aiInput, topic: text },
+    imageFiles: photos.map((p) => p.file),
+    imagePreviewUrls: photos.map((p) => p.previewUrl),
+    stylePicked: true,
+    generatedContent: {
+      caption: text,
+      // Only used if the user goes back and picks a flyer design
+      flyers: [{ id: "f1", text: headline.length > 80 ? `${headline.slice(0, 80).replace(/\s+\S*$/, "")}…` : headline, imageUrl: photos[0]?.previewUrl }],
+      imageSuggestion: "",
+      hashtags: [],
+    },
+    step: "preview",
+  }
+}
+
 interface PostWizardProps {
   platform: Platform
   open: boolean
   onClose: () => void
   prefill?: PostWizardPrefill
+  imported?: ImportedPost
 }
 
-export function PostWizard({ platform, open, onClose, prefill }: PostWizardProps) {
+export function PostWizard({ platform, open, onClose, prefill, imported }: PostWizardProps) {
   const { brandVoice, hasBrandVoice } = useBrandVoice()
   // Writing a post takes seconds, and on a slow connection the brand can arrive
   // in that time. The pick has to use the brand as it is then, not at the click.
@@ -153,6 +191,7 @@ export function PostWizard({ platform, open, onClose, prefill }: PostWizardProps
   }
   // Build initial state considering prefill
   const buildInitialState = (): PostWizardState => {
+    if (imported) return importedState(platform, imported)
     if (!prefill) return INITIAL_STATE(platform)
 
     // Prefill the topic + additional context so AI can generate fresh content
@@ -182,9 +221,8 @@ export function PostWizard({ platform, open, onClose, prefill }: PostWizardProps
   }
 
   const [state, setState] = useState<PostWizardState>(() => buildInitialState())
-  const [completedSteps, setCompletedSteps] = useState<WizardStep[]>(() =>
-    prefill ? ["post-type"] : []
-  )
+  const initialSteps = (): WizardStep[] => (imported ? STEP_ORDER.slice(0, -1) : prefill ? ["post-type"] : [])
+  const [completedSteps, setCompletedSteps] = useState<WizardStep[]>(initialSteps)
   const [isGenerating, setIsGenerating] = useState(false)
   const [isPublishing, setIsPublishing] = useState(false)
   const [isSending, setIsSending] = useState(false)
@@ -314,7 +352,7 @@ export function PostWizard({ platform, open, onClose, prefill }: PostWizardProps
 
   const handleClose = () => {
     setState(buildInitialState())
-    setCompletedSteps(prefill ? ["post-type"] : [])
+    setCompletedSteps(initialSteps())
     crossPosts.reset()
     setFinished([])
     onClose()
@@ -399,8 +437,10 @@ export function PostWizard({ platform, open, onClose, prefill }: PostWizardProps
     if (unconnected.length) {
       return refuse("Account not connected", `Go to Settings → Platform Connections to connect ${names(unconnected)} first`)
     }
-    if (crossPlatforms.includes("instagram") && !mediaCount) {
-      return refuse("Instagram needs a picture", "Go back and add a flyer or photo, or switch Instagram off")
+    if (targets.includes("instagram") && !mediaCount) {
+      return refuse("Instagram needs a picture", state.platform === "instagram"
+        ? "Go back and add a flyer or photo"
+        : "Go back and add a flyer or photo, or switch Instagram off")
     }
     return true
   }
@@ -410,7 +450,10 @@ export function PostWizard({ platform, open, onClose, prefill }: PostWizardProps
     if (platform === state.platform) {
       return {
         platform,
-        postType: state.postType ?? "single",
+        // Photos may have been added or removed since the import
+        postType: imported && state.postType !== "thread" && state.postType !== "story"
+          ? plainPostType(platform, media.length)
+          : state.postType ?? "single",
         content: content?.caption ?? state.aiInput.topic,
         caption: content?.caption,
         threadParts: content?.threadPosts ?? undefined,
@@ -420,11 +463,7 @@ export function PostWizard({ platform, open, onClose, prefill }: PostWizardProps
     const text = crossPosts.versions[platform]?.text ?? ""
     // The LinkedIn automation attaches one picture
     const files = media.slice(0, platform === "linkedin" ? 1 : PLATFORM_CONFIG[platform].imageMax)
-    const postType: PostType =
-      platform === "linkedin" ? (files.length ? "image" : "text")
-      : platform === "instagram" && files.length > 1 ? "carousel"
-      : "single"
-    return { platform, postType, content: text, caption: text, mediaFiles: files }
+    return { platform, postType: plainPostType(platform, files.length), content: text, caption: text, mediaFiles: files }
   }
 
   const send = async (action: SendAction, date?: Date) => {
@@ -584,6 +623,15 @@ export function PostWizard({ platform, open, onClose, prefill }: PostWizardProps
             </div>
           )}
 
+          {imported && (
+            <div className="flex items-start gap-2 rounded-lg border bg-muted/50 px-4 py-3 mb-4">
+              <Info className="size-3.5 text-muted-foreground shrink-0 mt-0.5" />
+              <p className="text-xs text-muted-foreground">
+                Imported from {imported.from}. Edit it here, or press <strong>Back</strong> to change the photos, add a flyer or have the AI rewrite it.
+              </p>
+            </div>
+          )}
+
           {state.step === "post-type" && (
             <StepPostType
               platform={state.platform}
@@ -738,6 +786,10 @@ export function PostWizard({ platform, open, onClose, prefill }: PostWizardProps
                   },
                 })
               }}
+              onRemoveImage={(idx) => updateState({
+                imageFiles: state.imageFiles.filter((_, i) => i !== idx),
+                imagePreviewUrls: state.imagePreviewUrls.filter((_, i) => i !== idx),
+              })}
               onSetThreadImages={(threadImages) => updateState({ threadImages })}
               onSetLogo={handleSetLogo}
               onClearLogo={handleClearLogo}
@@ -754,6 +806,7 @@ export function PostWizard({ platform, open, onClose, prefill }: PostWizardProps
                   finished={finished}
                   disabled={isSending}
                   onAdd={(platforms) => writeCrossPosts(platforms)}
+                  onCopy={(p) => state.generatedContent && crossPosts.copy(p, crossPostSource(state, state.generatedContent))}
                   onRemove={crossPosts.remove}
                   onEdit={crossPosts.edit}
                 />

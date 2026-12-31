@@ -9,6 +9,7 @@ router.use('/subscription', require('./subscription.routes'))
 router.use('/brand-voice',  require('./brandVoice.routes'))
 router.use('/ideas',        require('./contentIdea.routes'))
 router.use('/photos',       require('./photo.routes'))
+router.use('/import',       require('./import.routes'))
 router.use('/leads',        require('./lead.routes'))
 router.use('/whatsapp',     require('./whatsapp.routes'))
 

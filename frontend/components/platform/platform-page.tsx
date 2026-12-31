@@ -14,6 +14,7 @@ import {
   Heart,
   MoreHorizontal,
   CalendarDays,
+  Link2,
 } from "lucide-react"
 import { XIcon, LinkedInIcon, InstagramIcon } from "@/components/ui/platform-icons"
 import { Button } from "@/components/ui/button"
@@ -29,6 +30,7 @@ import {
 import { FailedPosts } from "@/components/dashboard/failed-posts"
 import { PostComments } from "@/components/platform/post-comments"
 import { PostWizard } from "@/components/post-wizard/post-wizard"
+import { ImportFromX } from "@/components/x-import/import-from-x"
 import { ReplyComposer } from "@/components/composers/reply-composer"
 import { EngageComposer } from "@/components/composers/engage-composer"
 import { usePostsContext } from "@/lib/posts-context"
@@ -335,7 +337,7 @@ function PlatformTipsCard({ platform }: { platform: Platform }) {
 
 // ─── Main component ───────────────────────────────────────────────────────────
 
-type OpenDialog = "create" | "reply" | "engage" | null
+type OpenDialog = "create" | "import" | "reply" | "engage" | null
 
 export function PlatformDashboardPage({ platform }: { platform: Platform }) {
   const { scheduledPosts, removeScheduledPost } = usePostsContext()
@@ -395,7 +397,7 @@ export function PlatformDashboardPage({ platform }: { platform: Platform }) {
 
             <div>
               <h2 className="text-sm font-semibold mb-3">What would you like to do?</h2>
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <ActionTile
                   icon={PenLine}
                   title="Create Post"
@@ -404,6 +406,14 @@ export function PlatformDashboardPage({ platform }: { platform: Platform }) {
                   onClick={() => setOpenDialog("create")}
                   variant="default"
                   tourId="tour-start-here"
+                />
+                <ActionTile
+                  icon={Link2}
+                  title="Import from X"
+                  description="Paste the link of any X post to bring in its text and photos, then edit, schedule or publish it."
+                  buttonLabel="Paste a link"
+                  onClick={() => setOpenDialog("import")}
+                  variant="outline"
                 />
                 <ActionTile
                   icon={MessageCircleReply}
@@ -453,6 +463,9 @@ export function PlatformDashboardPage({ platform }: { platform: Platform }) {
       {/* ── Dialogs ── */}
       {openDialog === "create" && (
         <PostWizard platform={platform} open onClose={() => setOpenDialog(null)} />
+      )}
+      {openDialog === "import" && (
+        <ImportFromX platform={platform} onClose={() => setOpenDialog(null)} />
       )}
       {openDialog === "reply" && (
         <ReplyComposer platform={platform} open onClose={() => setOpenDialog(null)} />

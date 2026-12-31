@@ -17,7 +17,7 @@
 const { OpenAI } = require('openai')
 const { extractJson, asList } = require('../utils/helpers')
 const { pickAngles, describeAngles, attachStrategies } = require('./marketingAngles')
-const { FLYER_MOOD_RULE, cleanMood, CAROUSEL_DESIGN_RULES, flyerDesignRule, cleanDesign, designSlides, flyerDesign } = require('./slideDesigns')
+const { FLYER_MOOD_RULE, cleanMood, CAROUSEL_DESIGN_RULES, flyerDesignRule, cleanDesign, designSlides, addedSlide, flyerDesign } = require('./slideDesigns')
 const { FLYER_LOOKS } = require('./brandLook.service')
 const { OWN_COMMENT_VOICE, OWN_TRUTH_RULE, findScript, REPLY_VOICE, KINDNESS_RULE, SKIP_RULE, TRUTH_RULE, pickLength, pickMove, findHabits, tidyReply, isSkip, isTooShort } = require('./replyVoice')
 const logger = require('../utils/logger')
@@ -200,6 +200,46 @@ const withSlides = (posts, source) => posts.map((post) => ({
   ...post,
   slides: designSlides(cleanSlides(post.slides).filter((s) => s.headline).slice(0, MAX_SLIDES), source),
 }))
+
+/** One more slide for a post that is already written, or words for one left empty. */
+const generateSlide = async ({ topic, caption, slides = [], brandVoice }) => {
+  const voiceCtx = buildVoiceContext(brandVoice)
+  const written = slides.map((s) => String(s || '').trim().slice(0, 240)).filter(Boolean).slice(0, MAX_SLIDES)
+  const systemPrompt = `
+You add one slide to a post that is already written.
+
+${voiceCtx}
+
+${HONESTY_RULES}
+
+NEVER use em dashes (—) or double hyphens (--). Return ONLY valid JSON.
+`.trim()
+  const userPrompt = `
+What the post is about: ${topic || 'see the caption'}
+Its caption:
+${String(caption || '').slice(0, 1500)}
+
+The slides it has:
+${written.length ? written.map((s, i) => `${i + 1}. ${s}`).join('\n') : '(none yet)'}
+
+Write ONE more slide with a useful point that none of these make. It must follow from the post, and make sense on its own.
+Return a JSON object:
+{
+  "layout": "...",     // "point" for one idea, "checklist" for 3 to 5 "items" of max 6 words, or "compare" for "left" and "right", each with a "title" (max 3 words) and 2-3 "items" (max 5 words)
+  "headline": "...",   // 2-6 words that state the point
+  "text": "...",       // one plain sentence, max 18 words
+  "photo": "..."       // only for "point": ${PHOTO_QUERY_RULE}
+}
+`.trim()
+  const source = [topic, caption, voiceCtx].filter(Boolean).join('\n')
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    const answer = extractJson(await chat(systemPrompt, userPrompt, { temperature: 0.8, maxTokens: 700 }))
+    const [clean] = cleanTextFields([Array.isArray(answer) ? answer[0] : answer?.slide ?? answer ?? {}])
+    const slide = addedSlide(clean, source)
+    if (slide) return slide
+  }
+  throw new Error('AI returned no usable slide')
+}
 
 const cleanSlides = (slides) => (Array.isArray(slides) ? slides : [])
   .map((s) => ({ ...s, headline: String(s?.headline ?? '').trim(), text: String(s?.text ?? '').trim() }))
@@ -572,8 +612,32 @@ Return a JSON array where each element has:
 
 // ─── Post ideas (ready-to-use caption/copy ideas) ────────────────────────────
 
-const generatePostIdeas = async ({ platform, topic, industry, count = 6, brandVoice }) => {
+/** Left to itself the model answers with a carousel nearly every time. */
+const IDEA_TYPES = {
+  instagram: ['single', 'carousel', 'single', 'story', 'carousel'],
+  x: ['single', 'thread', 'single', 'single', 'thread'],
+  linkedin: ['text', 'image', 'image', 'text', 'image'],
+}
+
+const TYPE_HINTS = {
+  single: 'one picture with one strong idea',
+  carousel: '5 to 7 slides that teach or explain step by step',
+  story: 'one quick full-screen moment, such as a question, an offer or a look behind the scenes',
+  thread: 'several connected posts that build up an explanation',
+  text: 'words only, such as an opinion or a lesson',
+  image: 'one picture with a longer text beside it',
+}
+
+/** A type for every idea. A different start each time, so three ideas are not always the same three. */
+const planIdeaTypes = (platform, count, postType, start = Math.floor(Math.random() * 5)) => {
+  const types = IDEA_TYPES[platform] || IDEA_TYPES.instagram
+  if (types.includes(postType)) return Array(count).fill(postType)
+  return Array.from({ length: count }, (_, i) => types[(start + i) % types.length])
+}
+
+const generatePostIdeas = async ({ platform, topic, industry, count = 6, brandVoice, tone, postType }) => {
   const voiceCtx = buildVoiceContext(brandVoice)
+  const types = planIdeaTypes(platform, count, postType)
 
   const systemPrompt = `
 You create diverse post idea prompts — not full posts, but inspiring, specific brief descriptions
@@ -587,17 +651,22 @@ Return ONLY valid JSON.
 `.trim()
 
   const userPrompt = `
-Generate ${count} diverse post ideas for ${platform || 'social media'} about: "${topic || 'general content'}"
+Generate ${count} diverse post ideas for ${platform || 'social media'} ${topic
+    ? `about: "${topic}"`
+    : brandVoice ? 'about what this business does: its product, the problems it solves, its customers and how it works. Every idea must only make sense for this business. No general life, money or productivity advice' : 'about topics its followers care about'}
 Industry: ${industry || 'general'}
+${tone ? `Tone of every idea: ${tone}\n` : ''}
+Each idea is made for its own kind of post, in this order:
+${types.map((type, i) => `${i + 1}. ${type}: ${TYPE_HINTS[type]}`).join('\n')}
+Choose an idea that suits its kind. Never squeeze a list into a single picture.
 
-Return a JSON array where each element has:
+Return a JSON array of exactly ${count} elements, in that order. Each element has:
 {
   "title": "...",           // catchy title for the idea (max 10 words)
   "description": "...",     // 2-3 sentence caption / copy brief the creator can post directly or adapt
   "hook": "...",            // the exact first sentence to open the post with (scroll-stopping)
   "tone": "...",            // educational | humorous | inspirational | controversial | personal | promotional
   "format": "...",          // e.g. Tutorial / Story / Listicle / Hot-take / Behind-the-scenes / Q&A
-  "postType": "...",        // single | thread | carousel | story | text | image (best fit for the platform)
   "platform": "...",        // x | linkedin | instagram
   "hashtags": [...],        // 3-6 relevant hashtag strings without # symbol
   "difficulty": "...",      // easy | medium | hard (production effort)
@@ -609,7 +678,7 @@ Return a JSON array where each element has:
   const raw = await chat(systemPrompt, userPrompt)
   const parsed = asList(extractJson(raw))
   if (!parsed) throw new Error('Unexpected format for post ideas')
-  return cleanTextFields(parsed.slice(0, count))
+  return cleanTextFields(parsed.slice(0, count)).map((idea, i) => ({ ...idea, postType: types[i], platform, ...(tone && { tone }) }))
 }
 
 // ─── Brand voice analysis ─────────────────────────────────────────────────────
@@ -1441,6 +1510,8 @@ module.exports = {
   withTweetSlides,
   generateContentIdeas,
   generatePostIdeas,
+  planIdeaTypes,
+  generateSlide,
   generateBrandVoiceProfile,
   generateBrandFromWebsite,
   generateMarketingStrategy,

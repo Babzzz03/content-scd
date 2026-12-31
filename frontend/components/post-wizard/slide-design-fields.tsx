@@ -4,7 +4,7 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Textarea } from "@/components/ui/textarea"
-import { SLIDE_LAYOUTS, withLayout } from "@/lib/slide-designs"
+import { POINT_LOOKS, SLIDE_LAYOUTS, withLayout } from "@/lib/slide-designs"
 import type { SlideDesign, SlideLayout, SlideSide } from "@/lib/types"
 
 const PHOTO = "photo"
@@ -57,6 +57,20 @@ export function SlideDesignFields({ design, templateName, onChange }: SlideDesig
           </SelectContent>
         </Select>
       </div>
+
+      {design?.layout === "point" && (
+        <div className="flex flex-col gap-1.5">
+          <Label htmlFor="slide-look" className="text-xs">Arrangement</Label>
+          <Select value={String(design.variant ?? 0)} onValueChange={(value) => update({ variant: Number(value) })}>
+            <SelectTrigger id="slide-look" className="w-full"><SelectValue /></SelectTrigger>
+            <SelectContent>
+              <SelectGroup>
+                {POINT_LOOKS.map((label, i) => <SelectItem key={label} value={String(i)}>{label}</SelectItem>)}
+              </SelectGroup>
+            </SelectContent>
+          </Select>
+        </div>
+      )}
 
       {design?.layout === "point" && (
         <div className="flex flex-col gap-1.5">

@@ -37,6 +37,11 @@ export const authApi = {
     setTokens(res.data.accessToken, res.data.refreshToken)
   },
 
+  /** Answers the same whether or not the address has an account */
+  forgotPassword: (email: string) => post('/auth/forgot', { email }, { skipAuth: true }),
+
+  resetPassword: (token: string, password: string) => post('/auth/reset', { token, password }, { skipAuth: true }),
+
   me: async () => {
     const res = await get<{ data: { user: AuthUser } }>('/auth/me')
     return res.data.user

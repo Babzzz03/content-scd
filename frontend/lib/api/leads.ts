@@ -1,6 +1,27 @@
 import { get, post, patch, del, getAccessToken } from "./client"
 import type { Lead, LeadCampaign, LeadStats, LeadStatus } from "@/lib/types"
 
+export type RobotTask = "find" | "send" | "replies"
+
+export interface RobotStatus {
+  /** The latest sitting of this campaign */
+  run: {
+    id: string
+    kind: RobotTask
+    checked: number
+    found: number
+    sent: number
+    isRunning: boolean
+    isProblem: boolean
+    message: string
+    createdAt: string
+  } | null
+  account: { username: string; needsConfirming: boolean } | null
+  /** Messages the Instagram account may send today, over all campaigns */
+  today: { cap: number; sent: number; left: number }
+  approved: number
+}
+
 /** Backend wraps every payload as { success, message, data }. */
 interface Envelope<T> {
   success: boolean
@@ -59,6 +80,19 @@ export const leadsApi = {
     const res = await post<Envelope<{ campaign: LeadCampaign }>>(`/leads/campaigns/${id}/discover`)
     return res
   },
+
+  // ── The robot in the user's own browser ────────────────────────────────────
+  robotStatus: async (campaignId: string) =>
+    (await get<Envelope<RobotStatus>>(`/leads/campaigns/${campaignId}/robot`)).data,
+
+  /** The code is for the extension. It only fits this one run */
+  startRobot: async (campaignId: string, kind: RobotTask) =>
+    (await post<Envelope<{ id: string; code: string }>>(`/leads/campaigns/${campaignId}/robot`, { kind })).data,
+
+  stopRobot: (runId: string) => post<Envelope<unknown>>(`/leads/robot/${runId}/stop`),
+
+  /** The user has confirmed on Instagram that it is them */
+  confirmedIdentity: (campaignId: string) => post<Envelope<unknown>>(`/leads/campaigns/${campaignId}/robot/confirmed`),
 
   pauseCampaign:  (id: string) => post<Envelope<{ campaign: LeadCampaign }>>(`/leads/campaigns/${id}/pause`),
   resumeCampaign: (id: string) => post<Envelope<{ campaign: LeadCampaign }>>(`/leads/campaigns/${id}/resume`),

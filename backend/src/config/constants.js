@@ -75,6 +75,13 @@ const AUTOMATION = {
 }
 
 /**
+ * Instagram leads run in the customer's own browser, through the extension. The
+ * old way, a browser on our server with their cookie, is only here for testing.
+ * Both at once would write to the same people from two places.
+ */
+const leadsOnServer = () => process.env.LEADS_ON_SERVER === 'true'
+
+/**
  * Lead-generation + DM outreach limits.
  *
  * These caps exist to keep the sending account alive. Instagram restricts
@@ -152,4 +159,4 @@ const OUTREACH = {
 
 const PLATFORMS = ['x', 'linkedin', 'instagram']
 
-module.exports = { PLANS, SCHEDULER_BATCH_SIZE, AUTOMATION, OUTREACH, PLATFORMS }
+module.exports = { PLANS, SCHEDULER_BATCH_SIZE, AUTOMATION, OUTREACH, PLATFORMS, leadsOnServer }

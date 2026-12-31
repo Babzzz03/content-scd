@@ -19,6 +19,7 @@ Each slide has a "layout". Choose the one that suits its content, and use at lea
 - "compare": two options side by side. "left" and "right" each have a "title" (max 3 words) and 2-3 "items" (max 5 words each).
 - "myth": use it for at most two slides. "left" holds the myth and "right" the truth, each as one item of max 14 words.
 - "closing": only the last slide. "button" is a 2-4 word invitation such as "Send us a message".
+Give every "point" slide a "photo": 2-3 plain English words to find a stock photo of what THIS slide is about. Only people, things or places a camera can see, as plain nouns like woman laptop office, never the same as another slide's. It has to suit the business as well: a person at work rather than an object from a figure of speech, so no kitchen timer for a software company.
 Leave out the fields a layout does not use.
 `.trim()
 
@@ -119,6 +120,9 @@ const mythDesign = (slide) => {
   return cleanDesign('myth', { left: { items: [myth] }, right: { items: [truth] } })
 }
 
+/** Words for a photo search. Anything longer finds nothing */
+const photoWords = (slide) => text(slide?.photo, 60).split(/\s+/).slice(0, 4).join(' ')
+
 /** The first slide keeps the photo template the user picked, and the last always closes. */
 const designSlides = (slides, source) => {
   let dropped = 0
@@ -134,7 +138,8 @@ const designSlides = (slides, source) => {
     const design = cleanDesign(isLast ? 'closing' : slide.layout, slide, source) || cleanDesign('point', slide)
     // Close the gap a dropped slide leaves in 1, 2, 3
     if (design.number > dropped) design.number -= dropped
-    return [{ headline, text: body, design }]
+    const photo = design.layout === 'point' ? photoWords(slide) : ''
+    return [{ headline, text: body, design, ...(photo && { photo }) }]
   })
   // The model also numbers slides by position. A lone 03, or 03 then 05, looks
   // like a page went missing. A list may start at 2 when a checklist came first.
@@ -144,10 +149,22 @@ const designSlides = (slides, source) => {
   return designed
 }
 
+/** One slide the user asked for later. It never takes the place of the cover or the closing. */
+const addedSlide = (raw, source) => {
+  const headline = text(raw?.headline, 120)
+  if (!headline) return null
+  const layout = ['point', 'stat', 'checklist', 'compare'].includes(raw.layout) ? raw.layout : 'point'
+  const design = cleanDesign(layout, raw, source) || { layout: 'point' }
+  // Its place in a numbered list is not known here
+  delete design.number
+  const photo = photoWords(raw)
+  return { headline, text: text(raw.text, 240), design, ...(design.layout === 'point' && photo && { photo }) }
+}
+
 const flyerDesign = (strategyId, raw) => {
   const layout = DESIGN_FOR_STRATEGY[strategyId]?.layout
   // The model sometimes wraps its answer in the strategy's name
   return layout ? cleanDesign(layout, raw?.[strategyId] || raw) : null
 }
 
-module.exports = { FLYER_MOOD_RULE, cleanMood, CAROUSEL_DESIGN_RULES, flyerDesignRule, DESIGN_FOR_STRATEGY, cleanDesign, designSlides, flyerDesign }
+module.exports = { FLYER_MOOD_RULE, cleanMood, CAROUSEL_DESIGN_RULES, flyerDesignRule, DESIGN_FOR_STRATEGY, cleanDesign, designSlides, addedSlide, flyerDesign }

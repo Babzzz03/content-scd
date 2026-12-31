@@ -112,7 +112,7 @@ const addPictures = async (mediaUrls) => {
   }, { step: "the uploaded picture", seconds: 60 })
 }
 
-const scheduleOnLinkedIn = async ({ text, mediaUrls, at }) => {
+const scheduleOnLinkedIn = async ({ parts: [{ text, mediaUrls }], at }) => {
   await openBox()
   const account = first('[role="dialog"] .share-unified-settings-entry-button, [role="dialog"] .artdeco-entity-lockup__title')?.innerText.trim().split("\n")[0] ?? null
   if (mediaUrls.length) await addPictures(mediaUrls)

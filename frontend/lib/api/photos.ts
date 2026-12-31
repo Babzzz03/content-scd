@@ -4,6 +4,8 @@ export interface StockPhoto {
   id: number
   previewUrl: string
   alt: string
+  /** Shows about as much of what was asked for as the best one found */
+  isGoodMatch: boolean
   photographer: string
   pageUrl: string
 }

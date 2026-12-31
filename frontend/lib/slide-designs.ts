@@ -17,6 +17,23 @@ export const SLIDE_LAYOUTS: { id: SlideLayout; label: string }[] = [
 
 const SIDE: SlideSide = { title: "", items: [] }
 
+/** Four ways to lay out the same kind of slide, so a set does not repeat itself. */
+export const POINT_LOOKS = ["Photo first", "Words first", "Full photo", "Side by side"]
+
+/** The next arrangement for every slide that has more than one. */
+export const nextLook = <T extends { design?: SlideDesign }>(flyer: T): T =>
+  flyer.design?.layout === "point"
+    ? { ...flyer, design: { ...flyer.design, variant: ((flyer.design.variant ?? 0) + 1) % POINT_LOOKS.length } }
+    : flyer
+
+/** Spread over the set: neighbours differ, and another post starts with another one. */
+export const withLooks = <T extends { design?: SlideDesign }>(flyers: T[], start = Math.floor(Math.random() * POINT_LOOKS.length)): T[] => {
+  let used = 0
+  return flyers.map((flyer) => (flyer.design?.layout === "point"
+    ? { ...flyer, design: { ...flyer.design, variant: (start + used++) % POINT_LOOKS.length } }
+    : flyer))
+}
+
 /** Switch layout without losing what was typed: unused parts stay on the flyer. */
 export const withLayout = (design: SlideDesign | undefined, layout: SlideLayout): SlideDesign => ({
   left: SIDE, right: SIDE, items: [], ...design, layout,

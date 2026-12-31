@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useState } from "react"
+import { useState } from "react"
 import {
   Newspaper,
   Sparkles,
@@ -21,6 +21,7 @@ import { Label } from "@/components/ui/label"
 import { Switch } from "@/components/ui/switch"
 import { Badge } from "@/components/ui/badge"
 import { Separator } from "@/components/ui/separator"
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { PostWizard } from "@/components/post-wizard/post-wizard"
 import { generatePostIdeas } from "@/lib/ai-mock"
 import { ApiError } from "@/lib/api/client"
@@ -46,6 +47,12 @@ const PLATFORMS: { id: Platform; label: string; icon: React.ElementType }[] = [
 ]
 
 const COUNT_OPTIONS = [3, 5, 10]
+
+const PLATFORM_TYPES: Record<Platform, PostType[]> = {
+  x: ["single", "thread"],
+  linkedin: ["text", "image"],
+  instagram: ["single", "carousel", "story"],
+}
 
 const PLATFORM_ICONS: Record<Platform, React.ElementType> = {
   x: XIcon,
@@ -240,7 +247,11 @@ export default function PostIdeasPage() {
   const [tone, setTone] = useState<ContentTone>("casual")
   const [topic, setTopic] = useState("")
   const [count, setCount] = useState(5)
-  const [useBrandVoice, setUseBrandVoice] = useState(true)
+  const [pickedType, setPickedType] = useState<PostType | null>(null)
+  // A kind that none of the chosen platforms has is no choice any more
+  const types = [...new Set(selectedPlatforms.flatMap((p) => PLATFORM_TYPES[p]))]
+  const postType = pickedType && types.includes(pickedType) ? pickedType : null
+  const [wantsBrandVoice, setWantsBrandVoice] = useState(true)
   const [ideas, setIdeas] = useState<PostIdea[]>([])
   const [savedIds, setSavedIds] = useState<Set<string>>(() => {
     if (typeof window === "undefined") return new Set()
@@ -268,11 +279,12 @@ export default function PostIdeasPage() {
   } | null>(null)
 
   const { activeProvider } = useAIProvider()
-  const { brandVoice, hasBrandVoice } = useSavedBrandVoice()
+  const { brandVoice, hasBrandVoice, isLoading: isBrandVoiceLoading } = useSavedBrandVoice()
 
-  useEffect(() => {
-    if (!hasBrandVoice) setUseBrandVoice(false)
-  }, [hasBrandVoice])
+  // Off only when there is none. It is still loading at first, and switching off then
+  // made everything ignore the brand
+  const canUseBrandVoice = hasBrandVoice || isBrandVoiceLoading
+  const useBrandVoice = wantsBrandVoice && canUseBrandVoice
 
   const togglePlatform = (p: Platform) => {
     setSelectedPlatforms((prev) =>
@@ -295,6 +307,7 @@ export default function PostIdeasPage() {
           topic: topic || undefined,
           count,
           useBrandVoice,
+          postType: postType ?? undefined,
         },
         activeProvider?.id ?? null
       )
@@ -402,7 +415,7 @@ export default function PostIdeasPage() {
             </div>
             <Switch
               checked={useBrandVoice}
-              onCheckedChange={setUseBrandVoice}
+              onCheckedChange={setWantsBrandVoice}
               disabled={!hasBrandVoice}
             />
           </div>
@@ -452,6 +465,25 @@ export default function PostIdeasPage() {
                 </button>
               ))}
             </div>
+          </div>
+
+          {/* Kind of post */}
+          <div className="space-y-2">
+            <Label>Kind of post</Label>
+            <ToggleGroup
+              type="single"
+              variant="outline"
+              size="sm"
+              spacing={2}
+              className="flex-wrap"
+              aria-label="Kind of post"
+              value={postType ?? "mix"}
+              onValueChange={(value) => value && setPickedType(value === "mix" ? null : value as PostType)}
+            >
+              <ToggleGroupItem value="mix">Mix</ToggleGroupItem>
+              {types.map((type) => <ToggleGroupItem key={type} value={type}>{POST_TYPE_LABELS[type]}</ToggleGroupItem>)}
+            </ToggleGroup>
+            <p className="text-xs text-muted-foreground">A mix keeps your feed from looking the same every day.</p>
           </div>
 
           {/* Topic */}
@@ -549,7 +581,7 @@ export default function PostIdeasPage() {
                   Regenerate
                 </Button>
               </div>
-              <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
+              <div className="grid grid-cols-1 gap-4 md:grid-cols-2 2xl:grid-cols-3">
                 {ideas.map((idea) => (
                   <PostIdeaCard
                     key={idea.id}

@@ -1,5 +1,6 @@
 const { test, beforeEach, afterEach } = require('node:test')
 const assert = require('node:assert/strict')
+process.env.DEEPSEEK_API_KEY ||= 'test'
 const OutreachComment = require('../../models/OutreachComment')
 const Post = require('../../models/Post')
 const { DAILY_LIMIT, postKeyOf, guardFor } = require('../outreachComments.service')
@@ -37,4 +38,10 @@ test('it stops at the daily limit', async () => {
 test('it never comments on our own post', async () => {
   isOwn = true
   assert.equal(await guard.claim('https://www.instagram.com/p/mine/'), false)
+})
+
+test('X posts are recognised by their number', () => {
+  assert.equal(postKeyOf('https://x.com/ada/status/123?s=20', 'x'), '123')
+  assert.equal(postKeyOf('https://x.com/ada', 'x'), null)
+  assert.equal(postKeyOf('https://x.com/p/status/9', 'x'), '9')
 })

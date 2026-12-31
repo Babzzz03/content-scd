@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useRef, useState } from "react"
+import { useRef, useState } from "react"
 import {
   MessageCircleReply,
   Sparkles,
@@ -82,7 +82,7 @@ export function ReplyComposer({ platform, open, onClose }: ReplyComposerProps) {
   const [topComments, setTopComments] = useState<string[]>([])
   const [commentInput, setCommentInput] = useState("")
   const [tone, setTone] = useState<ContentTone>("professional")
-  const [useBrandVoice, setUseBrandVoice] = useState(true)
+  const [wantsBrandVoice, setWantsBrandVoice] = useState(true)
   const [replies, setReplies] = useState<GeneratedReply[]>([])
   const [isGenerating, setIsGenerating] = useState(false)
   const [copiedId, setCopiedId] = useState<string | null>(null)
@@ -90,7 +90,7 @@ export function ReplyComposer({ platform, open, onClose }: ReplyComposerProps) {
   // Automate tab
   const [target, setTarget] = useState<TargetConfig>({ type: "handle", value: "" })
   const [autoTone, setAutoTone] = useState<ContentTone>("professional")
-  const [autoBrandVoice, setAutoBrandVoice] = useState(true)
+  const [wantsAutoBrandVoice, setWantsAutoBrandVoice] = useState(true)
   const [actionsPerRun, setActionsPerRun] = useState(3)
   const [delayMs, setDelayMs] = useState(15000)
   const [previewReplies, setPreviewReplies] = useState<GeneratedReply[]>([])
@@ -102,15 +102,14 @@ export function ReplyComposer({ platform, open, onClose }: ReplyComposerProps) {
 
   const { getAccount } = useAccounts()
   const { activeProvider } = useAIProvider()
-  const { hasBrandVoice } = useSavedBrandVoice()
+  const { hasBrandVoice, isLoading: isBrandVoiceLoading } = useSavedBrandVoice()
   const account = getAccount(platform)
 
-  useEffect(() => {
-    if (!hasBrandVoice) {
-      setUseBrandVoice(false)
-      setAutoBrandVoice(false)
-    }
-  }, [hasBrandVoice])
+  // Off only when there is none. It is still loading at first, and switching off then
+  // made everything ignore the brand
+  const canUseBrandVoice = hasBrandVoice || isBrandVoiceLoading
+  const useBrandVoice = wantsBrandVoice && canUseBrandVoice
+  const autoBrandVoice = wantsAutoBrandVoice && canUseBrandVoice
 
   const isTargetValid =
     target.type === "trending" || target.type === "recent" || target.value.trim().length > 0
@@ -416,7 +415,7 @@ export function ReplyComposer({ platform, open, onClose }: ReplyComposerProps) {
 
             <div className="flex items-center justify-between rounded-lg border bg-muted/50 px-4 py-3">
               <p className="text-sm">Use Brand Voice</p>
-              <Switch checked={useBrandVoice} onCheckedChange={setUseBrandVoice} disabled={!hasBrandVoice} />
+              <Switch checked={useBrandVoice} onCheckedChange={setWantsBrandVoice} disabled={!hasBrandVoice} />
             </div>
 
             <Button
@@ -568,7 +567,7 @@ export function ReplyComposer({ platform, open, onClose }: ReplyComposerProps) {
                 {/* Brand voice */}
                 <div className="flex items-center justify-between rounded-lg border bg-muted/50 px-4 py-3">
                   <p className="text-sm">Use Brand Voice</p>
-                  <Switch checked={autoBrandVoice} onCheckedChange={setAutoBrandVoice} disabled={!hasBrandVoice} />
+                  <Switch checked={autoBrandVoice} onCheckedChange={setWantsAutoBrandVoice} disabled={!hasBrandVoice} />
                 </div>
 
                 {/* Actions per run */}

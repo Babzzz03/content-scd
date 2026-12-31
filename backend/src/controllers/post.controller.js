@@ -98,6 +98,7 @@ const createPost = async (req, res) => {
   // Refuse now rather than say "scheduled" and fail silently when the time comes
   let accountId = platformAccountId
   if (status === 'scheduled') {
+    if (handover.isTooSoon(platform, scheduledAt)) return badRequest(res, handover.tooSoonMessage(platform))
     const canSchedule = hasFeature(req.user, 'scheduling')
     accountId = canSchedule && await resolveAccountId(req.user._id, platform, platformAccountId)
     if (!accountId) {
@@ -168,6 +169,9 @@ const updatePost = async (req, res) => {
     if (req.body[field] !== undefined) post[field] = req.body[field]
   })
   if (req.body.scheduledAt) post.scheduledAt = new Date(req.body.scheduledAt)
+  if (post.status === 'scheduled' && req.body.scheduledAt && handover.isTooSoon(post.platform, post.scheduledAt)) {
+    return badRequest(res, handover.tooSoonMessage(post.platform))
+  }
 
   if (post.status === 'scheduled') {
     if (!hasFeature(req.user, 'scheduling')) return forbidden(res, NO_SCHEDULING)
@@ -197,7 +201,7 @@ const deletePost = async (req, res) => {
       const match = url.match(/\/postflow\/uploads\/(.+?)(?:\.[^.]+)?$/)
       if (match) {
         const publicId = `postflow/uploads/${match[1]}`
-        cloudinary.uploader.destroy(publicId).catch(() => {})
+        cloudinary.uploader.destroy(publicId, { resource_type: url.includes('/video/upload/') ? 'video' : 'image' }).catch(() => {})
       }
     })
   }
@@ -212,6 +216,9 @@ const publishNow = async (req, res) => {
   if (!post) return notFound(res, 'Post not found')
   if (post.status === 'published') return badRequest(res, 'Post is already published')
   if (post.status === 'publishing') return badRequest(res, 'This post is already being published')
+  if (handover.isOwnBrowserOnly(post.platform)) {
+    return badRequest(res, `Posting to ${PLATFORM_LABELS[post.platform]} works from Chrome on your computer, with the newest PostFlow extension.`)
+  }
 
   const accountId = await resolveAccountId(req.user._id, post.platform, post.platformAccountId)
   if (!accountId) return badRequest(res, noAccountMessage(post.platform))
@@ -233,16 +240,17 @@ const publishNow = async (req, res) => {
 
 const listHandovers = async (req, res) => ok(res, await handover.listHandovers(req.user._id))
 
-const startHandover = async (req, res) => ok(res, await handover.startHandover(req.user._id, req.params.id))
+const startHandover = async (req, res) => ok(res, await handover.startHandover(req.user._id, req.params.id, { isNow: req.body.isNow === true }))
 
 const setHandover = async (req, res) =>
-  ok(res, { post: await handover.setHandover(req.user._id, req.params.id, req.body.state) })
+  ok(res, { post: await handover.setHandover(req.user._id, req.params.id, req.body) })
 
 // ── Engage (reply to top posts on a topic via Playwright) ─────────────────────
 
 const engageNow = async (req, res) => {
   const { platform, platformAccountId, topic, replyText, repeatCount = 1, tone, delayBetween, targetType } = req.body
   if (!platform || !topic || !replyText) return badRequest(res, 'platform, topic and replyText are required')
+  if (handover.isOwnBrowserOnly(platform)) return badRequest(res, "This no longer works on X. Use “Comment on other people's posts” instead: PostFlow writes, and you paste.")
 
   const account = await PlatformAccount.findOne({ _id: platformAccountId, user: req.user._id }).select('+encryptedCredentials')
   if (!account) return notFound(res, 'Platform account not found')

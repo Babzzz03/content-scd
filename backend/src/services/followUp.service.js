@@ -135,6 +135,8 @@ const prepareDueFollowUps = async ({ limit = 25 } = {}) => {
       })
 
       lead.draftMessage = draft.message
+      // Still holds the last message, and approving would send that one again
+      lead.approvedMessage = ''
       // Back into the review queue, exactly like a first-touch draft
       lead.status = lead.source === 'google_maps' ? 'to_call' : 'drafted'
       lead.nextFollowUpAt = null   // cleared so it is not re-prepared each tick

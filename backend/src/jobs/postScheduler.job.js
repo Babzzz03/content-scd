@@ -7,11 +7,12 @@ const logger = require('../utils/logger')
  * nobody can tell from here whether it went out, so the user is asked to check.
  *
  * Posts with a publishKey are left out: checkDirectPosts can ask what happened.
+ * So are those in the customer's own browser, which goes on without us.
  */
 const recoverStuckPosts = async () => {
   const { maybeLive } = require('../services/posting.service')
 
-  const submitted = await Post.find({ status: 'publishing', publishKey: null, submittedAt: { $ne: null } })
+  const submitted = await Post.find({ status: 'publishing', publishKey: null, handover: null, submittedAt: { $ne: null } })
   for (const post of submitted) {
     post.status = 'failed'
     post.automationError = maybeLive(post.platform)
@@ -20,7 +21,7 @@ const recoverStuckPosts = async () => {
 
   const retryDisabled = process.env.DISABLE_AUTO_RETRY === 'true'
   const { modifiedCount } = await Post.updateMany(
-    { status: 'publishing', publishKey: null, submittedAt: null },
+    { status: 'publishing', publishKey: null, handover: null, submittedAt: null },
     retryDisabled
       ? { status: 'failed', automationError: 'Posting was interrupted before it was sent. Try again.' }
       : { status: 'scheduled' }

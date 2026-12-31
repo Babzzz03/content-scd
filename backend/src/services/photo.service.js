@@ -63,6 +63,7 @@ const toPhoto = (hit) => ({
   id: hit.id,
   previewUrl: hit.webformatURL,
   alt: hit.tags || 'Photo',
+  isGoodMatch: hit.isGoodMatch,
   photographer: hit.user,
   pageUrl: hit.pageURL,
 })
@@ -73,7 +74,12 @@ const toStems = (text) => String(text).toLowerCase().split(/[^a-z0-9]+/).filter(
 
 const PEOPLE = new Set(toStems('man men male woman women female person people boy girl child children kid baby family couple friends team bride groom businessman businesswoman freelancer'))
 // Popular in the library, and wrong on a business flyer unless asked for
-const ODD = new Set(toStems('surreal fantasy composing composite photomontage manipulation miniature figurine doll toy christmas santa halloween'))
+const ODD = new Set(toStems('surreal fantasy composing composite photomontage manipulation miniature figurine doll toy christmas santa halloween wedding shirtless bikini lingerie'))
+
+/** The first tags say what a picture is of, the later ones what else is in it: a glass behind the parsley */
+const MAIN_TAGS = 6
+/** How far below the best match a picture still shows the same thing */
+const FIT_RANGE = 1
 
 /**
  * Pictures tagged with more of the words come first, and equal ones keep
@@ -82,15 +88,22 @@ const ODD = new Set(toStems('surreal fantasy composing composite photomontage ma
  */
 const rankHits = (hits, query) => {
   const wanted = [...new Set(toStems(query))]
+  const actions = new Set(toStems((query.match(/\b\w+ing\b/gi) || []).join(' ')))
   const wantsPerson = wanted.some((word) => PEOPLE.has(word))
   const score = (hit) => {
+    const main = toStems(String(hit.tags).split(',').slice(0, MAIN_TAGS).join(' '))
     const tags = [...new Set(toStems(hit.tags))]
-    const matches = wanted.filter((word) => tags.includes(word)).length
+    // "opening" says less about a picture than "curtains". A person already counts below
+    const matches = wanted.filter((word) => tags.includes(word) && !PEOPLE.has(word))
+      .reduce((sum, word) => sum + (main.includes(word) ? 1 : 0.5) * (actions.has(word) ? 0.5 : 1), 0)
     const hasPerson = wantsPerson && tags.some((tag) => PEOPLE.has(tag))
+    // Asked for a man, a man comes before a boy
+    const isThatPerson = main.some((tag) => PEOPLE.has(tag) && wanted.includes(tag))
     const isOdd = tags.some((tag) => ODD.has(tag) && !wanted.includes(tag))
-    return matches + (hasPerson ? 3 : 0) - (isOdd ? 1.5 : 0)
+    return matches + (hasPerson ? 3 : 0) + (isThatPerson ? 0.5 : 0) - (isOdd ? 1.5 : 0)
   }
-  return hits.map((hit, i) => ({ hit, i, score: score(hit) })).sort((x, y) => y.score - x.score || x.i - y.i).map(({ hit }) => hit)
+  const ranked = hits.map((hit, i) => ({ hit, i, score: score(hit) })).sort((x, y) => y.score - x.score || x.i - y.i)
+  return ranked.map((r) => ({ ...r.hit, isGoodMatch: r.score >= ranked[0].score - FIT_RANGE }))
 }
 
 const searchPhotos = async (query, page = 1) => {

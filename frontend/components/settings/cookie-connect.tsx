@@ -117,9 +117,7 @@ export function CookieConnect({ account, label, canRemove }: CookieConnectProps)
           autoComplete="off"
         />
         <p className="text-xs text-muted-foreground">
-          {platform === "instagram"
-            ? "With the extension, this can stay empty. We look up the name of the account you are signed in to."
-            : `Use the account you are signed in to on ${label} in this browser.`}
+          With the extension you can leave this empty. We look up which {label} account you are signed in to.
         </p>
       </div>
 
@@ -139,7 +137,7 @@ export function CookieConnect({ account, label, canRemove }: CookieConnectProps)
       ) : (
         <Button
           onClick={handleConnect}
-          disabled={!hasExtension || busy !== null || (platform !== "instagram" && !username.trim())}
+          disabled={!hasExtension || busy !== null}
         >
           {busy === "connect" ? <Loader2 data-icon="inline-start" className="animate-spin" /> : <Puzzle data-icon="inline-start" />}
           {cookieAccountId ? "Connect again" : "Connect"} with the extension

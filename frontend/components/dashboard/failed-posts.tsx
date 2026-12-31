@@ -95,7 +95,11 @@ export function FailedPosts({ platform }: { platform?: Platform }) {
                     size="sm"
                     variant="outline"
                     disabled={busy}
-                    onClick={() => act(post._id, () => publishNow(post._id), "Trying again. This may take up to a minute.")}
+                    onClick={() => act(post._id, async () => {
+                      await publishNow(post._id, post.platform)
+                      // It has said itself how it went
+                      return post.platform !== "x"
+                    }, "Trying again. This may take up to a minute.")}
                   >
                     {mayBeLive ? "Post again" : "Try again"}
                   </Button>

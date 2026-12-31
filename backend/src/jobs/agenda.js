@@ -1,5 +1,8 @@
 const path = require('path')
 const Agenda = require('agenda')
+const { leadsOnServer } = require('../config/constants')
+const { untilReachable } = require('../config/database')
+const { alertOwner } = require('../services/alert.service')
 const logger = require('../utils/logger')
 require('./jobSafety')
 
@@ -26,15 +29,24 @@ const getAgenda = () => {
   return agenda
 }
 
+/**
+ * The queue has a connection of its own. Left to open it by itself, the library
+ * throws where nobody can catch it, and a short outage ended the whole server.
+ */
+const connectQueue = () => untilReachable(() => new Promise((resolve, reject) => {
+  agenda.database(process.env.MONGODB_URI, 'agenda_jobs', { serverSelectionTimeoutMS: 10000 }, (err) => (err ? reject(err) : resolve()))
+}))
+
 const initAgenda = async () => {
   agenda = new Agenda({
-    db: { address: process.env.MONGODB_URI, collection: 'agenda_jobs' },
     processEvery: '30 seconds',
     maxConcurrency: 3,
     defaultConcurrency: 1,
   })
 
+  const browserJobs = new Set()
   const defineBrowserJob = (name, options, handler) => {
+    browserJobs.add(name)
     if (browserJobsEnabled()) agenda.define(name, options, handler)
   }
 
@@ -222,6 +234,8 @@ const initAgenda = async () => {
       return
     }
 
+    // Left over from before leads moved to the customer's own browser
+    if (!leadsOnServer()) return
     const { runDiscovery } = require('../services/leadGen.service')
     const result = await runDiscovery(campaignId)
 
@@ -307,6 +321,7 @@ const initAgenda = async () => {
   defineBrowserJob('send-lead-dm', { concurrency: 1 }, async (job) => {
     const { sendLeadDm } = require('../services/leadGen.service')
     const { leadId, attempt = 0 } = job.attrs.data
+    if (!leadsOnServer()) return
     try {
       const result = await sendLeadDm(leadId)
       // A deferred send is not a failure. The dispatcher will pick it up in
@@ -463,25 +478,36 @@ const initAgenda = async () => {
 
   agenda.on('fail', (err, job) => {
     logger.error(`Job failed: ${job.attrs.name}`, { err: err.message, jobId: job.attrs._id })
+    // Robot jobs fail on what a platform does. The customer sees those
+    if (!browserJobs.has(job.attrs.name)) alertOwner(`Job failed: ${job.attrs.name}`, err)
   })
 
+  await connectQueue()
   await agenda.start()
 
-  // Schedule recurring jobs (idempotent — Agenda skips if already scheduled)
-  // Only schedule the browser-dependent sweeps where a browser can actually run
-  if (browserJobsEnabled()) {
-    await agenda.every('10 minutes', 'dispatch-dm-queue', {}, { skipImmediate: true })
-    await agenda.every('30 minutes', 'check-lead-replies', {}, { skipImmediate: true })
-  } else {
-    logger.info('Browser jobs disabled on this instance (ENABLE_BROWSER_JOBS=false)')
-  }
-  await agenda.every('1 minute', 'check-scheduled-posts', {}, { skipImmediate: true })
-  await agenda.every('1 minute', 'check-direct-posts', {}, { skipImmediate: true })
-  await agenda.every('1 minute', 'queue-posts', {}, { skipImmediate: true })
-  await agenda.every('1 day', 'reset-daily-counts', {}, { skipImmediate: true })
-  await agenda.every('30 seconds', 'whatsapp:drain-queue', {}, { skipImmediate: true })
-  await agenda.every('1 hour', 'prepare-followups', {}, { skipImmediate: true })
-  await agenda.every('1 hour', 'expire-plans', {}, { skipImmediate: true })
+  // Agenda skips a job that is already scheduled, so doing this again after a
+  // dropped connection is safe
+  await untilReachable(async () => {
+    // Only schedule the browser-dependent sweeps where a browser can actually run
+    if (browserJobsEnabled()) {
+      if (leadsOnServer()) {
+        await agenda.every('10 minutes', 'dispatch-dm-queue', {}, { skipImmediate: true })
+        await agenda.every('30 minutes', 'check-lead-replies', {}, { skipImmediate: true })
+      } else {
+        // Repeating jobs live in the database, so an earlier start left them there
+        await agenda.cancel({ name: { $in: ['dispatch-dm-queue', 'check-lead-replies', 'send-lead-dm'] } })
+      }
+    } else {
+      logger.info('Browser jobs disabled on this instance (ENABLE_BROWSER_JOBS=false)')
+    }
+    await agenda.every('1 minute', 'check-scheduled-posts', {}, { skipImmediate: true })
+    await agenda.every('1 minute', 'check-direct-posts', {}, { skipImmediate: true })
+    await agenda.every('1 minute', 'queue-posts', {}, { skipImmediate: true })
+    await agenda.every('1 day', 'reset-daily-counts', {}, { skipImmediate: true })
+    await agenda.every('30 seconds', 'whatsapp:drain-queue', {}, { skipImmediate: true })
+    await agenda.every('1 hour', 'prepare-followups', {}, { skipImmediate: true })
+    await agenda.every('1 hour', 'expire-plans', {}, { skipImmediate: true })
+  })
 
   logger.info('Agenda job queue started')
   return agenda

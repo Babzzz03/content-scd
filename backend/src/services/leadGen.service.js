@@ -223,6 +223,125 @@ const makeProgressWriter = (campaignId, { minGapMs = 2500 } = {}) => {
   return write
 }
 
+// ─── Shared by the server's robot and the browser extension ───────────────────
+
+/** Leads this user may still add, by campaign target and by plan. */
+const leadsWanted = (campaign, user) => {
+  const limit = PLANS[user.plan]?.leadsPerMonth ?? 0
+  const left = limit === -1 ? Infinity : limit - user.usage.leadsThisMonth
+  if (left <= 0) throw new Error(`Monthly lead limit reached (${limit}). Upgrade for more.`)
+  return Math.min(Math.max(campaign.targetLeadCount - campaign.stats.qualified, 0), left)
+}
+
+/** AI hashtags are asked for once and kept on the campaign, so repeat runs cost nothing. */
+const ensureQueries = async (campaign) => {
+  if (campaign.search.generatedQueries?.length) return
+  try {
+    campaign.search.generatedQueries = await expandLeadQueries({
+      niches: campaign.search.niches, locations: campaign.search.locations,
+    })
+    await campaign.save()
+  } catch (err) {
+    logger.warn('Query expansion failed, using mechanical tags only', { err: err.message })
+  }
+}
+
+/** Returns the new lead, or null when this business is already in the list. */
+const saveLead = async (campaign, profile) => {
+  const { score, reasons } = scoreLead(profile, campaign)
+  try {
+    const lead = await Lead.create({
+      user:     campaign.user,
+      campaign: campaign._id,
+      source:   'instagram',
+      platform: 'instagram',
+      externalId: profile.username,
+      ...profile,
+      contact:      extractContact(profile),
+      hasWebsite:   detectHasWebsite(profile),
+      score,
+      scoreReasons: reasons,
+      status: 'enriched',
+    })
+    // Same-business detection across Instagram and Google Maps
+    linkDuplicates(lead._id).catch((err) => logger.warn('Could not link duplicates', { err: err.message }))
+    return lead
+  } catch (err) {
+    // Another campaign found them first
+    if (err.code === 11000) return null
+    throw err
+  }
+}
+
+/** Why this lead must not get a message now, or null. Asked right before every send. */
+const whyNotSend = async (lead) => {
+  if (lead.status === 'opted_out' || lead.optedOut) return 'Lead opted out'
+  if (['messaged', 'replied'].includes(lead.status)) return 'Already messaged'
+  // The same business may exist under another source with its own row. DMing
+  // someone who was phoned this morning reads as spam, so refuse.
+  const { alreadyContacted } = require('./leadIdentity.service')
+  const twin = await alreadyContacted(lead)
+  if (twin && String(twin._id) !== String(lead._id)) {
+    return `Already contacted via ${twin.source === 'google_maps' ? 'phone' : 'Instagram'} on `
+      + `${new Date(twin.contactedAt || twin.messagedAt || twin.updatedAt).toDateString()}`
+  }
+  return (lead.approvedMessage || lead.draftMessage || '').trim() ? null : 'No approved message to send'
+}
+
+/** Everything that has to be remembered once a message is out. */
+const recordSent = async (lead, campaign, account, { message, threadUrl }) => {
+  lead.status = 'messaged'
+  lead.messagedAt = new Date()
+  lead.approvedMessage = message
+  lead.threadUrl = threadUrl || ''
+  lead.sendError = null
+  await lead.save()
+  await accountHealth.recordDm(account)
+
+  // Records the touch and schedules the next one, if the sequence continues
+  const { recordTouch } = require('./followUp.service')
+  await recordTouch(lead._id, { text: message, channel: 'dm' })
+
+  campaign.sentToday += 1
+  campaign.stats.sent += 1
+  if (!campaign.firstSentAt) campaign.firstSentAt = new Date()
+  await campaign.save()
+  await User.updateOne({ _id: lead.user }, { $inc: { 'usage.dmsThisMonth': 1 } })
+  logger.info('Lead messaged', { leadId: lead._id })
+}
+
+/** Marks replies and opt-outs. An opt-out counts for all of the user's campaigns. */
+const applyReplies = async (userId, replies) => {
+  let answered = 0
+  let optOuts = 0
+  for (const reply of replies) {
+    const lead = await Lead.findOne({ user: userId, source: 'instagram', username: reply.username })
+    if (!lead) continue
+    const wasNew = lead.status !== 'replied' && lead.status !== 'opted_out'
+
+    lead.replyPreview = reply.text
+    lead.repliedAt = reply.repliedAt
+    if (reply.threadUrl) lead.threadUrl = reply.threadUrl
+    if (reply.optOut || lead.status === 'opted_out') {
+      lead.status = 'opted_out'
+      lead.optedOut = true
+      lead.optedOutAt ||= new Date()
+      lead.skipReason = 'Recipient asked not to be contacted'
+      if (wasNew) optOuts++
+    } else {
+      lead.status = 'replied'
+      if (wasNew) {
+        answered++
+        if (lead.campaign) await LeadCampaign.updateOne({ _id: lead.campaign }, { $inc: { 'stats.replied': 1 } })
+      }
+    }
+    // Someone who answered must never receive a scheduled follow-up
+    lead.nextFollowUpAt = null
+    await lead.save()
+  }
+  return { replies: answered, optOuts }
+}
+
 // ─── 1. Discovery ─────────────────────────────────────────────────────────────
 
 /**
@@ -238,11 +357,7 @@ const runDiscovery = async (campaignId) => {
   if (!user) throw new Error('Campaign owner not found')
   await user.resetUsageIfNeeded()
 
-  const plan = PLANS[user.plan] || {}
-  const leadLimit = plan.leadsPerMonth ?? 0
-  if (leadLimit !== -1 && user.usage.leadsThisMonth >= leadLimit) {
-    throw new Error(`Monthly lead limit reached (${leadLimit}). Upgrade for more.`)
-  }
+  const targetCount = leadsWanted(campaign, user)
 
   campaign.status = 'discovering'
   campaign.lastError = null
@@ -254,34 +369,10 @@ const runDiscovery = async (campaignId) => {
   try {
     const { account, cookie } = await loadAccount(campaign.user, campaign.platformAccountId)
 
-    // Ask DeepSeek for real-world hashtags once, then cache them on the
-    // campaign so repeat runs cost nothing.
-    if (!campaign.search.generatedQueries?.length) {
-      try {
-        await progress.force({ phase: 'planning', message: 'Preparing search', detail: 'Asking AI for local hashtags' })
-        const generated = await expandLeadQueries({
-          niches: campaign.search.niches,
-          locations: campaign.search.locations,
-        })
-        campaign.search.generatedQueries = generated
-        await campaign.save()
-        logger.info('runDiscovery: query expansion cached', { campaignId, count: generated.length })
-      } catch (err) {
-        logger.warn('runDiscovery: query expansion failed, using mechanical tags only', { err: err.message })
-      }
-    }
+    await ensureQueries(campaign)
 
     const known = await Lead.find({ user: campaign.user, platform: 'instagram' })
       .select('username').lean()
-
-    // Respect whichever runs out first: the campaign target or the plan quota
-    const remainingQuota = leadLimit === -1
-      ? Number.MAX_SAFE_INTEGER
-      : leadLimit - user.usage.leadsThisMonth
-    const targetCount = Math.min(
-      Math.max(campaign.targetLeadCount - campaign.stats.qualified, 0),
-      remainingQuota
-    )
 
     if (targetCount <= 0) {
       campaign.status = 'ready'
@@ -312,27 +403,10 @@ const runDiscovery = async (campaignId) => {
 
     let saved = 0
     for (const profile of result.leads) {
-      const { score, reasons } = scoreLead(profile, campaign)
       try {
-        const created = await Lead.create({
-          user:     campaign.user,
-          campaign: campaign._id,
-          source:   'instagram',
-          platform: 'instagram',
-          externalId: profile.username,
-          ...profile,
-          contact:      extractContact(profile),
-          hasWebsite:   detectHasWebsite(profile),
-          score,
-          scoreReasons: reasons,
-          status: 'enriched',
-        })
-        saved++
-        // Same-business detection across Instagram and Google Maps
-        linkDuplicates(created._id).catch(() => {})
+        if (await saveLead(campaign, profile)) saved++
       } catch (err) {
-        if (err.code !== 11000) logger.warn('runDiscovery: lead save failed', { err: err.message })
-        // 11000 = duplicate username, which just means another campaign found them first
+        logger.warn('runDiscovery: lead save failed', { code: err.code, err: err.message })
       }
     }
 
@@ -437,23 +511,9 @@ const sendLeadDm = async (leadId, { force = false } = {}) => {
   const lead = await Lead.findById(leadId)
   if (!lead) throw new Error(`Lead ${leadId} not found`)
 
-  if (lead.status === 'opted_out') return { sent: false, reason: 'Lead opted out' }
-  if (['messaged', 'replied'].includes(lead.status)) return { sent: false, reason: 'Already messaged' }
-
-  // The same business may exist under another source with its own row. DMing
-  // someone who was phoned this morning reads as spam, so refuse.
-  const { alreadyContacted } = require('./leadIdentity.service')
-  const twin = await alreadyContacted(lead)
-  if (twin) {
-    return {
-      sent: false,
-      reason: `Already contacted via ${twin.source === 'google_maps' ? 'phone' : 'Instagram'} on `
-            + `${new Date(twin.contactedAt || twin.messagedAt || twin.updatedAt).toDateString()}`,
-    }
-  }
-
-  const message = (lead.approvedMessage || lead.draftMessage || '').trim()
-  if (!message) return { sent: false, reason: 'No approved message to send' }
+  const problem = await whyNotSend(lead)
+  if (problem) return { sent: false, reason: problem }
+  const message = (lead.approvedMessage || lead.draftMessage).trim()
 
   const campaign = await LeadCampaign.findById(lead.campaign)
   if (!campaign) throw new Error('Lead has no parent campaign')
@@ -469,6 +529,9 @@ const sendLeadDm = async (leadId, { force = false } = {}) => {
   if (user) await user.resetUsageIfNeeded()
 
   const { account, cookie } = await loadAccount(lead.user, campaign.platformAccountId, { kind: 'dm' })
+  const siblings = await accountHealth.findSiblings(account.platform, account.username)
+  const allowance = accountHealth.dmAllowance(siblings, { useWarmup: campaign.messageSettings?.useWarmup })
+  if (!allowance.left) return { sent: false, deferred: true, reason: `This account has sent its ${allowance.cap} messages for today` }
 
   lead.sendAttempts += 1
   lead.status = 'queued'
@@ -494,28 +557,7 @@ const sendLeadDm = async (leadId, { force = false } = {}) => {
       return { sent: false, reason: lead.skipReason }
     }
 
-    lead.status = 'messaged'
-    lead.messagedAt = new Date()
-    lead.approvedMessage = message
-    lead.threadUrl = result.threadUrl || ''
-    lead.sendError = null
-    await lead.save()
-
-    // Records the touch and schedules the next one, if the sequence continues
-    const { recordTouch } = require('./followUp.service')
-    await recordTouch(lead._id, { text: message, channel: 'dm' })
-
-    campaign.sentToday += 1
-    campaign.stats.sent += 1
-    if (!campaign.firstSentAt) campaign.firstSentAt = new Date()
-    await campaign.save()
-
-    if (user) {
-      user.usage.dmsThisMonth += 1
-      await user.save()
-    }
-
-    logger.info('sendLeadDm: sent', { leadId, username: lead.username })
+    await recordSent(lead, campaign, account, { message, threadUrl: result.threadUrl })
     return { sent: true, threadUrl: lead.threadUrl }
 
   } catch (err) {
@@ -559,42 +601,19 @@ const syncReplies = async (campaignId) => {
     usernames: messaged.map((l) => l.username),
   })
 
-  let replies = 0
-  let optOuts = 0
-
-  for (const reply of result.replies) {
-    const lead = await Lead.findOne({ user: campaign.user, username: reply.username })
-    if (!lead) continue
-
-    const wasNew = lead.status !== 'replied' && lead.status !== 'opted_out'
-
-    lead.replyPreview = reply.text
-    lead.repliedAt = reply.repliedAt
-    if (reply.threadUrl) lead.threadUrl = reply.threadUrl
-
-    if (reply.optOut) {
-      lead.status = 'opted_out'
-      lead.optedOut = true
-      lead.optedOutAt = new Date()
-      lead.skipReason = 'Recipient asked not to be contacted'
-      if (wasNew) optOuts++
-    } else {
-      lead.status = 'replied'
-      if (wasNew) replies++
-    }
-    // Someone who answered must never receive a scheduled follow-up
-    lead.nextFollowUpAt = null
-    await lead.save()
-  }
-
-  campaign.stats.replied += replies
-  await campaign.save()
+  const { replies, optOuts } = await applyReplies(campaign.user, result.replies)
 
   logger.info('syncReplies: complete', { campaignId, replies, optOuts, scanned: result.scanned })
   return { replies, optOuts, scanned: result.scanned }
 }
 
 module.exports = {
+  leadsWanted,
+  ensureQueries,
+  saveLead,
+  whyNotSend,
+  recordSent,
+  applyReplies,
   runDiscovery,
   draftForLead,
   sendLeadDm,

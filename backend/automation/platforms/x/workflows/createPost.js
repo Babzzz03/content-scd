@@ -2,6 +2,7 @@ const sel = require('../selectors')
 const { sleep, randInt } = require('../../../utils/random')
 const logger = require('../../../../src/utils/logger')
 const path = require('path')
+const { isVideo, VIDEO_WAIT_MS } = require('../../../utils/media')
 
 /**
  * Dismiss the autocomplete dropdown that appears when typing @mentions or #hashtags.
@@ -188,12 +189,25 @@ const createPost = async (page, human, { content, hashtags = [], mediaUrls = [],
 
   const postBtn = page.locator(sel.postSubmitButton).last()
   await postBtn.waitFor({ state: 'visible', timeout: 15000 })
+  // X keeps Post switched off until a video is uploaded and processed. The click
+  // below is forced, so pressing too early would do nothing and look like a post.
+  if (mediaUrls.some(isVideo)) {
+    logger.info('X: waiting for the video to upload')
+    await page.waitForFunction((selector) => {
+      const buttons = document.querySelectorAll(selector)
+      const button = buttons[buttons.length - 1]
+      const isReady = button && !button.disabled && button.getAttribute('aria-disabled') !== 'true'
+      const isAttached = document.querySelector('[data-testid="attachments"] > *, [role="dialog"] video')
+      return isReady && isAttached
+    }, sel.postSubmitButton, { timeout: VIDEO_WAIT_MS, polling: 500 })
+      .catch(() => { throw new Error('X: the media did not finish uploading') })
+  }
   // Last step that can be undone. If this fails, nothing has been posted.
   await onSubmit?.()
   await postBtn.click({ force: true })
   logger.info('X: Post button clicked')
 
-  await page.waitForFunction(() => !window.location.pathname.includes('/compose'), { timeout: 60000 })
+  await page.waitForFunction(() => !window.location.pathname.includes('/compose'), null, { timeout: 60000 })
   await sleep(randInt(1000, 2000))
 
   logger.info('X: post submitted successfully')

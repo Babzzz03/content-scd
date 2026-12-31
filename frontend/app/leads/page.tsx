@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react"
 import {
-  Plus, Search, Loader2, RefreshCw, Download, Play, Pause,
+  Plus, Search, Download, Play, Pause,
   Check, X, Inbox, Users, MessageSquare, AlertTriangle, Radar,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
@@ -11,18 +11,17 @@ import { Badge } from "@/components/ui/badge"
 import { Card, CardContent } from "@/components/ui/card"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Skeleton } from "@/components/ui/skeleton"
-import { Progress } from "@/components/ui/progress"
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from "@/components/ui/select"
 import { CampaignDialog } from "@/components/leads/campaign-dialog"
 import { LeadDetailSheet } from "@/components/leads/lead-detail-sheet"
+import { LeadRobot } from "@/components/leads/lead-robot"
 import { LeadRow } from "@/components/leads/lead-row"
 import { CampaignList } from "@/components/leads/campaign-list"
 import { leadsApi, type ListLeadsParams } from "@/lib/api/leads"
 import type { Lead, LeadCampaign, LeadStats, LeadStatus } from "@/lib/types"
-import { cn } from "@/lib/utils"
 import { toast } from "sonner"
 
 /** Review queue first — that is where the work is. */
@@ -100,34 +99,12 @@ export default function LeadsPage() {
   useEffect(() => { loadLeads() }, [loadLeads])
   useEffect(() => { setSelected(new Set()) }, [tab, activeCampaign])
 
-  // Discovery runs in the background, so poll while it is going
-  useEffect(() => {
-    if (campaign?.status !== "discovering") return
-    // 3s rather than 15s: the progress bar is the only signal that a
-    // multi-minute run is alive, so it needs to visibly move.
-    const timer = setInterval(async () => {
-      const list = await loadCampaigns()
-      const fresh = list.find((c) => c._id === activeCampaign)
-      if (fresh && fresh.status !== "discovering") loadLeads()
-    }, 3000)
-    return () => clearInterval(timer)
-  }, [campaign?.status, activeCampaign, loadCampaigns, loadLeads])
+  const handleRobotProgress = useCallback(() => {
+    loadCampaigns()
+    loadLeads()
+  }, [loadCampaigns, loadLeads])
 
   // ── Actions ────────────────────────────────────────────────────────────────
-
-  const handleDiscover = async () => {
-    if (!campaign) return
-    setBusy(true)
-    try {
-      const res = await leadsApi.startDiscovery(campaign._id)
-      toast.success(res.message || "Discovery started")
-      await loadCampaigns()
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Could not start discovery")
-    } finally {
-      setBusy(false)
-    }
-  }
 
   const handleTogglePause = async () => {
     if (!campaign) return
@@ -138,19 +115,6 @@ export default function LeadsPage() {
       await loadCampaigns()
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Could not change campaign state")
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  const handleSyncReplies = async () => {
-    if (!campaign) return
-    setBusy(true)
-    try {
-      await leadsApi.syncReplies(campaign._id)
-      toast.success("Checking your inbox. Replies will appear shortly.")
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Could not check replies")
     } finally {
       setBusy(false)
     }
@@ -285,20 +249,9 @@ export default function LeadsPage() {
                 )}
 
                 <div className="ml-auto flex flex-wrap gap-1.5">
-                  <Button size="sm" onClick={handleDiscover}
-                    disabled={busy || campaign.status === "discovering"}>
-                    {campaign.status === "discovering"
-                      ? <Loader2 className="size-3.5 animate-spin" />
-                      : <Search className="size-3.5" />}
-                    {campaign.status === "discovering" ? "Finding leads" : "Find leads"}
-                  </Button>
                   <Button variant="outline" size="sm" onClick={handleTogglePause} disabled={busy}>
                     {campaign.status === "paused" ? <Play className="size-3.5" /> : <Pause className="size-3.5" />}
                     {campaign.status === "paused" ? "Resume" : "Pause"}
-                  </Button>
-                  <Button variant="outline" size="icon-sm" onClick={handleSyncReplies} disabled={busy}
-                    aria-label="Check for replies">
-                    <RefreshCw className={cn("size-3.5", busy && "animate-spin")} />
                   </Button>
                   <Button variant="outline" size="icon-sm" onClick={handleExport} aria-label="Export CSV">
                     <Download className="size-3.5" />
@@ -310,40 +263,13 @@ export default function LeadsPage() {
         </Card>
       )}
 
-      {/* ── Live discovery progress ────────────────────────────────────── */}
-      {campaign?.progress && campaign.progress.phase !== "idle" && (
-        <Card>
-          <CardContent className="space-y-2 p-3">
-            <div className="flex items-center gap-2">
-              {["planning", "collecting", "enriching", "saving", "drafting"].includes(campaign.progress.phase) ? (
-                <Loader2 className="size-3.5 shrink-0 animate-spin text-muted-foreground" />
-              ) : campaign.progress.phase === "error" ? (
-                <AlertTriangle className="size-3.5 shrink-0 text-destructive" />
-              ) : (
-                <Check className="size-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
-              )}
-              <span className="text-sm font-medium">
-                {campaign.progress.message || campaign.progress.phase}
-              </span>
-              {campaign.progress.total > 0 && (
-                <span className="ml-auto text-xs tabular-nums text-muted-foreground">
-                  {campaign.progress.current} / {campaign.progress.total}
-                </span>
-              )}
-            </div>
-
-            {campaign.progress.total > 0 && (
-              <Progress
-                value={Math.min(100, (campaign.progress.current / campaign.progress.total) * 100)}
-                className="h-1.5"
-              />
-            )}
-
-            {campaign.progress.detail && (
-              <p className="truncate text-xs text-muted-foreground">{campaign.progress.detail}</p>
-            )}
-          </CardContent>
-        </Card>
+      {campaign && (
+        <LeadRobot
+          key={campaign._id}
+          campaignId={campaign._id}
+          isPaused={campaign.status === "paused"}
+          onProgress={handleRobotProgress}
+        />
       )}
 
       {/* ── Why nothing is sending ─────────────────────────────────────── */}
@@ -451,11 +377,9 @@ export default function LeadsPage() {
         ) : leads.length === 0 ? (
           <div className="p-10 text-center">
             <p className="text-sm text-muted-foreground">
-              {campaign?.status === "discovering"
-                ? "Searching Instagram. Leads will appear here as they are found."
-                : tab === "review"
-                  ? "Nothing waiting for review. Run Find leads to get more."
-                  : "No leads match this filter."}
+              {tab === "review"
+                ? "Nothing waiting for review. Run Find leads to get more."
+                : "No leads match this filter."}
             </p>
           </div>
         ) : (

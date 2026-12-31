@@ -80,15 +80,27 @@ const generateIdeas = async (req, res) => {
 // ─── Generate post ideas ──────────────────────────────────────────────────────
 
 const generatePostIdeas = async (req, res) => {
-  const { platform, topic, count = 6, useBrandVoice = true } = req.body
+  const { platform, topic, tone, postType, useBrandVoice = true } = req.body
+  if (!isValidPlatform(platform)) return badRequest(res, 'Invalid platform')
+  const count = Math.min(Math.max(Number(req.body.count) || 6, 1), 10)
   const brandVoice = useBrandVoice ? await getBrandVoice(req.user._id) : null
 
   const ideas = await deepseek.generatePostIdeas({
-    platform, topic, count,
+    platform, topic, count, postType,
+    tone: typeof tone === 'string' ? tone.slice(0, 30) : undefined,
     industry: brandVoice?.industry,
     brandVoice,
   })
   ok(res, { ideas })
+}
+
+// ─── One more slide ───────────────────────────────────────────────────────────
+
+const generateSlide = async (req, res) => {
+  const { topic, caption, slides, useBrandVoice = true } = req.body
+  if (!String(topic || caption || '').trim()) return badRequest(res, 'Write the post first')
+  const brandVoice = useBrandVoice ? await getBrandVoice(req.user._id) : null
+  ok(res, { slide: await deepseek.generateSlide({ topic: String(topic || '').slice(0, 500), caption, slides: Array.isArray(slides) ? slides : [], brandVoice }) })
 }
 
 // ─── Generate brand voice ─────────────────────────────────────────────────────
@@ -200,4 +212,4 @@ const generateEngagements = async (req, res) => {
   ok(res, { engagements })
 }
 
-module.exports = { generatePost, adaptPost, generateIdeas, generatePostIdeas, generateBrandVoice, generateBrandVoiceFromWebsite, generateStrategy, generateReply, generateEngagements }
+module.exports = { generatePost, adaptPost, generateIdeas, generatePostIdeas, generateSlide, generateBrandVoice, generateBrandVoiceFromWebsite, generateStrategy, generateReply, generateEngagements }

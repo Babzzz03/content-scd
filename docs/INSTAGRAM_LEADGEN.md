@@ -57,6 +57,41 @@ budget re-fetching leads you already have.
 
 ---
 
+## 1b. Where it runs: the customer's own browser
+
+Everything below was first built as a browser on our server, holding the
+customer's cookie. That is now only a testing path (`LEADS_ON_SERVER=true`, and
+`test_leadgen.js`). In normal use the browser extension does the work on
+instagram.com, in the customer's own Chrome, on their own connection, and no
+cookie is stored at all.
+
+```
+Leads page ── start ──► server makes a LeadRun and a code
+   │                                   ▲
+   └─ code ─► extension window ── "what now?" ── POST /api/leads/robot/step
+                    ▲                  │
+                    └──── one step ────┘   who, get, inbox, open, like, message, wait, done
+```
+
+- **The server decides, the extension obeys.** `services/leadRobot.service.js`
+  holds the filters, limits, opt-outs and the choice of who gets a message. The
+  extension (`browser-extension/leads/`) does one step and reports what it saw.
+- **Every step has a number**, and an answer counts once. While the server is
+  thinking the step is emptied, so a repeated request can never be handed the
+  same message again.
+- **A message is marked `queued` before it is given out.** If the page closes,
+  the network fails or the answer never comes, the lead becomes `failed` with a
+  note to go and look. It is never sent again by itself.
+- **The inbox is read before every message**, so a reply or an opt-out that came
+  in a minute ago still counts. Only the last message of our own leads leaves the
+  customer's computer.
+- **No page fallback.** Three empty answers or one 429 end the run. See 3.2.
+- **The slow start belongs to the account** (`dmAllowance` in
+  `accountHealth.service.js`): 5, 8, 12, 16, 20, 25, 30 a day, counted over all
+  campaigns and users, and only days with a message count as practice.
+- **The signed in account must be the campaign's account**, or the limits of one
+  account could be spent on another.
+
 ## 2. File map
 
 | Concern | File |
@@ -68,6 +103,8 @@ budget re-fetching leads you already have.
 | Selectors | `backend/automation/platforms/instagram/selectors.js` |
 | Filters + scoring (pure) | `backend/src/services/leadScoring.service.js` |
 | Pipeline orchestration | `backend/src/services/leadGen.service.js` |
+| **Lead robot, steps** | `backend/src/services/leadRobot.service.js`, `models/LeadRun.js` |
+| **Lead robot, hands** | `browser-extension/leads.js`, `browser-extension/leads/instagram.js` |
 | **Anti-flagging guard** | `backend/src/services/accountHealth.service.js` |
 | LLM prompts | `backend/src/services/deepseek.service.js` (`expandLeadQueries`, `qualifyLead`, `draftLeadDm`) |
 | Models | `backend/src/models/Lead.js`, `LeadCampaign.js`, `PlatformAccount.js` |
@@ -234,6 +271,7 @@ Any one is survivable. Together they are unmistakable.
 |---|---|---|
 | Browser sessions / hour | 4 | a person does not start 15 browsing sessions an hour |
 | Profile views / hour | 25 | below the level that tripped the 429 |
+| Profile views / sitting | 75 | the extension only. Nobody looks at new shops all day |
 | Min gap between sessions | 8 min | prevents tight retry loops |
 | Profiles per run | 18 | one run can never exhaust the hourly budget |
 | DOM fallbacks per run | 10 | stops the page-load storm described in §3.2 |

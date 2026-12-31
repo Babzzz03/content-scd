@@ -15,13 +15,19 @@ export interface Plan {
   paystackPlanCode: string | null
 }
 
+export interface CurrentSubscription {
+  plan: string
+  subscriptionStatus: string
+  subscriptionExpiresAt: string | null
+}
+
 export const subscriptionApi = {
   getPlans: () => get<{ data: { plans: Plan[] } }>('/subscription/plans'),
 
-  getCurrentSubscription: () =>
-    get<{ data: { plan: string; subscriptionStatus: string; subscriptionExpiresAt: string | null } }>(
-      '/subscription/current'
-    ),
+  getCurrentSubscription: () => get<{ data: CurrentSubscription }>('/subscription/current'),
+
+  /** Stops the next payment. The plan stays until the paid month is over */
+  cancel: () => post<{ data: CurrentSubscription }>('/subscription/cancel'),
 
   initializeCheckout: (planId: string) =>
     post<{ data: { authorizationUrl: string; reference: string } }>('/subscription/checkout', { planId }),

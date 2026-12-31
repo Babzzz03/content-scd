@@ -28,6 +28,16 @@ test('pictures that match more of the words come first', async () => {
   assert.deepEqual((await searchPhotos('woman laptop smiling')).photos.map((p) => p.id), [4, 2, 3, 1])
 })
 
+test('what a picture is of counts for more than what else is in it', async () => {
+  answer(() => ({ data: { totalHits: 3, hits: [
+    hit(21, { tags: 'parsley, herb, green, fresh, leaf, cooking, glass, water, kitchen' }),
+    hit(22, { tags: 'glass, water, kitchen, table' }),
+    hit(23, { tags: 'cat, garden, tree' }),
+  ] } }))
+  const { photos } = await searchPhotos('glass water kitchen')
+  assert.deepEqual(photos.map((p) => [p.id, p.isGoodMatch]), [[22, true], [21, false], [23, false]])
+})
+
 test('asking for a person never puts an animal or an odd picture first', async () => {
   answer(() => ({ data: { totalHits: 4, hits: [hit(11, { tags: 'elephant, african, outdoor, animal' }), hit(12, { tags: 'man, phone, railway, surreal' }), hit(13, { tags: 'man, phone, street' }), hit(14, { tags: 'boy, park' })] } }))
   assert.deepEqual((await searchPhotos('african man phone outdoor')).photos.map((p) => p.id), [13, 12, 14, 11])

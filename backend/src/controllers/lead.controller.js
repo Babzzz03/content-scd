@@ -4,9 +4,12 @@ const accountHealth   = require('../services/accountHealth.service')
 const LeadCampaign = require('../models/LeadCampaign')
 const { getAgenda } = require('../jobs/agenda')
 const { sendLeadDm, draftForLead, canSendNow, resolveDailyCap } = require('../services/leadGen.service')
-const { OUTREACH } = require('../config/constants')
+const { OUTREACH, leadsOnServer } = require('../config/constants')
+const robot = require('../services/leadRobot.service')
 const { ok, created, notFound, badRequest } = require('../utils/apiResponse')
 const logger = require('../utils/logger')
+
+const USE_EXTENSION = 'This works in your own browser now. Open the Lead Generator in Chrome on your computer, with the PostFlow extension.'
 
 // ─── Campaigns ────────────────────────────────────────────────────────────────
 
@@ -147,6 +150,7 @@ const deleteCampaign = async (req, res) => {
 const startDiscovery = async (req, res) => {
   const campaign = await LeadCampaign.findOne({ _id: req.params.id, user: req.user._id })
   if (!campaign) return notFound(res, 'Campaign not found')
+  if (campaign.source !== 'google_maps' && !leadsOnServer()) return badRequest(res, USE_EXTENSION)
   if (campaign.status === 'discovering') return badRequest(res, 'Discovery is already running for this campaign')
 
   // Google campaigns use no Instagram account, so the health guard does not
@@ -195,9 +199,35 @@ const setCampaignStatus = (status) => async (req, res) => {
 const syncCampaignReplies = async (req, res) => {
   const campaign = await LeadCampaign.findOne({ _id: req.params.id, user: req.user._id })
   if (!campaign) return notFound(res, 'Campaign not found')
+  if (!leadsOnServer()) return badRequest(res, USE_EXTENSION)
 
   await getAgenda().now('check-lead-replies', {})
   ok(res, {}, 'Checking your inbox for replies')
+}
+
+// ─── The robot in the customer's own browser ──────────────────────────────────
+
+const robotStatus = async (req, res) => ok(res, await robot.status(req.user._id, req.params.id))
+
+const robotStart = async (req, res) => {
+  const { run, code } = await robot.start(req.user, req.params.id, req.body.kind)
+  created(res, { id: run._id, code })
+}
+
+const robotStop = async (req, res) => {
+  await robot.stop(req.user._id, req.params.runId)
+  ok(res, {}, 'Stopped')
+}
+
+const robotConfirmed = async (req, res) => {
+  await robot.confirmedIdentity(req.user._id, req.params.id)
+  ok(res, {}, 'Thank you. You can start again.')
+}
+
+/** Called by the extension, which only has the code of this one run */
+const robotStep = async (req, res) => {
+  const { code, ...answer } = req.body
+  ok(res, await robot.step(code, answer))
 }
 
 // ─── Leads ────────────────────────────────────────────────────────────────────
@@ -351,6 +381,14 @@ const sendLeadNow = async (req, res) => {
     await lead.save()
   }
 
+  if (!leadsOnServer()) {
+    lead.approvedMessage = message
+    lead.status = 'approved'
+    await lead.save()
+    const reason = 'Approved. Press Send messages to send it from your own browser.'
+    return ok(res, { lead, result: { sent: false, reason } }, reason)
+  }
+
   try {
     const result = await sendLeadDm(lead._id, { force: Boolean(req.body.force) })
     const fresh = await Lead.findById(lead._id).lean()
@@ -482,4 +520,5 @@ module.exports = {
   listLeads, getLeadStats, getLead, updateLead,
   approveLead, skipLead, redraftLead, sendLeadNow, bulkAction, exportLeads,
   generateScript, recordOutcome,
+  robotStatus, robotStart, robotStop, robotConfirmed, robotStep,
 }

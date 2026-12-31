@@ -44,10 +44,10 @@ export const postsApi = {
   listHandovers: () => get<{ data: { waiting: ApiPost[]; unclear: ApiPost[] } }>('/posts/handovers'),
 
   /** Gives out what to schedule. From here on the post counts as unclear */
-  startHandover: (id: string) => post<{ data: HandoverJob }>(`/posts/${id}/handover`),
+  startHandover: (id: string, isNow = false) => post<{ data: HandoverJob }>(`/posts/${id}/handover`, { isNow }),
 
-  setHandover: (id: string, state: 'held' | 'unclear' | 'none') =>
-    patch<{ data: { post: ApiPost } }>(`/posts/${id}/handover`, { state }),
+  setHandover: (id: string, answer: { state: 'held' | 'posted' | 'unclear' | 'none'; url?: string | null; problem?: string }) =>
+    patch<{ data: { post: ApiPost } }>(`/posts/${id}/handover`, answer),
 
   engage: (params: {
     platform: string

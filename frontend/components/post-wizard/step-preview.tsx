@@ -16,6 +16,8 @@ import {
   EyeOff,
   Upload,
   RefreshCw,
+  Shuffle,
+  Sparkles,
   Loader2,
   Zap,
 } from "lucide-react"
@@ -26,6 +28,7 @@ import type { FlyerCanvasHandle } from "@/components/post-wizard/flyer-canvas"
 import { FlyerBrandContext } from "@/components/post-wizard/flyer-layouts"
 import { SlideDesignFields } from "@/components/post-wizard/slide-design-fields"
 import { PLATFORM_ICONS, PLATFORM_LABELS } from "@/components/ui/platform-icons"
+import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { Textarea } from "@/components/ui/textarea"
@@ -38,6 +41,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog"
+import { MediaThumb } from "@/components/ui/media-thumb"
 import { cn } from "@/lib/utils"
 import type { Platform, PostWizardState, GeneratedPostContent, FlyerContent, FlyerTemplate } from "@/lib/types"
 import { PLATFORM_CONFIG } from "@/lib/types"
@@ -47,6 +51,7 @@ import { FLYER_FONTS } from "@/lib/flyer-fonts"
 import { defaultHeadlineColor } from "@/lib/flyer-color"
 
 import { shapedFor } from "@/lib/flyer-style"
+import { missingPart } from "@/lib/slide-designs"
 import { toast } from "sonner"
 
 interface StepPreviewProps {
@@ -55,12 +60,20 @@ interface StepPreviewProps {
   flyerRefs: MutableRefObject<(FlyerCanvasHandle | null)[]>
   onUpdateCaption: (caption: string) => void
   onUpdateFlyer: (idx: number, updates: Partial<FlyerContent>) => void
-  onAddFlyer: () => void
+  /** Writes one more, and returns where it is. Null when that did not work */
+  onAddFlyer: () => Promise<number | null>
+  onWriteFlyer: (idx: number) => void
+  isWritingSlide: boolean
+  /** Pictures still waiting for their photo */
+  photosLeft: number
+  onAnotherPhoto: (idx: number) => Promise<void>
+  onAnotherLook: () => void
   onAddCustomFlyer: (url: string) => void
   onDeleteFlyer: (idx: number) => void
   onUpdateThreadPost: (idx: number, text: string) => void
   onAddThreadPost: () => void
   onDeleteThreadPost: (idx: number) => void
+  onRemoveImage: (idx: number) => void
   onSetThreadImages: (mode: "first" | "each") => void
   onSetLogo: (file: File, url: string) => void
   onClearLogo: () => void
@@ -84,11 +97,17 @@ export function StepPreview({
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
   onUpdateFlyer,
   onAddFlyer,
+  onWriteFlyer,
+  isWritingSlide,
+  photosLeft,
+  onAnotherPhoto,
+  onAnotherLook,
   onAddCustomFlyer,
   onDeleteFlyer,
   onUpdateThreadPost,
   onAddThreadPost,
   onDeleteThreadPost,
+  onRemoveImage,
   onSetThreadImages,
   onSetLogo,
   onClearLogo,
@@ -105,18 +124,23 @@ export function StepPreview({
   const [activeFlyerIdx, setActiveFlyerIdx] = useState(0)
   const [showFullView, setShowFullView] = useState(false)
   const [isDownloading, setIsDownloading] = useState(false)
+  const [isFindingPhoto, setIsFindingPhoto] = useState(false)
 
   const PlatformIcon = PLATFORM_ICONS[state.platform]
   const cfg = PLATFORM_CONFIG[state.platform]
+
+  const isVideo = (idx: number) => Boolean(state.imageFiles[idx]?.type.startsWith("video/"))
 
   // Return the correct background URL for flyer at position `index`.
   // Slide 0 uses the main uploaded background; slides 1..N use the extra
   // per-slide backgrounds from imagePreviewUrls[index-1].
   const getFlyerBg = (flyer: FlyerContent, index: number): string | null => {
-    if (flyer.imageUrl != null) return flyer.imageUrl
-    if (index === 0) return state.imagePreviewUrl
+    // The user's own picture always goes before one PostFlow found
+    if (flyer.imageUrl != null && !flyer.isAutoPhoto) return flyer.imageUrl
+    // A video cannot be the background of a drawn slide
+    const uploaded = index === 0 ? state.imagePreviewUrl : isVideo(index - 1) ? undefined : state.imagePreviewUrls[index - 1]
     // A designed slide looks finished without a photo, so the cover's is not repeated
-    return state.imagePreviewUrls[index - 1] ?? (flyer.design ? null : state.imagePreviewUrl)
+    return uploaded ?? flyer.imageUrl ?? (flyer.design ? null : state.imagePreviewUrl)
   }
 
   const canvasProps = (f: FlyerContent, i: number) => ({
@@ -155,6 +179,12 @@ export function StepPreview({
   const headlineSwatch = activeFlyer?.headlineColor ?? (state.selectedFlyer
     ? defaultHeadlineColor(state.selectedFlyer.layout, accentSwatch)
     : "#ffffff")
+
+  const handleAnotherPhoto = async () => {
+    setIsFindingPhoto(true)
+    await onAnotherPhoto(safeIdx)
+    setIsFindingPhoto(false)
+  }
 
   const handleCopyCaption = () => {
     navigator.clipboard.writeText(content.caption)
@@ -209,7 +239,7 @@ export function StepPreview({
       <div>
         <h3 className="text-base font-semibold">Preview your post</h3>
         <p className="text-sm text-muted-foreground mt-1">
-          All fields are editable — changes update the preview live
+          You can change everything. The preview follows along.
         </p>
       </div>
 
@@ -286,9 +316,14 @@ export function StepPreview({
                   size="sm"
                   variant="outline"
                   className="h-6 text-[11px] px-2.5 gap-1"
-                  onClick={() => { onAddFlyer(); setActiveFlyerIdx(content.flyers.length) }}
+                  disabled={isWritingSlide}
+                  onClick={async () => {
+                    const at = await onAddFlyer()
+                    if (at !== null) setActiveFlyerIdx(at)
+                  }}
                 >
-                  <Plus className="size-3" />Add
+                  {isWritingSlide ? <Loader2 className="size-3 animate-spin" /> : <Plus className="size-3" />}
+                  {isWritingSlide ? "Writing" : "Add"}
                 </Button>
                 <label
                   htmlFor="upload-custom-flyer-preview"
@@ -337,13 +372,41 @@ export function StepPreview({
                     />
                   )}
                 </div>
-                <button
-                  onClick={() => setShowFullView(true)}
-                  className="absolute top-2 right-[calc(50%-140px+8px)] flex items-center gap-1 rounded-md bg-black/60 backdrop-blur-sm px-2 py-1 text-[10px] font-medium text-white hover:bg-black/80 transition-colors"
-                >
-                  <Maximize2 className="size-3" />Full view
-                </button>
               </div>
+
+              {/* Under the picture, where they hide nothing of it */}
+              <div className="flex flex-wrap items-center justify-center gap-2">
+                <Button size="sm" variant="outline" onClick={onAnotherLook}>
+                  <Shuffle data-icon="inline-start" />
+                  Another look
+                </Button>
+                <Button size="sm" variant="outline" onClick={() => setShowFullView(true)}>
+                  <Maximize2 data-icon="inline-start" />
+                  Full view
+                </Button>
+              </div>
+
+              {photosLeft > 0 ? (
+                <p className="flex items-center justify-center gap-2 text-xs text-muted-foreground" aria-live="polite">
+                  <Loader2 className="size-3.5 animate-spin" /> Finding photos that fit
+                </p>
+              ) : activeFlyer.isAutoPhoto && getFlyerBg(activeFlyer, safeIdx) === activeFlyer.imageUrl && (
+                <p className="text-center text-xs text-muted-foreground">
+                  A free photo from Pixabay. It shows the idea, so use your own when it is about your product.
+                </p>
+              )}
+
+              {!activeFlyer.customImageUrl && missingPart(activeFlyer) && (
+                <Alert>
+                  <AlertDescription className="flex flex-wrap items-center justify-between gap-2">
+                    This picture {missingPart(activeFlyer)}.
+                    <Button size="sm" disabled={isWritingSlide} onClick={() => onWriteFlyer(safeIdx)}>
+                      {isWritingSlide ? <Loader2 data-icon="inline-start" className="animate-spin" /> : <Sparkles data-icon="inline-start" />}
+                      Write it with AI
+                    </Button>
+                  </AlertDescription>
+                </Alert>
+              )}
 
               {/* Download + visibility toggles */}
               <div className="flex items-center justify-between flex-wrap gap-2">
@@ -434,14 +497,15 @@ export function StepPreview({
                             <img src={activeFlyer.imageUrl} alt="" className="w-full h-full object-cover" />
                           </div>
                           <div className="flex-1 min-w-0">
-                            <p className="text-xs font-medium truncate">Custom background</p>
-                            <p className="text-[10px] text-muted-foreground">Used only for this flyer</p>
+                            <p className="text-xs font-medium truncate">{activeFlyer.isAutoPhoto ? "Free photo, found for you" : "Your picture"}</p>
+                            <p className="text-[10px] text-muted-foreground">Used only here</p>
                           </div>
                           <Button
                             size="icon"
                             variant="ghost"
                             className="size-7 text-muted-foreground hover:text-destructive shrink-0"
-                            onClick={() => onUpdateFlyer(safeIdx, { imageUrl: null })}
+                            aria-label="Remove this picture"
+                            onClick={() => onUpdateFlyer(safeIdx, { imageUrl: null, isAutoPhoto: false })}
                           >
                             <X className="size-3.5" />
                           </Button>
@@ -467,7 +531,7 @@ export function StepPreview({
                               const file = e.target.files?.[0]
                               if (!file) return
                               const url = URL.createObjectURL(file)
-                              onUpdateFlyer(safeIdx, { imageUrl: url })
+                              onUpdateFlyer(safeIdx, { imageUrl: url, isAutoPhoto: false })
                               e.target.value = ""
                             }}
                           />
@@ -477,14 +541,18 @@ export function StepPreview({
                         <RemoveBackground
                           key={`cutout-${activeFlyer.id}`}
                           url={getFlyerBg(activeFlyer, safeIdx)!}
-                          onChange={(_, url) => onUpdateFlyer(safeIdx, { imageUrl: url })}
+                          onChange={(_, url) => onUpdateFlyer(safeIdx, { imageUrl: url, isAutoPhoto: false })}
                           className="w-full"
                         />
                       )}
+                      <Button type="button" variant="outline" className="w-full" disabled={isFindingPhoto} onClick={handleAnotherPhoto}>
+                        {isFindingPhoto ? <Loader2 data-icon="inline-start" className="animate-spin" /> : <Shuffle data-icon="inline-start" />}
+                        {activeFlyer.imageUrl ? "Another photo" : "Find a photo for me"}
+                      </Button>
                       <PhotoSearch
                         key={activeFlyer.id}
-                        suggestion={content.photoQuery}
-                        onPick={(_, url) => onUpdateFlyer(safeIdx, { imageUrl: url })}
+                        suggestion={activeFlyer.photoQuery ?? content.photoQuery}
+                        onPick={(_, url) => onUpdateFlyer(safeIdx, { imageUrl: url, isAutoPhoto: false })}
                         className="w-full"
                       />
                     </div>
@@ -720,15 +788,27 @@ export function StepPreview({
       {!state.selectedFlyer && !state.customFlyerPreviewUrl && state.imagePreviewUrls.length > 0 && (
         <div className="space-y-2">
           <span className="text-[10px] font-semibold text-muted-foreground uppercase tracking-wide">
-            Carousel images
+            {state.postType === "carousel" ? "Carousel" : "Photos and videos"}
           </span>
           <div className="grid grid-cols-3 gap-2">
             {state.imagePreviewUrls.map((url, idx) => (
               <div key={idx} className="relative aspect-square rounded-lg overflow-hidden border bg-muted">
-                <img src={url} alt={`Slide ${idx + 1}`} className="w-full h-full object-cover" />
-                <div className="absolute bottom-0 left-0 right-0 bg-black/50 py-0.5 px-1">
-                  <p className="text-[10px] text-white text-center">Slide {idx + 1}</p>
-                </div>
+                <MediaThumb url={url} isVideo={isVideo(idx)} alt={`${isVideo(idx) ? "Video" : "Photo"} ${idx + 1}`} className="size-full" />
+                <button
+                  type="button"
+                  aria-label={`Remove ${isVideo(idx) ? "video" : "photo"} ${idx + 1}`}
+                  onClick={() => onRemoveImage(idx)}
+                  disabled={isBusy}
+                  className="absolute top-1 right-1 flex size-6 items-center justify-center rounded-full bg-black/60 text-white hover:bg-black/80 transition-colors"
+                >
+                  <X className="size-3.5" />
+                </button>
+                {/* A video has its own controls there */}
+                {!isVideo(idx) && (
+                  <div className="absolute bottom-0 left-0 right-0 bg-black/50 py-0.5 px-1">
+                    <p className="text-[10px] text-white text-center">{state.postType === "carousel" ? "Slide" : "Photo"} {idx + 1}</p>
+                  </div>
+                )}
               </div>
             ))}
           </div>

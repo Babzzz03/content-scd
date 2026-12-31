@@ -133,6 +133,7 @@ export interface SlideSide {
 export interface SlideDesign {
   layout: SlideLayout
   number?: number     // point
+  variant?: number    // point: which arrangement, see POINT_LOOKS
   stat?: string       // stat
   items?: string[]    // checklist, mistakes
   left?: SlideSide    // compare, myth, question
@@ -150,6 +151,8 @@ export interface FlyerContent {
   headlineColor?: string    // CSS color for the main headline (default white)
   accentColor?: string      // CSS color for accent/first-line (overrides template)
   imageUrl?: string | null  // per-flyer background image (overrides wizard global image)
+  photoQuery?: string       // words that find a stock photo for this picture
+  isAutoPhoto?: boolean     // PostFlow chose the photo, so the user's own upload goes first
   customImageUrl?: string | null // if set, this flyer is a plain uploaded image (no template)
   design?: SlideDesign      // if set, replaces the photo template
   // Visibility toggles
@@ -457,6 +460,8 @@ export interface PostIdeasInput {
   topic?: string
   count: number
   useBrandVoice: boolean
+  /** Empty gives a mix */
+  postType?: PostType
 }
 
 // ─── Platform Config ─────────────────────────────────────────────────────────

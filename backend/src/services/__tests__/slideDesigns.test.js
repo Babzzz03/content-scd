@@ -1,7 +1,7 @@
 const test = require('node:test')
 const assert = require('node:assert/strict')
 
-const { cleanMood, cleanDesign, designSlides, flyerDesign, flyerDesignRule, DESIGN_FOR_STRATEGY } = require('../slideDesigns')
+const { cleanMood, cleanDesign, designSlides, addedSlide, flyerDesign, flyerDesignRule, DESIGN_FOR_STRATEGY } = require('../slideDesigns')
 const { ANGLES } = require('../marketingAngles')
 
 const two = (left, right) => ({ left, right })
@@ -82,4 +82,31 @@ test('only moods the site can match are passed on', () => {
   assert.equal(cleanMood(' Elegant '), 'elegant')
   assert.equal(cleanMood('cozy'), '')
   assert.equal(cleanMood(undefined), '')
+})
+
+test('a slide about one thing brings words for its photo, others do not', () => {
+  const out = designSlides([
+    { layout: 'cover', headline: 'Cover', text: '' },
+    { layout: 'point', headline: 'One', text: '', photo: 'baker kneading fresh dough by hand' },
+    { layout: 'checklist', headline: 'List', text: '', items: ['a', 'b'], photo: 'oven' },
+    { layout: 'closing', headline: 'End', text: '', photo: 'shop' },
+  ], '')
+  assert.deepEqual(out.map((s) => s.photo), [undefined, 'baker kneading fresh dough', undefined, undefined])
+})
+
+test('an added slide is never empty, a cover or a closing', () => {
+  assert.equal(addedSlide({ layout: 'point', headline: ' ' }, ''), null)
+  assert.equal(addedSlide(null, ''), null)
+  assert.deepEqual(addedSlide({ layout: 'closing', headline: 'Hi', text: 'x', number: 3, photo: 'cake' }, ''), { headline: 'Hi', text: 'x', design: { layout: 'point' }, photo: 'cake' })
+  // Half a comparison becomes a plain point, not a gap
+  assert.equal(addedSlide({ layout: 'compare', headline: 'A or B', left: { title: 'A', items: ['x'] } }, '').design.layout, 'point')
+})
+
+test('ideas are a mix of kinds, unless one was asked for', () => {
+  process.env.DEEPSEEK_API_KEY ||= 'test'
+  const { planIdeaTypes } = require('../deepseek.service')
+  for (const start of [0, 1, 2, 3, 4]) assert.ok(new Set(planIdeaTypes('instagram', 3, undefined, start)).size > 1, String(start))
+  assert.deepEqual(planIdeaTypes('x', 3, 'thread'), ['thread', 'thread', 'thread'])
+  // A kind the platform does not have is no reason to fail
+  assert.equal(planIdeaTypes('x', 2, 'carousel', 0).length, 2)
 })

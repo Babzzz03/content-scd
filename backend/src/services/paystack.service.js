@@ -4,6 +4,7 @@ const mongoose = require('mongoose')
 const User = require('../models/User')
 const Subscription = require('../models/Subscription')
 const { PLANS } = require('../config/constants')
+const { alertOwner } = require('./alert.service')
 const logger = require('../utils/logger')
 
 // Overridable so the whole flow can be tested without touching Paystack
@@ -229,6 +230,7 @@ const handleChargeSuccess = async (data) => {
   const user = await findPayer(data)
   if (!user) {
     logger.error('Payment received but no user matches it', { reference: data.reference })
+    alertOwner('Payment received but no user matches it', `Look it up in Paystack: ${data.reference}`)
     return
   }
   await applyPayment(user, data)
@@ -302,6 +304,29 @@ const markSubscription = async (code, status) => {
   logger.info('Subscription changed', { code, status, current: modifiedCount > 0 })
 }
 
+// ─── Cancel ───────────────────────────────────────────────────────────────────
+
+/** Stops the next payment. The plan itself stays until the paid month is over. */
+const cancelSubscription = async (user) => {
+  const running = await Subscription.find({ user: user._id, status: { $in: ['active', 'past_due'] } })
+  const codes = new Set(running.map((sub) => sub.paystackSubscriptionCode))
+  if (user.paystackSubscriptionCode && user.subscriptionStatus !== 'cancelled') codes.add(user.paystackSubscriptionCode)
+  if (!codes.size) throw fail('You have no running subscription to cancel.', 404)
+  for (const code of codes) {
+    // Told to Paystack first: saying "cancelled" while the card is still charged is the one thing to avoid
+    try {
+      await stopBilling(code)
+    } catch (err) {
+      logger.error('Could not cancel a subscription', { userId: user._id, code, status: err.response?.status, err: err.message })
+      alertOwner('A customer could not cancel', `Paystack answered ${err.response?.status ?? err.code}`)
+      throw fail('Paystack did not answer, so your subscription is still running. Please try again in a few minutes.', 502)
+    }
+    await markSubscription(code, 'non-renewing')
+  }
+  logger.info('Subscription cancelled by the customer', { userId: user._id })
+  return User.findById(user._id)
+}
+
 // ─── End plans that ran out ───────────────────────────────────────────────────
 
 /**
@@ -323,4 +348,4 @@ const expirePlans = async (now = new Date()) => {
   return modifiedCount
 }
 
-module.exports = { getPlans, initializeSubscription, confirmPayment, processWebhook, expirePlans }
+module.exports = { getPlans, initializeSubscription, confirmPayment, processWebhook, cancelSubscription, expirePlans }

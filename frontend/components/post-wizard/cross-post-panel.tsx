@@ -1,6 +1,6 @@
 "use client"
 
-import { CheckCircle2, RefreshCw, Share2 } from "lucide-react"
+import { CheckCircle2, Copy, RefreshCw, Share2 } from "lucide-react"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -25,12 +25,14 @@ interface CrossPostPanelProps {
   finished: Platform[]
   disabled?: boolean
   onAdd: (platforms: Platform[]) => void
+  /** Use the main post word for word instead of an AI version */
+  onCopy: (platform: Platform) => void
   onRemove: (platform: Platform) => void
   onEdit: (platform: Platform, text: string) => void
 }
 
 export function CrossPostPanel({
-  platforms, versions, source, mediaCount, isConnected, finished, disabled, onAdd, onRemove, onEdit,
+  platforms, versions, source, mediaCount, isConnected, finished, disabled, onAdd, onCopy, onRemove, onEdit,
 }: CrossPostPanelProps) {
   const missing = platforms.filter((p) => !versions[p] && !finished.includes(p))
 
@@ -98,7 +100,10 @@ export function CrossPostPanel({
               <Alert variant="destructive">
                 <AlertDescription className="flex items-center justify-between gap-3">
                   {version.error}
-                  <Button size="sm" variant="outline" onClick={() => onAdd([platform])}>Try again</Button>
+                  <span className="flex shrink-0 gap-2">
+                    <Button size="sm" variant="outline" onClick={() => onCopy(platform)}>Use same text</Button>
+                    <Button size="sm" variant="outline" onClick={() => onAdd([platform])}>Try again</Button>
+                  </span>
                 </AlertDescription>
               </Alert>
             )}
@@ -117,10 +122,18 @@ export function CrossPostPanel({
                   <span className={cn("text-xs", isOver ? "text-destructive" : "text-muted-foreground")}>
                     {version.text.length.toLocaleString()} / {limit.toLocaleString()} characters{isOver && ", too long"}
                   </span>
-                  <Button size="sm" variant="ghost" disabled={disabled} onClick={() => onAdd([platform])}>
-                    <RefreshCw data-icon="inline-start" />
-                    Rewrite
-                  </Button>
+                  <span className="flex shrink-0">
+                    {version.text !== source && (
+                      <Button size="sm" variant="ghost" disabled={disabled} onClick={() => onCopy(platform)}>
+                        <Copy data-icon="inline-start" />
+                        Use same text
+                      </Button>
+                    )}
+                    <Button size="sm" variant="ghost" disabled={disabled} onClick={() => onAdd([platform])}>
+                      <RefreshCw data-icon="inline-start" />
+                      Rewrite
+                    </Button>
+                  </span>
                 </div>
                 {isStale && (
                   <p className="text-xs text-muted-foreground">
@@ -129,15 +142,15 @@ export function CrossPostPanel({
                 )}
                 {platform === "instagram" && !mediaCount && (
                   <p className="text-xs text-destructive">
-                    Instagram needs a picture. Go back and add a flyer or photo.
+                    Instagram needs a picture or video. Go back and add one.
                   </p>
                 )}
                 {platform === "linkedin" && mediaCount > 1 && (
-                  <p className="text-xs text-muted-foreground">Only the first picture will be shared on LinkedIn.</p>
+                  <p className="text-xs text-muted-foreground">Only the first photo or video will be shared on LinkedIn.</p>
                 )}
                 {platform === "x" && mediaCount > PLATFORM_CONFIG.x.imageMax && (
                   <p className="text-xs text-muted-foreground">
-                    Only the first {PLATFORM_CONFIG.x.imageMax} pictures will be shared on X.
+                    Only the first {PLATFORM_CONFIG.x.imageMax} photos and videos will be shared on X.
                   </p>
                 )}
               </>

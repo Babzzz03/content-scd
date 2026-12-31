@@ -5,6 +5,7 @@
 
 import { generateApi } from "@/lib/api/generate"
 import { addHashtags } from "@/lib/hashtags"
+import { withLooks } from "@/lib/slide-designs"
 import { PLATFORM_CONFIG } from "@/lib/types"
 import type {
   PostWizardState,
@@ -129,7 +130,7 @@ export async function generatePostContent(
     const slides = arr(raw.slides).map((s) => {
       const slide = (s ?? {}) as AnyObj
       // The server has already checked that every part of the design is there
-      return { text: str(slide.headline), subtext: str(slide.text), design: (slide.design ?? undefined) as SlideDesign | undefined }
+      return { text: str(slide.headline), subtext: str(slide.text), design: (slide.design ?? undefined) as SlideDesign | undefined, photoQuery: str(slide.photo) || undefined }
     })
     const design = (raw.flyerDesign ?? undefined) as SlideDesign | undefined
 
@@ -189,13 +190,15 @@ export async function generatePostContent(
   const buildVariation = (raw: AnyObj, idx: number) => {
     const content = buildContent(raw, idx)
     const strategy = raw.strategy as GeneratedPostContent["strategy"]
+    const photoQuery = str(raw.photoQuery).trim().slice(0, 100)
     // Without this the flyer prints its template's sample label, such as "Leadership"
     const categoryLabel = str(raw.flyerTag).trim().slice(0, 24) || strategy?.tag
     return {
       ...content,
-      flyers: content.flyers.map((f) => ({ ...f, categoryLabel })),
+      // The photo of the whole post goes on the first picture
+      flyers: withLooks(content.flyers).map((f, i) => ({ ...f, categoryLabel, photoQuery: i ? f.photoQuery : photoQuery || undefined })),
       mood: (str(raw.flyerMood) || undefined) as FlyerMood | undefined,
-      photoQuery: str(raw.photoQuery).trim().slice(0, 100) || state.aiInput.topic.slice(0, 100),
+      photoQuery: photoQuery || state.aiInput.topic.slice(0, 100),
       variationId: `v${idx + 1}`,
       strategy,
     }
@@ -208,6 +211,20 @@ export async function generatePostContent(
   }
   console.log("[GENERATE] variations count:", variations.length, "| first caption:", result.caption?.slice(0, 80))
   return result
+}
+
+// ─── One more slide ───────────────────────────────────────────────────────────
+
+/** Written to follow from the post and to say something none of its slides say yet */
+export async function generateSlide(state: Pick<PostWizardState, "aiInput" | "generatedContent">): Promise<Pick<FlyerContent, "text" | "subtext" | "design" | "photoQuery">> {
+  const { data } = await generateApi.slide({
+    topic: state.aiInput.topic,
+    caption: state.generatedContent?.caption,
+    slides: (state.generatedContent?.flyers ?? []).map((f) => [f.text, f.subtext, ...(f.design?.items ?? [])].filter(Boolean).join(". ")),
+    useBrandVoice: state.aiInput.useBrandVoice,
+  })
+  const slide = (data.slide ?? {}) as AnyObj
+  return { text: str(slide.headline), subtext: str(slide.text), design: slide.design as SlideDesign, photoQuery: str(slide.photo) || undefined }
 }
 
 // ─── Image Suggestion ─────────────────────────────────────────────────────────
@@ -455,13 +472,16 @@ export async function generatePostIdeas(
   input: PostIdeasInput,
   _provider: AIProviderID | null = null
 ): Promise<PostIdea[]> {
-  const res = await generateApi.postIdeas({
-    platform: input.platforms[0],
+  // One question per platform, or only the first one would get any ideas
+  const answers = await Promise.all(input.platforms.map((platform) => generateApi.postIdeas({
+    platform,
     topic: input.topic,
     count: input.count,
+    tone: input.tone,
+    postType: input.postType,
     useBrandVoice: input.useBrandVoice,
-  })
-  return arr(res.data.ideas).map((idea, i) => {
+  })))
+  return answers.flatMap((res) => arr(res.data.ideas)).map((idea, i) => {
     const obj = (idea ?? {}) as AnyObj
     const platform = normalizePlatform(obj.platform, input.platforms[0] ?? "instagram")
     const hook = str(obj.hook)
@@ -470,7 +490,8 @@ export async function generatePostIdeas(
     const format = str(obj.format)
 
     return {
-      id: `post-idea-${platform}-${i}`,
+      // By its words, not its place, or a saved idea would mark whichever comes next in that spot
+      id: `post-idea-${platform}-${str(obj.title, String(i)).toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "-").slice(0, 60)}`,
       platform,
       postType: normalizePostType(obj.postType ?? obj.format, platform),
       title: str(obj.title, `Post Idea ${i + 1}`),

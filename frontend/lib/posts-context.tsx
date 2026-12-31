@@ -4,7 +4,7 @@ import { createContext, useContext, useState, useEffect, useCallback, useRef } f
 import { toast } from "sonner"
 import { postsApi, type ApiPost } from "@/lib/api/posts"
 import { getAccessToken } from "@/lib/api/client"
-import { canExtensionSchedule, scheduleWithExtension } from "@/lib/extension"
+import { canExtensionPublish, canExtensionSchedule, scheduleWithExtension } from "@/lib/extension"
 import { PLATFORM_LABELS } from "@/components/ui/platform-icons"
 import type { ScheduledPost, Platform, PostType, ContentIdea } from "@/lib/types"
 
@@ -34,7 +34,11 @@ interface PostsContextValue {
   reschedulePost: (id: string, newDate: Date) => Promise<void>
   updateScheduledPost: (id: string, updates: Partial<ScheduledPost>) => Promise<void>
   duplicatePost: (id: string) => Promise<ScheduledPost | null>
-  publishNow: (id: string) => Promise<void>
+  /**
+   * X goes out through the browser extension and says itself how it went, so
+   * then this waits until it is done. The others are sent by the server.
+   */
+  publishNow: (id: string, platform: Platform) => Promise<void>
   /** Posts being put in the platform's own scheduler right now */
   isHandingOver: boolean
   /** Puts them there one by one. The user hears how each one went */
@@ -68,8 +72,7 @@ export function PostsProvider({ children }: { children: React.ReactNode }) {
   const [scheduledPosts, setScheduledPosts] = useState<ScheduledPost[]>([])
   const [isLoading, setIsLoading] = useState(false)
   const [isHandingOver, setIsHandingOver] = useState(false)
-  // State updates too late to stop a second run
-  const handingOver = useRef(false)
+  const handovers = useRef<Promise<void>>(Promise.resolve())
 
   const load = useCallback(async () => {
     if (!getAccessToken()) {
@@ -133,7 +136,8 @@ export function PostsProvider({ children }: { children: React.ReactNode }) {
     return post
   }
 
-  const publishNow = async (id: string) => {
+  const publishNow = async (id: string, platform: Platform) => {
+    if (platform === "x") return handOver([{ _id: id, platform }], { isNow: true })
     await postsApi.publishNow(id)
     setScheduledPosts((prev) =>
       prev.map((p) => (p.id === id ? { ...p, status: "publishing" as const } : p))
@@ -143,10 +147,10 @@ export function PostsProvider({ children }: { children: React.ReactNode }) {
   // ─── The platform's own scheduler ───
 
   /** A lost report leaves the post "unclear", and the user is asked about it later */
-  const reportHandover = async (id: string, state: "held" | "unclear" | "none") => {
+  const reportHandover = async (id: string, answer: Parameters<typeof postsApi.setHandover>[1]) => {
     for (let attempt = 1; attempt <= 3; attempt++) {
       try {
-        await postsApi.setHandover(id, state)
+        await postsApi.setHandover(id, answer)
         return
       } catch {
         await new Promise((resolve) => setTimeout(resolve, 1500 * attempt))
@@ -154,25 +158,41 @@ export function PostsProvider({ children }: { children: React.ReactNode }) {
     }
   }
 
-  const handOver = async (posts: HandoverPost[]) => {
-    if (handingOver.current) return
-    handingOver.current = true
+  /** One tab at a time. A post that comes in between waits for its turn */
+  const handOver = (posts: HandoverPost[], options?: { isNow?: boolean }) => {
+    const turn = handovers.current.then(() => runHandOver(posts, options))
+    handovers.current = turn
+    return turn
+  }
+
+  const runHandOver = async (posts: HandoverPost[], { isNow = false } = {}) => {
     setIsHandingOver(true)
     // What stops one post, such as being signed out, stops the next one too
     const stopped = new Set<string>()
     for (const { _id, platform } of posts) {
       if (stopped.has(platform)) continue
       const label = PLATFORM_LABELS[platform]
-      const id = toast.loading(`Giving your post to ${label}`, {
+      const id = toast.loading(isNow ? `Posting to ${label}` : `Giving your post to ${label}`, {
         description: "A tab opens and fills itself in. Leave it alone until it closes.",
         duration: Infinity,
       })
       try {
-        const { data: job } = await postsApi.startHandover(_id)
+        if (isNow && !(await canExtensionPublish())) {
+          throw new Error(`Posting to ${label} works from Chrome on your computer, with the newest PostFlow extension.`)
+        }
+        const { data: job } = await postsApi.startHandover(_id, isNow)
         const result = await scheduleWithExtension(platform, label, job)
-        await reportHandover(_id, result.state === "failed" ? "none" : result.state)
+        await reportHandover(_id, result.state === "failed" ? { state: "none", problem: result.problem } : result)
+        if (result.state === "posted") {
+          const { url } = result
+          toast.success(`Your post is on ${label}`, {
+            id, duration: 10_000, description: result.account && `From ${platform === "x" ? "@" : ""}${result.account}`,
+            action: url ? { label: "View", onClick: () => window.open(url, "_blank", "noopener") } : undefined,
+          })
+          continue
+        }
         if (result.state === "held") {
-          const time = new Date(job.at).toLocaleString("en-US", { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })
+          const time = new Date(job.at!).toLocaleString("en-US", { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })
           toast.success(`${label} will send this post by itself`, {
             id, duration: 8000,
             description: `${time}${result.account ? `, from ${platform === "x" ? "@" : ""}${result.account}` : ""}. Your computer can be off.`,
@@ -181,16 +201,15 @@ export function PostsProvider({ children }: { children: React.ReactNode }) {
         }
         stopped.add(platform)
         if (result.state === "failed") {
-          toast.error(`${label} does not have the post yet`, { id, duration: 20_000, description: `${result.problem} It is still scheduled in PostFlow.` })
+          toast.error(`${label} does not have the post yet`, { id, duration: 20_000, description: `${result.problem} ${isNow ? "Nothing was posted." : "It is still scheduled in PostFlow."}` })
         } else {
-          toast.warning(`Please check ${label}`, { id, duration: 20_000, description: "We could not see if the post was accepted. Answer the question on the Schedule page." })
+          toast.warning(`Please check ${label}`, { id, duration: 20_000, description: "We could not see if the post was accepted. The Schedule page tells you what to do." })
         }
       } catch (err) {
         stopped.add(platform)
-        toast.error("The post was not handed over", { id, duration: 12_000, description: err instanceof Error ? err.message : "Please try again." })
+        toast.error(isNow ? "Nothing was posted" : "The post was not handed over", { id, duration: 12_000, description: err instanceof Error ? err.message : "Please try again." })
       }
     }
-    handingOver.current = false
     setIsHandingOver(false)
     await load()
   }
@@ -206,7 +225,7 @@ export function PostsProvider({ children }: { children: React.ReactNode }) {
   }
 
   const setHandover = async (id: string, state: "held" | "none") => {
-    await postsApi.setHandover(id, state)
+    await postsApi.setHandover(id, { state })
     const handover = state === "held" ? state : null
     setScheduledPosts((prev) => prev.map((p) => (p.id === id ? { ...p, handover } : p)))
   }

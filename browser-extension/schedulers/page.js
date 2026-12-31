@@ -31,6 +31,9 @@ const waitFor = async (find, { step, seconds = 20 }) => {
 /** Editors split lines and draw emoji as pictures, so only the words are compared */
 const wordsOf = (text) => text.normalize("NFC").replace(/[\s\u200b-\u200d\ufe0f\ufeff]|\p{Extended_Pictographic}|\p{Emoji_Modifier}|\p{Regional_Indicator}/gu, "")
 
+/** Some platforms use a rich editor, others an ordinary text field */
+const textIn = (editor) => editor?.value ?? editor?.innerText ?? ""
+
 const WRITERS = {
   paste: (editor, text) => {
     const clipboardData = new DataTransfer()
@@ -42,13 +45,17 @@ const WRITERS = {
 
 /** The editor is asked for again each time, because these pages replace it while loading */
 const writeText = async (findEditor, text, writers) => {
-  const isDone = () => wordsOf(findEditor()?.innerText ?? "") === wordsOf(text)
+  const isDone = () => wordsOf(textIn(findEditor())) === wordsOf(text)
   for (const writer of writers) {
     const editor = await waitFor(findEditor, { step: "the text box" })
     editor.focus()
-    if (wordsOf(editor.innerText)) {
+    if (wordsOf(textIn(editor))) {
       document.execCommand("selectAll")
+      // Some editors only hear about a selection a moment later, and would
+      // delete nothing. Then the next try is added to the wrong text
+      await new Promise((resolve) => setTimeout(resolve, 200))
       document.execCommand("delete")
+      await waitFor(() => findEditor() && !wordsOf(textIn(findEditor())), { seconds: 3 }).catch(() => stop("text_changed"))
     }
     WRITERS[writer](editor, text)
     const isRight = await waitFor(isDone, { seconds: 4 }).catch(() => false)
@@ -78,7 +85,8 @@ const attach = async (findInput, urls) => {
 
 const setValue = (field, value) => {
   field.focus()
-  field.value = value
+  // Past anything the page has put in front of it to keep track of its own value
+  Object.getOwnPropertyDescriptor(Object.getPrototypeOf(field), "value").set.call(field, value)
   field.dispatchEvent(new Event("input", { bubbles: true }))
   field.dispatchEvent(new Event("change", { bubbles: true }))
   field.blur()
@@ -95,13 +103,14 @@ const isoTime = (at) => `${pad(at.getHours())}:${pad(at.getMinutes())}`
 /**
  * Presses the final button, but only when its label is no longer the one it had
  * before a time was chosen. The same button posts at once when no time is set,
- * and that is the one mistake that cannot be undone.
+ * and that is the one mistake that cannot be undone. Posting at once is the other
+ * way round: then the label must not have changed.
  */
-const pressFinal = async (findButton, labelBefore, isDone) => {
+const pressFinal = async (findButton, labelBefore, isDone, { isNow = false } = {}) => {
   const button = await waitFor(() => {
     const found = findButton()
-    return found && !isOff(found) && labelOf(found) !== labelBefore && found
-  }, { step: "the Schedule button" })
+    return found && !isOff(found) && (labelOf(found) === labelBefore) === isNow && found
+  }, { step: isNow ? "the Post button" : "the Schedule button" })
 
   // From here on a closed tab may mean the post was taken, so the extension
   // hears it first. It also says no when it has already given up on this run
@@ -109,13 +118,13 @@ const pressFinal = async (findButton, labelBefore, isDone) => {
   if (!go) stop("gave_up")
   button.click()
   const isClosed = await waitFor(isDone, { seconds: 40 }).catch(() => false)
-  return { state: isClosed ? "held" : "unclear" }
+  return { state: !isClosed ? "unclear" : isNow ? "posted" : "held" }
 }
 
 /** Called by the extension. Never throws, so a reason always comes back */
 const runSchedule = async (steps, post) => {
   try {
-    return await steps({ ...post, at: new Date(post.at) })
+    return await steps({ ...post, at: post.at && new Date(post.at) })
   } catch (err) {
     return { state: "failed", reason: err.reason ?? "page_error", detail: err.detail ?? err.message }
   }

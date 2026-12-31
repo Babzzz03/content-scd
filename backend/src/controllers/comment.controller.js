@@ -1,5 +1,6 @@
 const BrandVoice = require('../models/BrandVoice')
 const deepseek = require('../services/deepseek.service')
+const outreach = require('../services/outreachComments.service')
 const social = require('../services/social.service')
 const { readWebsite } = require('../services/brandWebsite.service')
 const { ok, badRequest, error: apiError } = require('../utils/apiResponse')
@@ -86,4 +87,15 @@ const answerComment = async (req, res) => {
   }
 }
 
-module.exports = { listComments, suggestAnswers, answerComment }
+// ─── Under other people's posts, pasted by the customer ───────────────────────
+
+const planSearch = async (req, res) => ok(res, await outreach.planSearch(req.user, req.body))
+const choosePosts = async (req, res) => ok(res, { posts: await outreach.choosePosts(req.user, req.body) })
+const writeComment = async (req, res) => ok(res, { comment: await outreach.writeComment(req.user, req.body) })
+const claimComment = async (req, res) => ok(res, await outreach.claimComment(req.user, req.body))
+const releaseComment = async (req, res) => ok(res, await outreach.releaseComment(req.user, req.body))
+
+module.exports = {
+  listComments, suggestAnswers, answerComment,
+  planSearch, choosePosts, writeComment, claimComment, releaseComment,
+}

@@ -19,9 +19,12 @@ function getStepIndex(step: WizardStep): number {
 interface WizardProgressProps {
   currentStep: WizardStep
   completedSteps: WizardStep[]
+  /** Steps the user can go to from here, in either direction */
+  canOpen: (step: WizardStep) => boolean
+  onOpen: (step: WizardStep) => void
 }
 
-export function WizardProgress({ currentStep, completedSteps }: WizardProgressProps) {
+export function WizardProgress({ currentStep, completedSteps, canOpen, onOpen }: WizardProgressProps) {
   const currentIdx = getStepIndex(currentStep)
 
   return (
@@ -34,7 +37,13 @@ export function WizardProgress({ currentStep, completedSteps }: WizardProgressPr
         return (
           <div key={step.id} className="flex items-center">
             {/* Step circle */}
-            <div className="flex flex-col items-center gap-1">
+            <button
+              type="button"
+              onClick={() => onOpen(step.id)}
+              disabled={isCurrent || !canOpen(step.id)}
+              aria-current={isCurrent ? "step" : undefined}
+              className="flex flex-col items-center gap-1 rounded-md outline-none focus-visible:ring-3 focus-visible:ring-ring/50 enabled:cursor-pointer enabled:hover:opacity-80"
+            >
               <div
                 className={cn(
                   "flex size-7 items-center justify-center rounded-full border-2 text-xs font-medium transition-all",
@@ -59,7 +68,7 @@ export function WizardProgress({ currentStep, completedSteps }: WizardProgressPr
               >
                 {step.label}
               </span>
-            </div>
+            </button>
 
             {/* Connector */}
             {idx < STEPS.length - 1 && (

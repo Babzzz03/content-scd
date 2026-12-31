@@ -62,7 +62,7 @@ export default function ContentIdeasPage() {
   const [selectedPlatforms, setSelectedPlatforms] = useState<Platform[]>(["instagram"])
   const [selectedTypes, setSelectedTypes] = useState<ContentIdeaType[]>([])
   const [tone, setTone] = useState<ContentTone>("casual")
-  const [useBrandVoice, setUseBrandVoice] = useState(true)
+  const [wantsBrandVoice, setWantsBrandVoice] = useState(true)
   const [count, setCount] = useState(4)
   const [ideas, setIdeas] = useState<ContentIdea[]>([])
   const [savedIdeas, setSavedIdeas] = useState<ContentIdea[]>([])
@@ -76,11 +76,12 @@ export default function ContentIdeasPage() {
 
   const { addScheduledPost } = usePostsContext()
   const { activeProvider } = useAIProvider()
-  const { brandVoice, hasBrandVoice } = useSavedBrandVoice()
+  const { brandVoice, hasBrandVoice, isLoading: isBrandVoiceLoading } = useSavedBrandVoice()
 
-  useEffect(() => {
-    if (!hasBrandVoice) setUseBrandVoice(false)
-  }, [hasBrandVoice])
+  // Off only when there is none. It is still loading at first, and switching off then
+  // made everything ignore the brand
+  const canUseBrandVoice = hasBrandVoice || isBrandVoiceLoading
+  const useBrandVoice = wantsBrandVoice && canUseBrandVoice
 
   useEffect(() => {
     const loadSavedIdeas = async () => {
@@ -265,7 +266,7 @@ export default function ContentIdeasPage() {
             </div>
             <Switch
               checked={useBrandVoice}
-              onCheckedChange={setUseBrandVoice}
+              onCheckedChange={setWantsBrandVoice}
               disabled={!hasBrandVoice}
             />
           </div>

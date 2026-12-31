@@ -8,11 +8,19 @@ const { connect: connectDB } = require('./src/config/database')
 const logger = require('./src/utils/logger')
 const { ok, error: apiError } = require('./src/utils/apiResponse')
 const routes = require('./src/routes')
+const { alertOwner, watchForCrashes } = require('./src/services/alert.service')
 const { initAgenda, browserJobsEnabled } = require('./src/jobs/agenda')
 const { recoverStuckPosts, recoverStuckCampaigns } = require('./src/jobs/postScheduler.job')
 
 // ─── App ──────────────────────────────────────────────────────────────────────
+watchForCrashes()
+
 const app = express()
+
+// Behind a host every visitor seems to come from the host itself, and one person
+// typing wrong passwords would lock everybody out. This is how many proxies to look
+// past. Too many, and visitors can make up an address of their own
+app.set('trust proxy', Number(process.env.TRUSTED_PROXIES ?? (process.env.NODE_ENV === 'production' ? 1 : 0)))
 
 // ─── Security headers ─────────────────────────────────────────────────────────
 app.use(helmet({ crossOriginResourcePolicy: { policy: 'cross-origin' } }))
@@ -22,9 +30,10 @@ const allowedOrigins = [
   process.env.FRONTEND_URL || 'http://localhost:3000',
   'http://localhost:3001',
 ]
-// The extension may reach this one address. It takes a one-time code and never a login
+// The extension may reach these addresses only. They take a code of their own, never a login
+const EXTENSION_PATHS = ['/api/platforms/link', '/api/leads/robot/step']
 const isExtensionCall = (req, origin) =>
-  req.path === '/api/platforms/link' && Boolean(origin?.startsWith('chrome-extension://'))
+  EXTENSION_PATHS.includes(req.path) && Boolean(origin?.startsWith('chrome-extension://'))
 
 app.use(cors((req, done) => {
   const origin = req.get('origin')
@@ -62,8 +71,14 @@ app.use((req, res) => apiError(res, `Route ${req.method} ${req.path} not found`,
 
 // ─── Global error handler ─────────────────────────────────────────────────────
 app.use((err, req, res, _next) => {
-  logger.error('Unhandled error', { message: err.message, stack: err.stack })
   const statusCode = err.statusCode || err.status || 500
+  // A refusal with a reason is a normal answer, not a fault of ours
+  if (statusCode < 500) logger.warn('Refused', { path: req.path, statusCode, message: err.message })
+  else {
+    logger.error('Unhandled error', { path: req.path, message: err.message, stack: err.stack })
+    // One with a status was foreseen, and has told whoever needs to know
+    if (!err.statusCode && !err.message.startsWith('CORS blocked')) alertOwner(`Error on ${req.method} ${req.baseUrl}${req.route?.path ?? req.path.replace(/[a-f0-9]{24}/g, ':id')}`, err)
+  }
   apiError(res, err.message || 'Internal server error', statusCode)
 })
 
@@ -107,6 +122,7 @@ const PORT = parseInt(process.env.PORT || '5000', 10)
     })
   } catch (err) {
     logger.error('Failed to start server', { err: err.message })
+    await alertOwner('The server could not start', err)
     process.exit(1)
   }
 })()

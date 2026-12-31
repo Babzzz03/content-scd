@@ -281,13 +281,14 @@ function Progress({ page, colors }: { page: SlidePage; colors: Palette }) {
 }
 
 /** These leave the top right empty. The others need calm behind their text. */
-const isOpen = ({ layout, stat = "" }: SlideDesign) => layout === "point" || (layout === "stat" && stat.length < 4)
+const isOpen = ({ layout, variant, stat = "" }: SlideDesign) => (layout === "point" && !variant) || (layout === "stat" && stat.length < 4)
 
 /** Background, header and footer that every design shares. */
 function Frame({ p, s, photo = "none", justify = "space-between", hideBrand, children }: {
   p: DesignProps
   s: Setup
-  photo?: "none" | "top" | "full"
+  /** "clear" is for words on a card of their own: the photo only darkens at the edges */
+  photo?: "none" | "top" | "full" | "clear"
   justify?: CSSProperties["justifyContent"]
   hideBrand?: boolean
   children: ReactNode
@@ -305,6 +306,8 @@ function Frame({ p, s, photo = "none", justify = "space-between", hideBrand, chi
           <div style={{ position: "absolute", left: 0, right: 0, top: 0, height: photo === "top" ? "52%" : "100%", overflow: "hidden" }}><Backdrop src={p.imageUrl} accent={s.accent} /></div>
           <div style={{ position: "absolute", left: 0, right: 0, top: 0, height: photo === "top" ? "52.5%" : "100%", background: photo === "top"
             ? `linear-gradient(to bottom, ${alpha(bg, 0.62)} 0%, ${alpha(bg, 0.2)} 34%, ${alpha(bg, 0.8)} 74%, ${bg} 98%)`
+            : photo === "clear"
+            ? `linear-gradient(to bottom, ${alpha(bg, 0.62)} 0%, ${alpha(bg, 0.08)} 26%, ${alpha(bg, 0.08)} 68%, ${alpha(bg, 0.8)} 100%)`
             : `linear-gradient(to bottom, ${alpha(bg, 0.7)} 0%, ${alpha(bg, 0.6)} 40%, ${alpha(bg, 0.88)} 100%)` }} />
         </>
       ) : (
@@ -325,7 +328,14 @@ function Frame({ p, s, photo = "none", justify = "space-between", hideBrand, chi
 }
 
 // ─── One point ────────────────────────────────────────────────────────────────
-function Point(p: DesignProps) {
+// Four arrangements of the same content, see POINT_LOOKS. Each works with and
+// without a photo.
+
+const numberChip = (s: Setup, number: number | undefined, size: number, style?: CSSProperties) => number ? (
+  <span style={{ ...s.type, minWidth: size, height: size, padding: "0 12px", borderRadius: size * 0.27, background: s.colors.block, color: s.colors.onBlock, fontSize: size * 0.6, lineHeight: 1, display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0, alignSelf: "flex-start", ...s.theme.block, ...style }}>{number}</span>
+) : null
+
+function PointPhotoFirst(p: DesignProps) {
   const s = setup(p)
   const { number } = p.design
   const { colors, room, title, sub } = s
@@ -334,9 +344,7 @@ function Point(p: DesignProps) {
       {p.imageUrl ? (
         <div style={{ position: "relative", flex: "1 1 0", minHeight: 0 }}>
           <FramedPhoto src={p.imageUrl} accent={s.accent} frame={{ borderRadius: 24 }} />
-          {number && (
-            <span style={{ ...s.type, position: "absolute", left: 18, bottom: -22, minWidth: 74, height: 74, padding: "0 14px", borderRadius: 20, background: colors.block, color: colors.onBlock, fontSize: 44, lineHeight: 1, display: "flex", alignItems: "center", justifyContent: "center" }}>{number}</span>
-          )}
+          {numberChip(s, number, 74, { position: "absolute", left: 18, bottom: -22 })}
         </div>
       ) : number ? (
         <div style={{ ...s.type, color: colors.strong, fontSize: Math.min(230, room * 0.44), lineHeight: 0.92, marginBottom: "auto" }}>{String(number).padStart(2, "0")}</div>
@@ -348,6 +356,77 @@ function Point(p: DesignProps) {
       <Subtext color={colors.soft} size={22}>{sub}</Subtext>
     </Frame>
   )
+}
+
+function PointWordsFirst(p: DesignProps) {
+  const s = setup(p)
+  const { colors, room, title, sub } = s
+  return (
+    <Frame p={p} s={s} justify="flex-start">
+      {numberChip(s, p.design.number, 58)}
+      {title && <FitText maxH={room * (p.imageUrl ? 0.27 : 0.4)} max={(p.imageUrl ? 56 : 80) * s.scale} style={s.type}>{title}</FitText>}
+      <Subtext color={colors.soft} size={p.imageUrl ? 21 : 24}>{sub}</Subtext>
+      <div style={{ position: "relative", flex: "1 1 0", minHeight: 0, marginTop: 6 }}>
+        {p.imageUrl
+          ? <FramedPhoto src={p.imageUrl} accent={s.accent} frame={{ borderRadius: 24, ...(s.theme.block?.border && { border: s.theme.block.border }) }} />
+          : <span style={{ position: "absolute", left: 0, bottom: 0, width: "46%", height: 12, borderRadius: 12, background: colors.block }} />}
+      </div>
+    </Frame>
+  )
+}
+
+/** The words stand on a filled card, over the photo or in the middle of the page. */
+function PointFullPhoto(p: DesignProps) {
+  const s = setup(p, p.imageUrl ? "dark" : undefined)
+  const { colors, room, title, sub } = s
+  const isClear = !colors.block || colors.block === colors.bg
+  const bg = isClear ? colors.card : colors.block
+  const ink = isClear ? colors.ink : colors.onBlock
+  return (
+    <Frame p={p} s={s} photo="clear" justify={p.imageUrl ? "flex-end" : "center"}>
+      <div style={{ background: bg, borderRadius: 26, padding: p.imageUrl ? "26px 26px 28px" : "44px 34px 46px", display: "flex", flexDirection: "column", gap: 14, flexShrink: 0, ...s.theme.block }}>
+        {p.design.number && <span style={{ ...tagText, color: ink, fontSize: 20 }}>{String(p.design.number).padStart(2, "0")}</span>}
+        {title && <FitText maxH={room * (p.imageUrl ? 0.3 : 0.42)} max={(p.imageUrl ? 54 : 70) * s.scale} style={{ ...s.type, color: p.headlineColor ?? ink }}>{title}</FitText>}
+        <Subtext color={alpha(ink, 0.88)} size={p.imageUrl ? 20 : 23}>{sub}</Subtext>
+      </div>
+    </Frame>
+  )
+}
+
+function PointSideBySide(p: DesignProps) {
+  const s = setup(p)
+  const { colors, room, title, sub } = s
+  const column = (p.w - 2 * PAD) * 0.54
+  // The fitter cannot see a long word running into the photo, so it is sized here
+  const longest = Math.max(1, ...title.split(/\s+/).map((word) => word.length))
+  return (
+    <Frame p={p} s={s} justify="center">
+      <div style={{ display: "flex", alignItems: "stretch", gap: 22, height: "100%" }}>
+        <div style={{ width: p.imageUrl ? column : "84%", minWidth: 0, display: "flex", flexDirection: "column", justifyContent: "center", gap: 18 }}>
+          {numberChip(s, p.design.number, 62) ?? <span style={{ width: 62, height: 10, borderRadius: 10, background: colors.block, flexShrink: 0 }} />}
+          {title && <FitText maxH={room * 0.52} max={Math.min((p.imageUrl ? 46 : 68) * s.scale, (p.imageUrl ? column : column * 1.5) / (longest * 0.64))} style={s.type}>{title}</FitText>}
+          <Subtext color={colors.soft} size={p.imageUrl ? 19 : 23} style={{ WebkitLineClamp: 6 }}>{sub}</Subtext>
+        </div>
+        {p.imageUrl ? (
+          <div style={{ position: "relative", flex: "1 1 0", minWidth: 0, marginRight: -PAD }}>
+            <FramedPhoto src={p.imageUrl} accent={s.accent} frame={{ borderRadius: "28px 0 0 28px" }} />
+          </div>
+        ) : (
+          <span style={{ width: 16, borderRadius: 16, marginLeft: "auto", background: colors.block }} />
+        )}
+      </div>
+    </Frame>
+  )
+}
+
+// In the order of POINT_LOOKS in lib/slide-designs.ts
+function Point(p: DesignProps) {
+  switch (p.design.variant) {
+    case 1: return <PointWordsFirst {...p} />
+    case 2: return <PointFullPhoto {...p} />
+    case 3: return <PointSideBySide {...p} />
+    default: return <PointPhotoFirst {...p} />
+  }
 }
 
 // ─── Big number ───────────────────────────────────────────────────────────────

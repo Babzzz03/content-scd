@@ -10,12 +10,20 @@ class FakeAgenda {
     this.defined = []
     this.repeating = []
     this.listeners = {}
+    this.cancelled = []
     FakeAgenda.last = this
   }
   define(name) { this.defined.push(name) }
   on(event, fn) { this.listeners[event] = fn }
   async every(_interval, name) { this.repeating.push(name) }
-  async start() {}
+  async cancel({ name }) { this.cancelled.push(...name.$in) }
+  // The first try finds no database, as in a short outage
+  database(_uri, _collection, _options, done) {
+    this.connects = (this.connects ?? 0) + 1
+    const err = this.connects === 1 && FakeAgenda.outage
+    done(err || null)
+  }
+  async start() { this.isStarted = true }
 }
 
 const agendaPath = require.resolve('agenda')
@@ -66,4 +74,41 @@ test('repeating jobs survive a run, finished one-off jobs are removed', async ()
   const agenda = await boot('true')
   assert.equal(finish(agenda, { name: 'check-scheduled-posts', repeatInterval: '1 minute', nextRunAt: new Date() }), false)
   assert.equal(finish(agenda, { name: 'publish-post', nextRunAt: null }), true)
+})
+
+test('the server only messages leads itself when that is switched on', async () => {
+  const LEAD_SWEEPS = ['dispatch-dm-queue', 'check-lead-replies']
+  delete process.env.LEADS_ON_SERVER
+  const normal = await boot('true')
+  for (const name of LEAD_SWEEPS) assert.ok(!normal.repeating.includes(name), name)
+  // They repeat from the database, so an older version left them running
+  for (const name of [...LEAD_SWEEPS, 'send-lead-dm']) assert.ok(normal.cancelled.includes(name), name)
+
+  process.env.LEADS_ON_SERVER = 'true'
+  try {
+    const testing = await boot('true')
+    for (const name of LEAD_SWEEPS) assert.ok(testing.repeating.includes(name), name)
+  } finally {
+    delete process.env.LEADS_ON_SERVER
+  }
+})
+
+test('a wrong password for the queue stops the start instead of hanging or crashing', async () => {
+  FakeAgenda.outage = Object.assign(new Error('bad auth'), { name: 'MongoServerError' })
+  await assert.rejects(boot('false'), /bad auth/)
+  FakeAgenda.outage = null
+})
+
+test('a short outage while the queue connects is waited out', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  FakeAgenda.outage = Object.assign(new Error('timed out'), { name: 'MongoServerSelectionError' })
+  const starting = boot('false')
+  while (!FakeAgenda.last.isStarted) {
+    await new Promise((resolve) => setImmediate(resolve))
+    t.mock.timers.tick(5000)
+  }
+  const agenda = await starting
+  FakeAgenda.outage = null
+  assert.equal(agenda.connects, 2)
+  assert.ok(agenda.repeating.includes('check-scheduled-posts'))
 })

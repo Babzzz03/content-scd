@@ -9,7 +9,8 @@ Google Maps.
 ```
 frontend/            Next.js 16 (App Router), React 19, Tailwind v4, shadcn/ui
 backend/             Express + MongoDB (Atlas), Agenda jobs, Playwright automation
-browser-extension/   Chrome MV3 helper: connects accounts, fills in X and LinkedIn schedulers
+browser-extension/   Chrome MV3 helper: connects accounts, fills in X and LinkedIn schedulers,
+                     runs the Instagram lead robot, reads posts for helped comments
 docs/                INSTAGRAM_LEADGEN.md, the lead system architecture guide
 ```
 
@@ -45,7 +46,9 @@ AES-encrypted at rest and decrypted only in the service layer.
 **Two lead sources**, both feeding the same `Lead` model:
 
 - *Instagram* (`/leads`): scraped profiles, AI-drafted DMs, human review queue,
-  drip sender. Carries real account risk.
+  drip sender. Carries real account risk. Runs in the customer's own Chrome:
+  `services/leadRobot.service.js` decides each step, the extension does it. The
+  Playwright version on the server is off unless `LEADS_ON_SERVER=true`.
 - *Google Maps* (`/google-leads`): scraped listings, no login, no account risk.
   Produces a phone call sheet. Nothing is ever sent automatically.
 
@@ -94,6 +97,25 @@ enforces this.
 **A checkpoint is not an expired cookie.** They look alike but the remedies are
 opposite, and automation must halt entirely on a checkpoint. Health flags must
 also be clearable, or a recovered account stays stranded forever.
+
+**Not hearing back is not a failure.** Once a message or post may have gone out,
+it counts as sent until a person says otherwise. The lead robot and the handover
+of scheduled posts both save "it is going out" before they act, so a crash,
+a closed window or a lost answer can never send twice.
+
+**X is only used from the customer's own browser.** X replaced its post window at
+the end of 2026, and every `data-testid` went with it. `browser-extension/schedulers/x.js`
+knows the new one, checked on the real site. The Playwright robot in
+`automation/platforms/x` still looks for the old one and is no longer used.
+
+**"Still loading" is not "none".** Three pages switched Brand Voice off when there
+was no brand voice, which is also what a page looks like in its first second. It
+never came back on, so everything written there ignored the brand. Derive such a
+switch from the data, never store it from an effect.
+
+**A library can reject a promise nobody holds.** Cloudinary did so on every
+failed upload, next to the error it reports normally, and one bad connection took
+the whole server down. See `disable_promises` in `upload.middleware.js`.
 
 **nodemon watches `automation/sessions/`.** Playwright writing its session file
 restarted the server mid-job until `nodemon.json` excluded it.

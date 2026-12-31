@@ -1,6 +1,8 @@
 const jwt = require('jsonwebtoken')
 const crypto = require('crypto')
+const bcrypt = require('bcryptjs')
 const User = require('../models/User')
+const email = require('./email.service')
 const logger = require('../utils/logger')
 
 // ─── Token helpers ────────────────────────────────────────────────────────────
@@ -35,9 +37,15 @@ const register = async ({ name, email, password }) => {
   return { user, accessToken, refreshToken }
 }
 
+/** Checked when there is no such user, so the answer takes as long and gives nothing away */
+const NOBODY = bcrypt.hashSync(crypto.randomBytes(16).toString('hex'), 12)
+
 const login = async ({ email, password }) => {
   const user = await User.findOne({ email: email.toLowerCase() }).select('+password +refreshTokenHash')
-  if (!user || !user.isActive) throw Object.assign(new Error('Invalid credentials'), { statusCode: 401 })
+  if (!user || !user.isActive) {
+    await bcrypt.compare(password, NOBODY)
+    throw Object.assign(new Error('Invalid credentials'), { statusCode: 401 })
+  }
 
   const valid = await user.comparePassword(password)
   if (!valid) throw Object.assign(new Error('Invalid credentials'), { statusCode: 401 })
@@ -97,4 +105,59 @@ const changePassword = async (userId, { currentPassword, newPassword }) => {
   return { accessToken, refreshToken }
 }
 
-module.exports = { register, login, refreshTokens, logout, changePassword }
+// ─── Forgotten password ───────────────────────────────────────────────────────
+
+const RESET_LIFETIME_MS = 60 * 60_000
+/** Nobody can fill somebody else's inbox with these */
+const RESET_AGAIN_MS = 2 * 60_000
+
+/**
+ * Sends a link when this address has an account. The caller is told nothing
+ * either way, or anyone could find out who uses PostFlow.
+ */
+const requestReset = async (address, now = Date.now()) => {
+  const token = crypto.randomBytes(32).toString('hex')
+  const user = await User.findOneAndUpdate(
+    {
+      email: address.toLowerCase(), isActive: true,
+      $or: [{ resetTokenExpiresAt: null }, { resetTokenExpiresAt: { $lt: new Date(now + RESET_LIFETIME_MS - RESET_AGAIN_MS) } }],
+    },
+    { resetTokenHash: hashToken(token), resetTokenExpiresAt: new Date(now + RESET_LIFETIME_MS) }
+  )
+  if (!user) return
+  // After the #, so it never reaches a server log or another website
+  const url = `${process.env.FRONTEND_URL || 'http://localhost:3000'}/reset-password#${token}`
+  if (!email.isConfigured()) {
+    logger.error('A password reset was asked for, but email is not set up')
+    // On your own computer the link in the log is enough to go on
+    if (process.env.NODE_ENV === 'development') logger.info(`Reset link: ${url}`)
+    return
+  }
+  await email.sendEmail({
+    to: user.email,
+    subject: 'Choose a new PostFlow password',
+    lines: [
+      `Hello ${user.name},`,
+      'You asked to choose a new password. The link below works once, for one hour.',
+      'Was this not you? Then you can ignore this email. Your password stays as it is.',
+    ],
+    button: { label: 'Choose a new password', url },
+  })
+}
+
+/** Signs everybody out, everywhere. The link may have been asked for because a stranger got in. */
+const resetPassword = async ({ token, password }) => {
+  // Taking the token away and finding it is one step, so it can only work once
+  const user = await User.findOneAndUpdate(
+    { resetTokenHash: hashToken(token), resetTokenExpiresAt: { $gt: new Date() }, isActive: true },
+    { resetTokenHash: null, resetTokenExpiresAt: null }
+  )
+  if (!user) throw Object.assign(new Error('This link has expired or was already used. Ask for a new one.'), { statusCode: 400 })
+  user.password = password
+  user.passwordChangedAt = new Date(Math.floor(Date.now() / 1000) * 1000)
+  user.refreshTokenHash = null
+  await user.save()
+  logger.info('Password reset', { userId: user._id })
+}
+
+module.exports = { requestReset, resetPassword, register, login, refreshTokens, logout, changePassword }

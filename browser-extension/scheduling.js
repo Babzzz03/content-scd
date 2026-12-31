@@ -1,8 +1,10 @@
 // Puts one post in the platform's own scheduler, in a tab the customer can see.
 // After that the platform sends it by itself, even when this computer is off.
+// Without a time, the post goes out at once.
 //
-// Three answers are possible, and mixing them up would post something twice:
-//   held     the platform has it
+// Four answers are possible, and mixing them up would post something twice:
+//   held     the platform has it, and sends it later
+//   posted   it is out
 //   failed   it certainly does not
 //   unclear  the last button was pressed, but we did not see how it ended
 
@@ -46,10 +48,14 @@ const fillIn = async (platform, post, current) => {
   return result ?? failed("page_left")
 }
 
+const isPicture = (url) => typeof url === "string" && url.startsWith("https://res.cloudinary.com/")
+
+/** Posting at once and threads exist on X only */
 const isValid = ({ platform, post }) =>
-  Object.hasOwn(COMPOSERS, platform) && typeof post?.text === "string" && post.text.trim() !== "" &&
-  Array.isArray(post.mediaUrls) && post.mediaUrls.every((u) => typeof u === "string" && u.startsWith("https://res.cloudinary.com/")) &&
-  typeof post.username === "string" && new Date(post.at) > new Date()
+  Object.hasOwn(COMPOSERS, platform) && Array.isArray(post?.parts) && post.parts.length > 0 &&
+  post.parts.every((p) => typeof p?.text === "string" && p.text.trim() !== "" && Array.isArray(p.mediaUrls) && p.mediaUrls.every(isPicture)) &&
+  typeof post.username === "string" && (post.at === null ? platform === "x" : new Date(post.at) > new Date()) &&
+  (post.parts.length === 1 || platform === "x")
 
 const schedule = async (message, postflowTab) => {
   if (!isValid(message)) return failed("bad_request")

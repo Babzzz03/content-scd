@@ -30,6 +30,11 @@ const getCurrentSubscription = async (req, res) => {
   })
 }
 
+const cancelSubscription = async (req, res) => {
+  const user = await paystackService.cancelSubscription(req.user)
+  ok(res, { plan: user.plan, subscriptionStatus: user.subscriptionStatus, subscriptionExpiresAt: user.subscriptionExpiresAt }, 'Subscription cancelled')
+}
+
 /**
  * Paystack webhook. Paystack sends an event again until it gets a 200, so a
  * failure on our side must not be answered with one.
@@ -44,4 +49,4 @@ const handleWebhook = async (req, res) => {
   }
 }
 
-module.exports = { getPlans, initializeCheckout, verifyPayment, getCurrentSubscription, handleWebhook }
+module.exports = { getPlans, initializeCheckout, verifyPayment, getCurrentSubscription, cancelSubscription, handleWebhook }

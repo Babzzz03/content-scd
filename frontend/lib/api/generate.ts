@@ -32,11 +32,18 @@ export const generateApi = {
     useBrandVoice?: boolean
   }) => post<{ data: { ideas: unknown[] } }>('/generate/ideas', params),
 
+  /** One more slide for a post that is already written */
+  slide: (params: { topic: string; caption?: string; slides: string[]; useBrandVoice?: boolean }) =>
+    post<{ data: { slide: unknown } }>('/generate/slide', params),
+
   /** Generate ready-to-use post idea briefs */
   postIdeas: (params: {
     platform?: string
     topic?: string
     count?: number
+    tone?: string
+    /** Empty gives a mix of kinds */
+    postType?: string
     useBrandVoice?: boolean
   }) => post<{ data: { ideas: unknown[] } }>('/generate/post-ideas', params),
 

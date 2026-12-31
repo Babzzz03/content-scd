@@ -41,6 +41,8 @@ interface CampaignDialogProps {
 export function CampaignDialog({ open, onClose, onCreated, editing = null }: CampaignDialogProps) {
   const { accounts } = useAccounts()
   const instagram = accounts.find((a) => a.platform === "instagram")
+  // The robot works in the browser the user is signed in to, so any way of connecting will do
+  const accountId = instagram?.cookieAccountId ?? instagram?.accountId
 
   const [saving, setSaving] = useState(false)
   const [tab, setTab] = useState("search")
@@ -103,18 +105,18 @@ export function CampaignDialog({ open, onClose, onCreated, editing = null }: Cam
   }, [open, editing])
 
   const canSave = name.trim().length > 0 && niches.length > 0 &&
-    (isEdit || Boolean(instagram?.cookieAccountId))
+    (isEdit || Boolean(accountId))
 
   const handleSave = async () => {
-    if (!isEdit && !instagram?.cookieAccountId) {
-      toast.error("Add your Instagram session cookie in Settings first")
+    if (!isEdit && !accountId) {
+      toast.error("Connect your Instagram account in Settings first")
       return
     }
     setSaving(true)
     try {
       const payload = {
         name: name.trim(),
-        platformAccountId: instagram?.cookieAccountId,
+        platformAccountId: accountId,
         search: { niches, locations, extraHashtags: [], generatedQueries: [] },
         filters: {
           requireNoWebsite, requireBusinessAccount, requireContactInfo,
@@ -395,9 +397,9 @@ export function CampaignDialog({ open, onClose, onCreated, editing = null }: Cam
         </Tabs>
 
         <DialogFooter className="gap-2">
-          {!isEdit && !instagram?.cookieAccountId && (
+          {!isEdit && !accountId && (
             <p className="mr-auto text-xs text-destructive">
-              Add your Instagram session cookie in Settings first
+              Connect your Instagram account in Settings first
             </p>
           )}
           <Button variant="outline" onClick={onClose} disabled={saving}>Cancel</Button>

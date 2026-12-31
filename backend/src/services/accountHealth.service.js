@@ -18,6 +18,7 @@
  * hard one.
  */
 const PlatformAccount = require('../models/PlatformAccount')
+const { OUTREACH } = require('../config/constants')
 const logger = require('../utils/logger')
 
 // ─── Budgets ──────────────────────────────────────────────────────────────────
@@ -122,9 +123,11 @@ const combinedCounter = (accounts, counterField, windowField) => {
  * @param {object} opts
  * @param {string} opts.kind - 'discovery' | 'dm' | 'check'
  * @param {object[]} [opts.siblings] - all rows sharing this platform+username
+ * @param {boolean} [opts.isOwnBrowser] - the customer's own Chrome. It needs no
+ *   cookie and opens no new session, so those two checks say nothing about it
  * @returns {{ ok: boolean, reason: string, retryAfterMs: number }}
  */
-const canRun = (account, { kind = 'discovery', siblings = null } = {}) => {
+const canRun = (account, { kind = 'discovery', siblings = null, isOwnBrowser = false } = {}) => {
   const now = Date.now()
   const family = siblings && siblings.length ? siblings : [account]
 
@@ -143,12 +146,12 @@ const canRun = (account, { kind = 'discovery', siblings = null } = {}) => {
       ok: false,
       retryAfterMs: 0,
       reason: 'Instagram is asking this account to verify its identity. '
-            + 'Open Instagram in a browser, complete the verification, then reconnect '
-            + 'the account with a fresh cookie. Automation stays off until you do.',
+            + 'Open Instagram in your browser and complete the verification. '
+            + 'Automation stays off until you do.',
     }
   }
 
-  if (account.health === 'disabled') {
+  if (account.health === 'disabled' && !isOwnBrowser) {
     return { ok: false, reason: account.healthReason || 'Account needs a new session cookie', retryAfterMs: 0 }
   }
 
@@ -175,7 +178,7 @@ const canRun = (account, { kind = 'discovery', siblings = null } = {}) => {
     combinedCounter(family, 'profileFetchesThisHour', 'profileWindowAt')
   )
 
-  if (account.sessionsThisHour >= BUDGET.sessionsPerHour) {
+  if (!isOwnBrowser && account.sessionsThisHour >= BUDGET.sessionsPerHour) {
     const ms = HOUR_MS - (now - new Date(account.sessionWindowAt).getTime())
     return {
       ok: false,
@@ -184,7 +187,7 @@ const canRun = (account, { kind = 'discovery', siblings = null } = {}) => {
     }
   }
 
-  if (account.lastUsedAt) {
+  if (!isOwnBrowser && account.lastUsedAt) {
     const since = now - new Date(account.lastUsedAt).getTime()
     if (since < BUDGET.minSessionGapMs) {
       const ms = BUDGET.minSessionGapMs - since
@@ -200,11 +203,18 @@ const canRun = (account, { kind = 'discovery', siblings = null } = {}) => {
     return {
       ok: false,
       retryAfterMs: HOUR_MS - (now - new Date(account.profileWindowAt).getTime()),
-      reason: `Profile view budget spent (${account.profileFetchesThisHour}/${BUDGET.profileFetchesPerHour} this hour)`,
+      reason: `This account has looked at ${BUDGET.profileFetchesPerHour} profiles in the last hour, which is enough to stay safe. Try again a little later.`,
     }
   }
 
   return { ok: true, reason: '', retryAfterMs: 0 }
+}
+
+/** Profiles this account may still open this hour, over all its rows. */
+const profileRoom = (siblings) => {
+  const left = Math.max(0, BUDGET.profileFetchesPerHour - combinedCounter(siblings, 'profileFetchesThisHour', 'profileWindowAt'))
+  const oldest = Math.min(...siblings.map((a) => new Date(a.profileWindowAt || Date.now()).getTime()))
+  return { left, freeAt: new Date(oldest + HOUR_MS) }
 }
 
 /** Throwing wrapper for call sites that should simply abort. */
@@ -229,6 +239,36 @@ const recordSessionStart = async (account) => {
   rollWindow(account, 'sessionsThisHour', 'sessionWindowAt')
   account.sessionsThisHour += 1
   account.lastUsedAt = new Date()
+  await account.save()
+}
+
+// ─── Slow start for messages ──────────────────────────────────────────────────
+
+const dayOf = (now) => new Date(now).toISOString().slice(0, 10)
+
+/**
+ * How many strangers this Instagram account may still message today, counted over
+ * all its campaigns and every PostFlow user it is connected to. An account that
+ * suddenly writes to forty people is what Instagram looks for, so it grows with
+ * the number of days the account has really sent something.
+ */
+const dmAllowance = (siblings, { useWarmup = true, now = Date.now() } = {}) => {
+  const today = dayOf(now)
+  const sent = siblings.reduce((sum, a) => sum + (a.dmDay === today ? a.dmsToday : 0), 0)
+  const practice = Math.max(0, ...siblings.map((a) => (a.dmDays || 0) + (a.dmDay && a.dmDay !== today ? 1 : 0)))
+  const { warmupSchedule, dailyCapMax } = OUTREACH.dm
+  const cap = useWarmup ? Math.min(warmupSchedule[practice] ?? dailyCapMax, dailyCapMax) : dailyCapMax
+  return { cap, sent, left: Math.max(0, cap - sent) }
+}
+
+const recordDm = async (account, now = Date.now()) => {
+  const today = dayOf(now)
+  if (account.dmDay !== today) {
+    if (account.dmDay) account.dmDays += 1
+    account.dmDay = today
+    account.dmsToday = 0
+  }
+  account.dmsToday += 1
   await account.save()
 }
 
@@ -341,6 +381,9 @@ module.exports = {
   assertUsable,
   recordSessionStart,
   recordProfileFetches,
+  profileRoom,
+  dmAllowance,
+  recordDm,
   recordSuccess,
   recordFailure,
   clearHealth,

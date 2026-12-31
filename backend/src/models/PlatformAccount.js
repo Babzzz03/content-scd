@@ -51,6 +51,12 @@ const platformAccountSchema = new mongoose.Schema(
     /** Profile page loads / API enrichments in the current rolling hour */
     profileFetchesThisHour: { type: Number, default: 0 },
     profileWindowAt:     { type: Date,   default: () => new Date() },
+    // Slow start for messages to strangers. It belongs to the account, so a second
+    // campaign cannot start it again, see dmAllowance in accountHealth.service.js
+    dmDay:    { type: String, default: null },   // the last day with a message, UTC
+    dmsToday: { type: Number, default: 0 },
+    /** Days with a message before dmDay. Quiet days do not count as practice */
+    dmDays:   { type: Number, default: 0 },
     /** Consecutive automation failures — trips the circuit breaker */
     consecutiveFailures: { type: Number, default: 0 },
     isVerified: { type: Boolean, default: false },

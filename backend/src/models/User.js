@@ -45,6 +45,10 @@ const userSchema = new mongoose.Schema(
     // Tokens issued before this are refused
     passwordChangedAt: { type: Date, default: null },
 
+    // Only a hash: whoever reads the database cannot use it to change a password
+    resetTokenHash: { type: String, default: null, select: false },
+    resetTokenExpiresAt: { type: Date, default: null, select: false },
+
     // Refresh-token hash for rotation
     refreshTokenHash: { type: String, default: null, select: false },
   },
@@ -83,6 +87,8 @@ userSchema.set('toJSON', {
   transform(_, ret) {
     delete ret.password
     delete ret.refreshTokenHash
+    delete ret.resetTokenHash
+    delete ret.resetTokenExpiresAt
     return ret
   },
 })

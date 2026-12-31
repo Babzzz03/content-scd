@@ -6,7 +6,8 @@ import { Check, Zap, Loader2, Crown, Rocket, Building2, Sparkles } from "lucide-
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { Card, CardContent, CardHeader } from "@/components/ui/card"
-import { subscriptionApi, type Plan } from "@/lib/api/subscription"
+import { CancelSubscription } from "@/components/settings/cancel-subscription"
+import { subscriptionApi, type CurrentSubscription, type Plan } from "@/lib/api/subscription"
 import { cn } from "@/lib/utils"
 
 const PLAN_META: Record<string, { icon: React.ReactNode; color: string; popular?: boolean }> = {
@@ -20,6 +21,7 @@ function SubscriptionContent() {
   const searchParams = useSearchParams()
   const [plans, setPlans] = useState<Plan[]>([])
   const [currentPlan, setCurrentPlan] = useState<string>("free")
+  const [current, setCurrent] = useState<CurrentSubscription | null>(null)
   const [loadingPlanId, setLoadingPlanId] = useState<string | null>(null)
   const [error, setError] = useState("")
   const [verifying, setVerifying] = useState(false)
@@ -30,6 +32,7 @@ function SubscriptionContent() {
       .then(([plansRes, subRes]) => {
         setPlans(plansRes.data.plans)
         setCurrentPlan(subRes.data.plan)
+        setCurrent(subRes.data)
       })
       .catch(() => setError("Failed to load plans. Please refresh."))
   }, [])
@@ -214,9 +217,11 @@ function SubscriptionContent() {
         </div>
       )}
 
+      {current && <CancelSubscription current={current} onCancelled={setCurrent} />}
+
       {/* Footer note */}
       <p className="text-center text-xs text-muted-foreground">
-        Payments are processed securely via Paystack. Cancel anytime from your account settings.
+        Payments are processed securely via Paystack. You can cancel on this page at any time.
       </p>
     </div>
   )

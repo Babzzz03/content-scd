@@ -1,4 +1,5 @@
 import { get, post } from './client'
+import type { FoundPost } from '@/lib/extension'
 import type { Platform } from '@/lib/types'
 
 export interface PostComment {
@@ -24,5 +25,21 @@ type CommentRef = Pick<PostComment, 'postId'> & { commentId: string }
 export const commentsApi = {
   waiting: (platform: Platform) => get<{ data: { comments: PostComment[] } }>(`/comments?platform=${platform}`),
   suggest: (ref: CommentRef) => post<{ data: SuggestedAnswers }>('/comments/suggest', ref),
+
+  // ── Under other people's posts, pasted by the user ─────────────────────────
+  planSearch: (platform: Platform, topic: string) =>
+    post<{ data: { searches: string[]; left: number } }>('/comments/outreach/search', { platform, topic }),
+  /** Leaves out old posts, our own, and the ones commented on before */
+  choose: (platform: Platform, posts: FoundPost[]) =>
+    post<{ data: { posts: FoundPost[] } }>('/comments/outreach/choose', { platform, posts }),
+  /** Empty when the post is better left alone */
+  write: (platform: Platform, text: string) =>
+    post<{ data: { comment: string } }>('/comments/outreach/write', { platform, text }),
+  /** Counts it for today, and makes sure this post is never offered again */
+  claim: (platform: Platform, url: string, text: string) =>
+    post<{ data: { left: number } }>('/comments/outreach/claim', { platform, url, text }),
+  release: (platform: Platform, url: string) =>
+    post<{ data: { left: number } }>('/comments/outreach/release', { platform, url }),
+
   answer: (ref: CommentRef & { text: string }) => post('/comments/answer', ref),
 }

@@ -11,8 +11,13 @@ const w = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(
 const automationLimiter = rateLimit({
   windowMs: 60 * 1000,
   max: 10,
-  message: 'Too many automation requests, please wait a moment',
+  message: { success: false, error: 'Too many requests. Please wait a minute.' },
 })
+
+// The extension, before the login check: it holds a code for one run, not a login.
+// A run asks for a step every few seconds at most
+const robotLimiter = rateLimit({ windowMs: 60 * 1000, max: 240, message: { success: false, error: 'Too many steps. Please wait a minute.' } })
+router.post('/robot/step', robotLimiter, w(ctrl.robotStep))
 
 router.use(authenticate, requireFeature('leads'))
 
@@ -26,6 +31,11 @@ router.post('/campaigns/:id/discover',     automationLimiter, w(ctrl.startDiscov
 router.post('/campaigns/:id/pause',        w(ctrl.pauseCampaign))
 router.post('/campaigns/:id/resume',       w(ctrl.resumeCampaign))
 router.post('/campaigns/:id/sync-replies', automationLimiter, w(ctrl.syncCampaignReplies))
+
+router.get('/campaigns/:id/robot',            w(ctrl.robotStatus))
+router.post('/campaigns/:id/robot',           automationLimiter, w(ctrl.robotStart))
+router.post('/campaigns/:id/robot/confirmed', w(ctrl.robotConfirmed))
+router.post('/robot/:runId/stop',             w(ctrl.robotStop))
 
 // ── Leads ────────────────────────────────────────────────────────────────────
 // Static paths must precede /:id or "stats" and "export" match as ids

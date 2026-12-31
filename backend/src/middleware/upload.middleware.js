@@ -1,7 +1,8 @@
 const multer = require('multer')
 const { CloudinaryStorage } = require('multer-storage-cloudinary')
 const cloudinary = require('cloudinary').v2
-const { badRequest } = require('../utils/apiResponse')
+const { badRequest, error: apiError } = require('../utils/apiResponse')
+const logger = require('../utils/logger')
 
 // ─── Configure Cloudinary ─────────────────────────────────────────────────────
 
@@ -19,6 +20,9 @@ const storage = new CloudinaryStorage({
     const isVideo = file.mimetype.startsWith('video/')
     return {
       folder:         'postflow/uploads',
+      // A failed upload is reported to us already. Without this it is also a
+      // promise nobody listens to, and that ends the whole server
+      disable_promises: true,
       resource_type:  isVideo ? 'video' : 'image',
       // Use original filename stem as public_id prefix for readability
       public_id:      `${Date.now()}-${file.originalname.replace(/\.[^/.]+$/, '').replace(/\s+/g, '_')}`,
@@ -53,6 +57,11 @@ const handleUploadError = (uploadMiddleware) => (req, res, next) => {
       return badRequest(res, err.message === 'LIMIT_FILE_SIZE'
         ? `File too large — max ${maxMb} MB`
         : err.message)
+    }
+    // Cloudinary reports plain objects. Ours, such as a wrong file type, are errors
+    if (!(err instanceof Error) || err.code || err.http_code) {
+      logger.error('Upload failed', { code: err.code ?? err.http_code, err: err.message })
+      return apiError(res, 'Your picture or video could not be saved just now. Please try again in a moment.', 502)
     }
     return badRequest(res, err.message || 'Upload failed')
   })

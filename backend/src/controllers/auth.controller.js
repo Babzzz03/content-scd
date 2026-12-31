@@ -1,5 +1,6 @@
 const { body } = require('express-validator')
 const authService = require('../services/auth.service')
+const { alertOwner } = require('../services/alert.service')
 const { cloudinary } = require('../middleware/upload.middleware')
 const logger = require('../utils/logger')
 const { ok, created, error: apiError } = require('../utils/apiResponse')
@@ -12,7 +13,7 @@ const registerValidation = [
 
 const loginValidation = [
   body('email').trim().isEmail().normalizeEmail(),
-  body('password').notEmpty(),
+  body('password').isString().notEmpty(),
 ]
 
 const register = async (req, res) => {
@@ -53,6 +54,27 @@ const changePassword = async (req, res) => {
   ok(res, await authService.changePassword(req.user._id, { currentPassword, newPassword }), 'Password changed')
 }
 
+const forgotValidation = [body('email').trim().isEmail().withMessage('Valid email required').normalizeEmail()]
+
+const forgotPassword = async (req, res) => {
+  // Not waited for: the time it takes would show whether the account exists
+  authService.requestReset(req.body.email).catch((err) => {
+    logger.error('Password reset email failed', { err: err.message })
+    alertOwner('A password reset email could not be sent', err)
+  })
+  ok(res, {}, 'If this address has an account, a link is on its way.')
+}
+
+const resetValidation = [
+  body('token').isString().isLength({ min: 64, max: 64 }).withMessage('This link is not complete. Open it again from the email.'),
+  body('password').isString().isLength({ min: 8 }).withMessage('Password must be at least 8 characters'),
+]
+
+const resetPassword = async (req, res) => {
+  await authService.resetPassword(req.body)
+  ok(res, {}, 'Password changed. You can sign in now.')
+}
+
 const PHOTO_DATA_URL = /^data:image\/(png|jpe?g|webp);base64,[a-z0-9+/=]+$/i
 const MAX_PHOTO_CHARS = 1024 * 1024
 
@@ -79,4 +101,4 @@ const updateProfile = async (req, res) => {
   ok(res, { user }, 'Profile updated')
 }
 
-module.exports = { register, login, refresh, logout, me, updateProfile, changePassword, registerValidation, loginValidation, passwordValidation }
+module.exports = { register, login, refresh, logout, me, updateProfile, changePassword, forgotPassword, resetPassword, forgotValidation, resetValidation, registerValidation, loginValidation, passwordValidation }

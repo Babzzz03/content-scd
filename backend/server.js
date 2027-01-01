@@ -10,6 +10,7 @@ const { ok, error: apiError } = require('./src/utils/apiResponse')
 const routes = require('./src/routes')
 const { alertOwner, watchForCrashes } = require('./src/services/alert.service')
 const { initAgenda, browserJobsEnabled } = require('./src/jobs/agenda')
+const { adoptEnvKey } = require('./src/services/socialKeys.service')
 const { recoverStuckPosts, recoverStuckCampaigns } = require('./src/jobs/postScheduler.job')
 
 // ─── App ──────────────────────────────────────────────────────────────────────
@@ -88,6 +89,8 @@ const PORT = parseInt(process.env.PORT || '5000', 10)
 ;(async () => {
   try {
     await connectDB()
+    // Before any job: posting needs to know which key a customer has
+    await untilReachable(adoptEnvKey)
     /**
      * Job processing is optional per instance.
      *

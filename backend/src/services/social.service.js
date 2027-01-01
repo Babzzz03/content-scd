@@ -7,12 +7,13 @@
  * no official route, so they still need the cookie.
  */
 const crypto = require('crypto')
-const provider = require('./zernio.service')
+const keys = require('./socialKeys.service')
 const Post = require('../models/Post')
 const PlatformAccount = require('../models/PlatformAccount')
 const User = require('../models/User')
 const { PLANS } = require('../config/constants')
 const { PLATFORM_LABELS, maybeLive, markFailed } = require('./posting.service')
+const { alertOwner } = require('./alert.service')
 const logger = require('../utils/logger')
 
 /** X is left out: it charges for every call, so it needs a price of its own first. */
@@ -20,7 +21,9 @@ const DIRECT_PLATFORMS = ['instagram', 'linkedin']
 
 const fail = (message, statusCode) => Object.assign(new Error(message), { statusCode })
 
-const directPlatforms = () => (provider.isConfigured() ? DIRECT_PLATFORMS : [])
+/** The platforms this customer may connect by signing in there. */
+const directPlatforms = async (user) =>
+  (user.socialKey || (keys.isEntitled(user) && await keys.hasKeys()) ? DIRECT_PLATFORMS : [])
 
 // ─── Plan limit ───────────────────────────────────────────────────────────────
 
@@ -71,7 +74,8 @@ const attach = async (user, remote) => {
  * trusted, because anyone can type one.
  */
 const syncAccounts = async (user) => {
-  if (!user.socialProfileId) return
+  const provider = user.socialProfileId && await keys.clientFor(user._id)
+  if (!provider) return
   const remote = (await provider.listAccounts(user.socialProfileId))
     .filter((a) => DIRECT_PLATFORMS.includes(a.platform))
   const isKnown = new Set(
@@ -100,7 +104,18 @@ const syncAccounts = async (user) => {
 
 /** Returns the address where this customer signs in, or null when already connected. */
 const connect = async (user, platform) => {
-  if (!directPlatforms().includes(platform)) throw fail('This platform cannot be connected this way yet.', 400)
+  if (!DIRECT_PLATFORMS.includes(platform) || !(await keys.hasKeys())) throw fail('This platform cannot be connected this way yet.', 400)
+  if (!user.socialKey) {
+    if (!keys.isEntitled(user)) throw fail('Connecting this way is part of the paid plans. Upgrade to use it.', 403)
+    const key = await keys.assign(user._id)
+    if (!key) {
+      alertOwner('A customer could not connect, every Zernio key is full', 'Add a key or raise the places of one, on the admin page.')
+      throw fail('New connections are paused for a short while. Please try again later.', 503)
+    }
+    Object.assign(user, { socialKey: key, socialProfileId: null })
+  }
+  const provider = await keys.clientFor(user._id)
+  if (!provider) throw new Error('The key of this customer is missing')
 
   const profileId = await provider.ensureProfile(`postflow_${user._id}`)
   if (user.socialProfileId !== profileId) {
@@ -129,6 +144,9 @@ const connect = async (user, platform) => {
 /** Told to the provider first: if that fails, the user must still see it as connected. */
 const disconnect = async (account) => {
   if (!account.externalAccountId) return
+  const provider = await keys.clientFor(account.user)
+  // Without a key there is nobody left to tell
+  if (!provider) return
   // Its waiting posts come back first, so none can go out from a removed account
   const waiting = await Post.find({ platformAccountId: account._id, status: 'scheduled', publishKey: { $ne: null } })
   for (const post of waiting) {
@@ -139,6 +157,61 @@ const disconnect = async (account) => {
     })
   }
   await provider.removeAccount(account.externalAccountId)
+}
+
+// ─── Taking a key away ────────────────────────────────────────────────────────
+
+/** The provider does not accept the key any more, so nothing can be asked or stopped. */
+const isDeadKey = (err) => [401, 403].includes(err.httpStatus)
+
+/** Posts the provider holds and we can no longer reach. They may still go out. */
+const letGoOfPosts = async (account) => {
+  const label = PLATFORM_LABELS[account.platform]
+  const held = await Post.find({ platformAccountId: account._id, status: { $in: ['scheduled', 'publishing'] }, publishKey: { $ne: null } })
+  for (const post of held) {
+    await markFailed(post, `Your ${label} connection ended while this post was waiting to go out, so it may still appear. Look on ${label} before you post it again.`)
+  }
+  return held.length
+}
+
+/**
+ * Disconnects a customer's official accounts and gives their places back. With
+ * isForced also when the key is dead. The customer can connect again afterwards.
+ */
+const releaseKey = async (userId, { isForced = false } = {}) => {
+  let unsure = 0
+  const accounts = await PlatformAccount.find({ user: userId, externalAccountId: { $ne: null } }).select('+encryptedCredentials')
+  for (const account of accounts) {
+    try {
+      await disconnect(account)
+    } catch (err) {
+      const cause = err.cause || err
+      if (!isDeadKey(cause)) throw err.statusCode ? err : fail('Zernio did not answer, so nothing was changed for this account. Please try again in a moment.', 502)
+      if (!isForced) throw Object.assign(fail('Zernio no longer accepts the key of this customer, so waiting posts cannot be stopped.', 409), { details: { canForce: true } })
+      unsure += await letGoOfPosts(account)
+    }
+    // A cookie for the same account stays usable
+    Object.assign(account, { externalAccountId: null, needsReconnect: false, isActive: account.isActive && Boolean(account.encryptedCredentials) })
+    await account.save()
+  }
+  await keys.unassign(userId)
+  logger.info('Posting key taken from a customer', { userId, accounts: accounts.length, unsure })
+  return { disconnected: accounts.length, unsure }
+}
+
+/**
+ * Every hour, and when a plan changes: customers whose plan ended give their
+ * places back, paying ones without a key get one.
+ */
+const sweepKeys = async () => {
+  if (process.env.DISABLE_PLAN_CHECKS !== 'true') {
+    const ended = await User.find({ plan: 'free', socialKey: { $ne: null } }).select('_id socialKey')
+    for (const user of ended) {
+      if (await keys.isPinned(user._id)) continue
+      await releaseKey(user._id).catch((err) => logger.warn('Key not taken back yet', { userId: user._id, err: err.message }))
+    }
+  }
+  return keys.assignWaiting()
 }
 
 // ─── Publish ──────────────────────────────────────────────────────────────────
@@ -178,7 +251,8 @@ const textOf = (post) => {
  * must still work and must still belong to this customer, whatever our own
  * records say.
  */
-const findWorkingAccount = async (post) => {
+const findWorkingAccount = async (post, provider) => {
+  if (!provider) return null
   const [user, account] = await Promise.all([
     User.findById(post.user).select('socialProfileId'),
     PlatformAccount.findOne({ _id: post.platformAccountId, user: post.user, platform: post.platform, isActive: true }),
@@ -200,7 +274,7 @@ const findWorkingAccount = async (post) => {
   return null
 }
 
-const create = async (post, account, { isRetry }) => {
+const create = async (provider, post, account, { isRetry }) => {
   try {
     return await provider.createPost({
       key: post.publishKey,
@@ -220,7 +294,8 @@ const create = async (post, account, { isRetry }) => {
 }
 
 const send = async (post) => {
-  const account = await findWorkingAccount(post)
+  const provider = await keys.clientFor(post.user)
+  const account = await findWorkingAccount(post, provider)
   // On a second try the first one may have worked before the connection ended
   if (!account) return markFailed(post, post.submittedAt ? maybeLive(post.platform) : reconnectMessage(post.platform))
 
@@ -229,7 +304,7 @@ const send = async (post) => {
   await post.save()
 
   try {
-    post.externalPostId = await create(post, account, { isRetry })
+    post.externalPostId = await create(provider, post, account, { isRetry })
   } catch (err) {
     if (!err.refused) throw err
     if (!isRetry) post.submittedAt = null
@@ -243,7 +318,7 @@ const send = async (post) => {
   await post.save()
 }
 
-const settle = async (post) => {
+const settle = async (post, provider) => {
   const result = await provider.getPost(post.externalPostId)
   if (result.state === 'published') {
     post.status = 'published'
@@ -301,13 +376,18 @@ const checkDirectPosts = async (now = Date.now()) => {
     const age = now - post.claimedAt
     try {
       if (post.externalPostId) {
+        const provider = await keys.clientFor(post.user)
+        if (!provider) {
+          await markFailed(post, maybeLive(post.platform))
+          continue
+        }
         if (age > STOP_WAITING_MS) {
           // Otherwise it could still go out days later, next to the user's own second try
           await provider.deletePost(post.externalPostId).catch((err) => {
             logger.warn('Could not cancel an unanswered post', { postId: post._id, code: err.code, err: err.message })
           })
           await markFailed(post, maybeLive(post.platform))
-        } else await settle(post)
+        } else await settle(post, provider)
       } else if (age > STOP_SENDING_MS) {
         await markFailed(post, post.submittedAt
           ? maybeLive(post.platform)
@@ -349,12 +429,13 @@ const queuePost = async (post, now) => {
   const mine = { _id: claimed._id, publishKey: claimed.publishKey }
 
   try {
-    const account = await findWorkingAccount(claimed)
+    const provider = await keys.clientFor(claimed.user)
+    const account = await findWorkingAccount(claimed, provider)
     if (!account) {
       if (!isRetry) await Post.updateOne(mine, { $set: NOT_QUEUED })
       return
     }
-    const externalPostId = await create(claimed, account, { isRetry })
+    const externalPostId = await create(provider, claimed, account, { isRetry })
     const { matchedCount } = await Post.updateOne(mine, { $set: { externalPostId } })
     // Deleted or changed while we were asking
     if (!matchedCount) await provider.deletePost(externalPostId)
@@ -366,15 +447,18 @@ const queuePost = async (post, now) => {
   }
 }
 
+/** Nothing goes out for an account that we have suspended. */
+const suspendedUsers = () => User.distinct('_id', { isActive: false })
+
 /** Every minute: give waiting posts to the provider. */
 const queuePosts = async (now = Date.now()) => {
-  if (!provider.isConfigured()) return
   const accounts = await PlatformAccount.distinct('_id', {
     isActive: true, externalAccountId: { $ne: null }, needsReconnect: { $ne: true },
   })
   const posts = await Post.find({
     status: 'scheduled',
     platformAccountId: { $in: accounts },
+    user: { $nin: await suspendedUsers() },
     externalPostId: null,
     handover: null,
     scheduledAt: { $gt: new Date(now + QUEUE_LEAD_MS) },
@@ -408,12 +492,14 @@ const takeBack = async (post) => {
   if (current.publishKey) {
     if (current.queuedFor - Date.now() < LOCKED_MS) throw tooLate()
     try {
+      const provider = await keys.clientFor(current.user)
+      if (!provider) throw new Error('This customer has no key any more')
       let id = current.externalPostId
       if (!id) {
         // We never heard back. The same key tells us which post it became
-        const account = await findWorkingAccount(current)
+        const account = await findWorkingAccount(current, provider)
         if (!account) throw new Error('No working account to ask with')
-        id = await create(current, account, { isRetry: true })
+        id = await create(provider, current, account, { isRetry: true })
       }
       const remote = await provider.getPost(id).catch((err) => {
         if (err.httpStatus !== 404) throw err
@@ -423,7 +509,7 @@ const takeBack = async (post) => {
     } catch (err) {
       if (err.statusCode) throw err
       logger.warn('Could not take a post back', { postId: post._id, code: err.code, err: err.message })
-      throw fail('We could not change this post just now, so it is still scheduled as before. Please try again in a moment.', 503)
+      throw Object.assign(fail('We could not change this post just now, so it is still scheduled as before. Please try again in a moment.', 503), { cause: err })
     }
     await Post.updateOne({ _id: post._id, publishKey: current.publishKey }, { $set: NOT_QUEUED })
   }
@@ -437,8 +523,7 @@ const takeBack = async (post) => {
 const publishJobFor = async (post) => {
   // It must never also go out through a browser
   if (post.publishKey) return 'publish-direct'
-  const isDirect = provider.isConfigured() &&
-    await PlatformAccount.exists({ _id: post.platformAccountId, externalAccountId: { $ne: null } })
+  const isDirect = await PlatformAccount.exists({ _id: post.platformAccountId, externalAccountId: { $ne: null } })
   return isDirect ? 'publish-direct' : 'publish-post'
 }
 
@@ -456,7 +541,8 @@ const isAnswered = (comment) => comment.replies.some((r) => r.isOwner)
 
 /** Comments still waiting for an answer, under the customer's latest posts. */
 const waitingComments = async (user, platform) => {
-  if (!directPlatforms().includes(platform)) return []
+  const provider = DIRECT_PLATFORMS.includes(platform) && await keys.clientFor(user._id)
+  if (!provider) return []
   const posts = await Post.find({
     user: user._id, platform, status: 'published', postType: { $ne: 'story' }, externalPostId: { $ne: null },
     publishedAt: { $gt: new Date(Date.now() - COMMENT_DAYS * 24 * 60 * 60_000) },
@@ -481,15 +567,16 @@ const waitingComments = async (user, platform) => {
 const findComment = async (user, postId, commentId) => {
   const post = await Post.findOne({ _id: postId, user: user._id, status: 'published', externalPostId: { $ne: null } })
   const account = post && await commentAccount(post)
-  if (!account) throw fail('This post cannot be answered from PostFlow.', 404)
+  const provider = account && await keys.clientFor(user._id)
+  if (!provider) throw fail('This post cannot be answered from PostFlow.', 404)
   const comment = (await provider.listComments({ accountId: account.externalAccountId, postId: post.externalPostId }))
     .find((c) => c.id === commentId)
   if (!comment) throw fail('That comment is no longer there.', 404)
-  return { post, comment }
+  return { post, comment, provider }
 }
 
 const answerComment = async (user, { postId, commentId, text }) => {
-  const { post, comment } = await findComment(user, postId, commentId)
+  const { post, comment, provider } = await findComment(user, postId, commentId)
   // Their list can be minutes old, so a double click is stopped by the key instead
   if (isAnswered(comment)) throw fail('You have already answered this comment.', 409)
   const key = crypto.createHash('sha256').update(`${commentId}\n${text}`).digest('hex')
@@ -501,5 +588,5 @@ const answerComment = async (user, { postId, commentId, text }) => {
 module.exports = {
   directPlatforms, hasRoomFor, noRoomMessage, connect, syncAccounts, disconnect,
   publishDirect, checkDirectPosts, publishJobFor, queuePosts, takeBack, textOf,
-  waitingComments, findComment, answerComment,
+  waitingComments, findComment, answerComment, releaseKey, sweepKeys, suspendedUsers,
 }

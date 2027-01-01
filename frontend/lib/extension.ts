@@ -113,7 +113,8 @@ export const readXPost = async (url: string) => {
 
 /** Opens the Instagram window. What it does there is decided by the server */
 export const openLeadRobot = async (code: string) => {
-  const { ok, reason } = await ask({ type: "LEADS_START", code }, 15_000)
+  // Opening a window can take this long on a busy computer
+  const { ok, reason } = await ask({ type: "LEADS_START", code }, 45_000)
   if (!ok) throw new Error(PROBLEMS[reason ?? ""] ?? "The extension could not open Instagram. Reload this page, then try again.")
 }
 

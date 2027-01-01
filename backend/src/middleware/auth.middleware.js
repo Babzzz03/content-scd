@@ -1,7 +1,7 @@
 const jwt = require('jsonwebtoken')
 const User = require('../models/User')
 const logger = require('../utils/logger')
-const { unauthorized, error } = require('../utils/apiResponse')
+const { unauthorized, forbidden, error } = require('../utils/apiResponse')
 
 /**
  * Verifies the Bearer JWT in Authorization header.
@@ -49,4 +49,8 @@ const optionalAuth = async (req, res, next) => {
   next()
 }
 
-module.exports = { authenticate, optionalAuth }
+/** After authenticate. The role comes from the database on every request, never from the token. */
+const requireSuperAdmin = (req, res, next) =>
+  (req.user?.role === 'superadmin' ? next() : forbidden(res, 'Only for administrators'))
+
+module.exports = { authenticate, optionalAuth, requireSuperAdmin }

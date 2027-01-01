@@ -13,5 +13,6 @@ router.use('/photos',       require('./photo.routes'))
 router.use('/import',       require('./import.routes'))
 router.use('/leads',        require('./lead.routes'))
 router.use('/whatsapp',     require('./whatsapp.routes'))
+router.use('/admin',        require('./admin.routes'))
 
 module.exports = router

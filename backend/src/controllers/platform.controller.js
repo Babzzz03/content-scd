@@ -21,7 +21,7 @@ const listAccounts = async (req, res) => {
     .select('+encryptedCredentials').lean()
   // The first account of a platform is the one posts go out from
   accounts.sort((a, b) => Boolean(b.externalAccountId) - Boolean(a.externalAccountId))
-  ok(res, { accounts: accounts.map(toPublic), directPlatforms: social.directPlatforms() })
+  ok(res, { accounts: accounts.map(toPublic), directPlatforms: await social.directPlatforms(req.user) })
 }
 
 // ── Connect by signing in on the platform ─────────────────────────────────────

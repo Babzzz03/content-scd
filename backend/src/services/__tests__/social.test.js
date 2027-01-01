@@ -3,19 +3,21 @@ const assert = require('node:assert/strict')
 const axios = require('axios')
 
 process.env.DEEPSEEK_API_KEY ||= 'test'
-process.env.ZERNIO_API_KEY = 'sk_secret_key'
 const User = require('../../models/User')
 const Post = require('../../models/Post')
 const PlatformAccount = require('../../models/PlatformAccount')
-const zernio = require('../zernio.service')
-const { publishDirect, answerComment, queuePosts, takeBack, publishJobFor } = require('../social.service')
+const keys = require('../socialKeys.service')
+const zernio = require('../zernio.service').withKey('sk_secret_key')
+const { publishDirect, checkDirectPosts, answerComment, queuePosts, takeBack, publishJobFor } = require('../social.service')
 
 // ─── A stand-in Zernio, no network and no database ───
 
-const real = { adapter: axios.defaults.adapter, claim: Post.findOneAndUpdate, find: Post.find, update: Post.updateOne, distinct: PlatformAccount.distinct, user: User.findById, account: PlatformAccount.findOne, post: Post.findOne }
+const real = { client: keys.clientFor, users: User.distinct, adapter: axios.defaults.adapter, claim: Post.findOneAndUpdate, find: Post.find, update: Post.updateOne, distinct: PlatformAccount.distinct, user: User.findById, account: PlatformAccount.findOne, post: Post.findOne }
 let requests, answer
 beforeEach(() => {
   requests = []
+  keys.clientFor = async () => zernio
+  User.distinct = async () => []
   axios.defaults.adapter = async (config) => {
     const request = { method: config.method, path: new URL(config.url).pathname.replace('/v2', ''), key: config.headers['Idempotency-Key'], body: config.data && JSON.parse(config.data) }
     requests.push(request)
@@ -27,6 +29,8 @@ beforeEach(() => {
 })
 afterEach(() => {
   axios.defaults.adapter = real.adapter
+  keys.clientFor = real.client
+  User.distinct = real.users
   Post.findOneAndUpdate = real.claim
   Post.find = real.find
   Post.updateOne = real.update
@@ -90,6 +94,20 @@ test('no clear answer leaves the post waiting, never failed', async () => {
   await publishDirect('post_1')
   assert.equal(post.status, 'publishing')
   assert.ok(post.submittedAt)
+})
+
+test('without a key nothing is sent, and a post that may be out is not called failed', async () => {
+  const { post } = adaHasPost()
+  keys.clientFor = async () => null
+  answer = () => ({ data: {} })
+  await publishDirect('post_1')
+  assert.deepEqual([requests.length, post.status], [0, 'failed'])
+  assert.match(post.automationError, /Reconnect it in Settings/)
+
+  Object.assign(post, { status: 'publishing', externalPostId: 'z_1', claimedAt: new Date() })
+  Post.find = () => ({ sort: () => ({ limit: async () => [post] }) })
+  await checkDirectPosts()
+  assert.match(post.automationError, /may already be live/)
 })
 
 test('a draft is never published', async () => {

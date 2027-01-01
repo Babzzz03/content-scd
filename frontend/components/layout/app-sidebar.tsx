@@ -19,6 +19,7 @@ import {
   PlayCircle,
   Radar,
   MapPin,
+  ShieldCheck,
 } from "lucide-react"
 import { useTour } from "@/lib/tour-context"
 import { XIcon, LinkedInIcon, InstagramIcon } from "@/components/ui/platform-icons"
@@ -278,6 +279,14 @@ function AppSidebarInner() {
                 Settings
               </Link>
             </DropdownMenuItem>
+            {user.isSuperAdmin && (
+              <DropdownMenuItem asChild>
+                <Link href="/admin" className="flex items-center gap-2">
+                  <ShieldCheck className="size-3.5" />
+                  Super admin
+                </Link>
+              </DropdownMenuItem>
+            )}
             <DropdownMenuSeparator />
             <DropdownMenuItem className="text-muted-foreground" onClick={signOut}>
               <LogOut className="size-3.5" />

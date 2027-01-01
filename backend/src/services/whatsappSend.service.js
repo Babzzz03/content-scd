@@ -3,6 +3,7 @@ const mongoose = require('mongoose')
 const WhatsAppSession = require('../models/WhatsAppSession')
 const Conversation = require('../models/Conversation')
 const Message = require('../models/Message')
+const User = require('../models/User')
 const waha = require('./waha.service')
 const health = require('./whatsappHealth.service')
 
@@ -185,7 +186,10 @@ const queueDepth = async userId =>
 // every tick. distinct casts correctly, unlike $match in an aggregation, which
 // silently matches nothing when handed a string id.
 const usersWithQueuedMessages = async () =>
-  Message.distinct('user', { direction: 'out', status: 'queued', scheduledFor: { $lte: new Date() } })
+  Message.distinct('user', {
+    direction: 'out', status: 'queued', scheduledFor: { $lte: new Date() },
+    user: { $nin: await User.distinct('_id', { isActive: false }) },
+  })
 
 module.exports = {
   queueMessage,

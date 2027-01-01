@@ -7,6 +7,10 @@ process.env.PAYSTACK_STARTER_PLAN_CODE = 'PLN_starter'
 process.env.PAYSTACK_PRO_PLAN_CODE = 'PLN_pro'
 const User = require('../../models/User')
 const Subscription = require('../../models/Subscription')
+const keys = require('../socialKeys.service')
+let gotKey
+// Before paystack.service loads, which takes this function with it
+keys.assignAfterPayment = async (id) => { gotKey = id }
 const { processWebhook } = require('../paystack.service')
 
 // ─── One customer, no database ───
@@ -15,7 +19,7 @@ const real = { findById: User.findById, findOne: User.findOne, findOneAndUpdate:
 const ada = { _id: '64b000000000000000000001', paystackCustomerId: 'CUS_ada' }
 let saved
 beforeEach(() => {
-  saved = null
+  saved = gotKey = null
   User.findById = async (id) => (String(id) === ada._id ? ada : null)
   User.findOne = async ({ paystackCustomerId }) => (paystackCustomerId === ada.paystackCustomerId ? ada : null)
   User.findOneAndUpdate = async (_filter, update) => { saved = update; return update }
@@ -55,9 +59,15 @@ test('the plan that was billed wins over the plan that was asked for', async () 
   assert.equal(saved.plan, 'starter')
 })
 
+test('a payment gives the customer a posting key', async () => {
+  await send('charge.success', charge())
+  assert.equal(gotKey, ada._id)
+})
+
 test('a payment that does not cover the plan gives nothing', async () => {
   await send('charge.success', charge({ plan: {}, amount: 100, metadata: { userId: ada._id, planId: 'pro' } }))
   assert.equal(saved, null)
+  assert.equal(gotKey, null)
 })
 
 test('cancelling never takes away time already paid for', async () => {

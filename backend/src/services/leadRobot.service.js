@@ -128,11 +128,11 @@ const start = async (user, campaignId, kind) => {
   return { run, code }
 }
 
-const stop = async (userId, runId) => {
+const stop = async (userId, runId, message = 'Stopped by you.') => {
   const run = await LeadRun.findOne({ _id: runId, user: userId, status: 'running' })
   if (!run) return
   if (run.pending?.do === 'message') await markUnclear(run.lead)
-  await end(run, 'Stopped by you.')
+  await end(run, message)
 }
 
 /** The latest run of a campaign and what the account may still do today. */

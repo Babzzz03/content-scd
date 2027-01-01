@@ -109,7 +109,7 @@ const initAgenda = async () => {
   // Runs everywhere. A post that needs a browser waits in the queue for an
   // instance that has one, the others go out from here.
   agenda.define('check-scheduled-posts', MINUTE_JOB, async () => {
-    const { publishJobFor } = require('../services/social.service')
+    const { publishJobFor, suspendedUsers } = require('../services/social.service')
     const Post = require('../models/Post')
     const { settleHandovers } = require('../services/handover.service')
     const { SCHEDULER_BATCH_SIZE } = require('../config/constants')
@@ -119,6 +119,7 @@ const initAgenda = async () => {
     const queued = (await pendingJobs('publish-post', 'publish-direct')).map((job) => job.attrs.data.postId)
     const duePosts = await Post.find({
       _id: { $nin: queued },
+      user: { $nin: await suspendedUsers() },
       status: 'scheduled',
       handover: null,
       scheduledAt: { $lte: new Date() },
@@ -421,6 +422,10 @@ const initAgenda = async () => {
   agenda.define('expire-plans', { concurrency: 1 }, async () => {
     const { expirePlans } = require('../services/paystack.service')
     await expirePlans()
+    // Ended plans give their place at the posting provider back to paying ones
+    const { sweepKeys } = require('../services/social.service')
+    await require('../services/socialKeys.service').checkAll()
+    await sweepKeys()
   })
 
   // ── Delete finished one-off jobs to keep MongoDB clean ────────────────────

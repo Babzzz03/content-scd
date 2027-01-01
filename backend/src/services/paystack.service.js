@@ -5,6 +5,7 @@ const User = require('../models/User')
 const Subscription = require('../models/Subscription')
 const { PLANS } = require('../config/constants')
 const { alertOwner } = require('./alert.service')
+const { assignAfterPayment } = require('./socialKeys.service')
 const logger = require('../utils/logger')
 
 // Overridable so the whole flow can be tested without touching Paystack
@@ -163,6 +164,8 @@ const applyPayment = async (user, data) => {
     { status: 'active', currentPeriodEnd: expiresAt }
   )
   logger.info('Payment applied', { userId: user._id, plan, expiresAt })
+  // Not waited for: Paystack wants its answer, and the hourly check repeats this
+  assignAfterPayment(user._id)
   return updated
 }
 

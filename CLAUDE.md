@@ -48,6 +48,14 @@ sent back once, then cut. Do not let the AI write a date, a pace or a target num
 stored cookie, verifies the session, then runs a platform workflow. Cookies are
 AES-encrypted at rest and decrypted only in the service layer.
 
+**The super admin** (`/admin`, `role: 'superadmin'`) manages customers, plans and the
+Zernio keys. The role only comes from `npm run make-admin -- <email>` in `backend/`.
+Zernio keys live encrypted in `SocialKey`, and `services/socialKeys.service.js` gives
+each paying customer a place on one. Always get a client through it, never from
+`ZERNIO_API_KEY`: a customer's accounts only exist in the workspace of their own key.
+Zernio's limit is per workspace, so a second key of one workspace adds nothing, and
+opening several free Zernio accounts to avoid the limit breaks their terms.
+
 **Two lead sources**, both feeding the same `Lead` model:
 
 - *Instagram* (`/leads`): scraped profiles, AI-drafted DMs, human review queue,

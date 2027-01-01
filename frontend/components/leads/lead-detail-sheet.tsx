@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react"
 import {
-  ExternalLink, Loader2, RefreshCw, Check, X, Send, Mail, Phone,
+  ExternalLink, Loader2, RefreshCw, Check, X, Mail, Phone,
   Globe, MapPin, Users, Calendar, AlertTriangle, Sparkles,
 } from "lucide-react"
 import {
@@ -47,7 +47,7 @@ export function LeadDetailSheet({
   lead, open, onClose, onUpdated, campaign = null, onEditCampaign,
 }: LeadDetailSheetProps) {
   const [message, setMessage] = useState("")
-  const [busy, setBusy] = useState<null | "approve" | "skip" | "redraft" | "send">(null)
+  const [busy, setBusy] = useState<null | "approve" | "skip" | "redraft">(null)
 
   // Reset the editor whenever a different lead is opened
   useEffect(() => {
@@ -74,7 +74,7 @@ export function LeadDetailSheet({
 
   const handleApprove = async () => {
     const updated = await run("approve", () => leadsApi.approve(lead._id, message))
-    if (updated) { toast.success("Approved. It will send inside your campaign window."); onClose() }
+    if (updated) { toast.success("Approved, not sent yet. Press Send messages on the leads page to send it."); onClose() }
   }
 
   const handleSkip = async () => {
@@ -90,25 +90,12 @@ export function LeadDetailSheet({
     }
   }
 
-  const handleSendNow = async () => {
-    setBusy("send")
-    try {
-      const res = await leadsApi.sendNow(lead._id, { message })
-      onUpdated(res.data.lead)
-      if (res.data.result.sent) { toast.success("Message sent"); onClose() }
-      else toast.warning(res.message || "Message was not sent")
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Send failed")
-    } finally {
-      setBusy(null)
-    }
-  }
-
   return (
     <Sheet open={open} onOpenChange={(v) => !v && onClose()}>
       <SheetContent className="flex w-full flex-col gap-0 p-0 sm:max-w-lg">
         <SheetHeader className="border-b border-border p-4">
-          <div className="flex items-start gap-3">
+          {/* Room for the close button, which lies on top of this corner */}
+          <div className="flex items-start gap-3 pr-8">
             <Avatar className="size-11">
               <AvatarImage src={lead.profilePicUrl} alt={lead.username} />
               <AvatarFallback>{lead.username.slice(0, 2).toUpperCase()}</AvatarFallback>
@@ -140,7 +127,8 @@ export function LeadDetailSheet({
           </div>
         </SheetHeader>
 
-        <ScrollArea className="flex-1">
+        {/* Without min-h-0 it grows with its content, and the end cannot be reached */}
+        <ScrollArea className="min-h-0 flex-1">
           <div className="space-y-4 p-4">
             {/* ── Profile facts ─────────────────────────────────────────── */}
             <div className="grid grid-cols-3 gap-2 text-center">
@@ -302,10 +290,6 @@ export function LeadDetailSheet({
                 {busy === "approve" ? <Loader2 className="size-3.5 animate-spin" /> : <Check className="size-3.5" />}
                 Approve
               </Button>
-              <Button variant="outline" onClick={handleSendNow} disabled={!message.trim() || busy !== null}>
-                {busy === "send" ? <Loader2 className="size-3.5 animate-spin" /> : <Send className="size-3.5" />}
-                Send now
-              </Button>
               <Button variant="outline" size="icon" onClick={handleRedraft} disabled={busy !== null}
                 title="Rewrite this message with AI" aria-label="Rewrite this message with AI">
                 {busy === "redraft" ? <Loader2 className="size-3.5 animate-spin" /> : <RefreshCw className="size-3.5" />}
@@ -316,7 +300,7 @@ export function LeadDetailSheet({
               </Button>
             </div>
             <p className="pt-2 text-[11px] text-muted-foreground">
-              Approve queues it for the drip. Send now delivers immediately, still inside your daily cap.
+              Approving does not send it yet. Press Send messages on the leads page, and your approved messages go out one by one from your own Chrome.
             </p>
           </div>
         )}

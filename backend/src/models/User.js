@@ -38,6 +38,11 @@ const userSchema = new mongoose.Schema(
 
     /** This customer's profile at the posting provider. Holds only their accounts. */
     socialProfileId: { type: String, default: null },
+    /** The provider key they post through, see socialKeys.service.js */
+    socialKey: { type: mongoose.Schema.Types.ObjectId, ref: 'SocialKey', default: null, index: true },
+
+    // Given with scripts/make-admin.js only. No request can set it
+    role: { type: String, enum: ['user', 'superadmin'], default: 'user' },
 
     isVerified: { type: Boolean, default: false },
     isActive: { type: Boolean, default: true },

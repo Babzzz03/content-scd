@@ -1,6 +1,6 @@
 "use client"
 
-import { useCallback, useEffect, useMemo, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import {
   Plus, Search, Download, Play, Pause,
   Check, X, Inbox, Users, MessageSquare, AlertTriangle, Radar,
@@ -71,7 +71,14 @@ export default function LeadsPage() {
     }
   }, [])
 
+  // What is on screen now. A slow answer for the campaign or tab you just left must
+  // not replace it. Counting requests is not enough: reloading every few seconds
+  // would then throw away every answer on a slow connection.
+  const shown = useRef("")
+  const view = [activeCampaign, tab, search, sort].join("|")
+
   const loadLeads = useCallback(async () => {
+    if (shown.current !== view) return
     if (!activeCampaign) { setLeads([]); setStats(null); return }
     setLoading(true)
     try {
@@ -86,17 +93,21 @@ export default function LeadsPage() {
         }),
         leadsApi.getStats(activeCampaign),
       ])
+      if (shown.current !== view) return
       setLeads(res.leads)
       setStats(statsRes)
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Could not load leads")
+      if (shown.current === view) toast.error(err instanceof Error ? err.message : "Could not load leads")
     } finally {
-      setLoading(false)
+      if (shown.current === view) setLoading(false)
     }
-  }, [activeCampaign, tab, search, sort])
+  }, [activeCampaign, tab, search, sort, view])
 
   useEffect(() => { loadCampaigns().finally(() => setLoading(false)) }, [loadCampaigns])
-  useEffect(() => { loadLeads() }, [loadLeads])
+  useEffect(() => {
+    shown.current = view
+    loadLeads()
+  }, [loadLeads, view])
   useEffect(() => { setSelected(new Set()) }, [tab, activeCampaign])
 
   const handleRobotProgress = useCallback(() => {

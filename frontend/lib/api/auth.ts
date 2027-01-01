@@ -9,6 +9,7 @@ export interface AuthUser {
   createdAt: string
   usage: { postsThisMonth: number; aiGenerationsThisMonth: number }
   subscriptionStatus: string
+  role?: 'user' | 'superadmin'
 }
 
 interface AuthResponse {

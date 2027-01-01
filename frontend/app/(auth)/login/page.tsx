@@ -22,9 +22,9 @@ export default function LoginPage() {
     setError("")
     setLoading(true)
     try {
-      await authApi.login(email, password)
+      const { role } = await authApi.login(email, password)
       // A full page load, so the name, posts and accounts of this user are fetched
-      window.location.assign("/dashboard")
+      window.location.assign(role === "superadmin" ? "/admin" : "/dashboard")
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : "Login failed. Please try again.")
       setLoading(false)

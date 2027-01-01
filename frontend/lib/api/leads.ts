@@ -89,7 +89,8 @@ export const leadsApi = {
   startRobot: async (campaignId: string, kind: RobotTask) =>
     (await post<Envelope<{ id: string; code: string }>>(`/leads/campaigns/${campaignId}/robot`, { kind })).data,
 
-  stopRobot: (runId: string) => post<Envelope<unknown>>(`/leads/robot/${runId}/stop`),
+  /** `didNotOpen`: the extension could not start it, so nobody pressed Stop */
+  stopRobot: (runId: string, didNotOpen = false) => post<Envelope<unknown>>(`/leads/robot/${runId}/stop`, { didNotOpen }),
 
   /** The user has confirmed on Instagram that it is them */
   confirmedIdentity: (campaignId: string) => post<Envelope<unknown>>(`/leads/campaigns/${campaignId}/robot/confirmed`),

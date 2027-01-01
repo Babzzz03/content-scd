@@ -14,6 +14,8 @@ export interface UserProfile {
   joinedAt: Date | null
   usage: { postsThisMonth: number; aiGenerationsThisMonth: number }
   subscriptionStatus: string
+  /** Only decides what is shown. The server checks it on every request */
+  isSuperAdmin: boolean
 }
 
 interface UserContextValue {
@@ -34,6 +36,7 @@ const DEFAULT_USER: UserProfile = {
   joinedAt: null,
   usage: { postsThisMonth: 0, aiGenerationsThisMonth: 0 },
   subscriptionStatus: "inactive",
+  isSuperAdmin: false,
 }
 
 function mapApiUser(u: AuthUser): UserProfile {
@@ -45,6 +48,7 @@ function mapApiUser(u: AuthUser): UserProfile {
     joinedAt: u.createdAt ? new Date(u.createdAt) : null,
     usage: u.usage,
     subscriptionStatus: u.subscriptionStatus,
+    isSuperAdmin: u.role === "superadmin",
   }
 }
 

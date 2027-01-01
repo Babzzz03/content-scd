@@ -215,7 +215,10 @@ const robotStart = async (req, res) => {
 }
 
 const robotStop = async (req, res) => {
-  await robot.stop(req.user._id, req.params.runId)
+  // Nobody pressed Stop when the window never opened, so the page must not say so
+  await robot.stop(req.user._id, req.params.runId, req.body.didNotOpen
+    ? 'The Instagram window did not open, so nothing was done. Reload this page, then start again.'
+    : undefined)
   ok(res, {}, 'Stopped')
 }
 
@@ -335,7 +338,9 @@ const approveLead = async (req, res) => {
   await lead.save()
 
   await LeadCampaign.updateOne({ _id: lead.campaign }, { $inc: { 'stats.approved': 1 } })
-  ok(res, { lead }, 'Approved. It will send inside your campaign window.')
+  ok(res, { lead }, leadsOnServer()
+    ? 'Approved. It will send inside your campaign window.'
+    : 'Approved, not sent yet. Press Send messages to send it from your own browser.')
 }
 
 const skipLead = async (req, res) => {

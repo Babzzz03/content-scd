@@ -39,9 +39,9 @@ export function LeadRobot({ campaignId, isPaused, onProgress }: LeadRobotProps) 
     const latest = await leadsApi.robotStatus(campaignId)
     setStatus(latest)
     const { run } = latest
-    const progress = run && [run.id, run.found, run.sent, run.isRunning].join()
+    const progress = run ? [run.id, run.found, run.sent, run.isRunning].join() : ""
     if (seen.current !== null && seen.current !== progress) onProgress()
-    seen.current = progress ?? ""
+    seen.current = progress
   }, [campaignId, onProgress])
 
   useEffect(() => {
@@ -77,7 +77,9 @@ export function LeadRobot({ campaignId, isPaused, onProgress }: LeadRobotProps) 
     try {
       await openLeadRobot(code)
     } catch (err) {
-      await leadsApi.stopRobot(id)
+      await leadsApi.stopRobot(id, true)
+      // It may still open late, with nothing left to do
+      await closeLeadRobot()
       throw err
     }
   })

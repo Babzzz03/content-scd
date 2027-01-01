@@ -125,6 +125,10 @@ the old answers and every test passed: check the real site before trusting a sta
 are on the right, theirs on the left, the profile card in the middle. When the robot
 cannot tell, it sends nothing. See `docs/INSTAGRAM_LEADGEN.md` 4.4.
 
+**A first message waits for a comment.** The customer comments the day before, or the
+message lands in the spam folder of a stranger. Use `readyFilter` of
+`leadFirstComment.service.js` in every query for people to message.
+
 **Comments are never posted by a program.** PostFlow finds the posts and writes, the
 customer presses the button, on every platform. The old automatic comments ran from our
 server with the customer's cookie, and on LinkedIn they came out as a post on the

@@ -173,6 +173,8 @@ const OWN_PAGE_HABITS = new Set(['a stock phrase', '"the part nobody talks about
 const words = (text) => String(text).toLowerCase().replace(/[^\p{L}\p{N}\s']/gu, ' ').split(/\s+/).filter(Boolean)
 const SMALL_WORDS = new Set('a an the and or but of to in on at for from with by is are was were be been it this that i you we they my your our their me us so as not no do did have has had will would can just'.split(' '))
 
+const ECHOES_POST = 'repeating their post back to them'
+
 /** Opening by repeating a detail from the post is the commonest sign of a bot. */
 const echoes = (text, post) => {
   if (!post) return false
@@ -196,7 +198,7 @@ const findHabits = (text, { post = '', platform = '', noPitch = false, brandName
   if (noPitch && (/\b(we|we'll|we're|our|us)\b/i.test(text) || (brandName && text.toLowerCase().includes(brandName.toLowerCase())))) found.push('talking about the business when nobody asked')
   if (!/\p{L}{2}/u.test(text)) found.push('no words in it')
   if (isHurting && (/\?/.test(text) || emoji.length || words(text).length > 14 || /\b(try|maybe|you (can|could|should)|we (can|do|have)|take|spend)\b/i.test(text))) found.push('anything beyond a few plain words of sympathy to someone who is hurting (no question, no advice, no emoji)')
-  if (echoes(text, post)) found.push('repeating their post back to them')
+  if (echoes(text, post)) found.push(ECHOES_POST)
   return found
 }
 
@@ -236,4 +238,4 @@ const isSkip = (text) => /^\W*skip\b/i.test(String(text).trim())
 /** One word, or only tags and links: there is nothing there to answer. */
 const isTooShort = (post) => words(String(post).replace(/[#@]\S+|https?:\S+/g, ' ')).length < 3
 
-module.exports = { OWN_COMMENT_VOICE, OWN_TRUTH_RULE, findScript, REPLY_VOICE, KINDNESS_RULE, SKIP_RULE, TRUTH_RULE, pickLength, pickMove, findHabits, tidyReply, isSkip, isTooShort }
+module.exports = { ECHOES_POST, OWN_COMMENT_VOICE, OWN_TRUTH_RULE, findScript, REPLY_VOICE, KINDNESS_RULE, SKIP_RULE, TRUTH_RULE, pickLength, pickMove, findHabits, tidyReply, isSkip, isTooShort }

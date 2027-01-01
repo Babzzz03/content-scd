@@ -1,7 +1,7 @@
 const router = require('express').Router()
 const ctrl = require('../controllers/lead.controller')
 const { authenticate } = require('../middleware/auth.middleware')
-const { requireFeature } = require('../middleware/plan.middleware')
+const { checkAiQuota, requireFeature } = require('../middleware/plan.middleware')
 const rateLimit = require('express-rate-limit')
 
 const w = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next)
@@ -36,6 +36,14 @@ router.get('/campaigns/:id/robot',            w(ctrl.robotStatus))
 router.post('/campaigns/:id/robot',           automationLimiter, w(ctrl.robotStart))
 router.post('/campaigns/:id/robot/confirmed', w(ctrl.robotConfirmed))
 router.post('/robot/:runId/stop',             w(ctrl.robotStop))
+
+// ── The comment before the message ───────────────────────────────────────────
+const writeLimiter = rateLimit({ windowMs: 60 * 1000, max: 30, message: { success: false, error: 'Too many requests. Please wait a minute.' } })
+router.get('/campaigns/:id/comments', w(ctrl.firstComments))
+router.post('/:id/comment/write',     writeLimiter, checkAiQuota, w(ctrl.writeFirstComment))
+router.post('/:id/comment/done',      w(ctrl.firstCommentDone))
+router.post('/:id/comment/skip',      w(ctrl.skipFirstComment))
+router.post('/:id/comment/undo',      w(ctrl.undoFirstComment))
 
 // ── Leads ────────────────────────────────────────────────────────────────────
 // Static paths must precede /:id or "stats" and "export" match as ids

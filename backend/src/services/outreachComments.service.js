@@ -24,8 +24,7 @@ const leftToday = async (accountId) =>
 /** What one run may use: claim before writing, then confirm or release. */
 const guardFor = (account) => ({
   /** False when this post was commented on before, is our own, or today's limit is used up. */
-  claim: async (url) => {
-    const postKey = postKeyOf(url, account.platform)
+  claim: async (url, postKey = postKeyOf(url, account.platform)) => {
     if (!postKey || !(await leftToday(account._id))) return false
     if (await Post.exists({ user: account.user, postUrl: { $regex: `/${postKey.replace(/[^\w-]/g, '')}(/|$)` } })) return false
     try {
@@ -36,11 +35,11 @@ const guardFor = (account) => ({
       throw err
     }
   },
-  confirm: (url, text, isConfirmed) => OutreachComment.updateOne(
-    { user: account.user, platform: account.platform, postKey: postKeyOf(url, account.platform) }, { text, isConfirmed }
+  confirm: (url, text, isConfirmed, postKey = postKeyOf(url, account.platform)) => OutreachComment.updateOne(
+    { user: account.user, platform: account.platform, postKey }, { text, isConfirmed }
   ),
   /** Only when nothing was sent, so the post may be tried another day. */
-  release: (url) => OutreachComment.deleteOne({ user: account.user, platform: account.platform, postKey: postKeyOf(url, account.platform) }),
+  release: (url, postKey = postKeyOf(url, account.platform)) => OutreachComment.deleteOne({ user: account.user, platform: account.platform, postKey }),
 })
 
 // ─── Helped comments ──────────────────────────────────────────────────────────
@@ -106,16 +105,17 @@ const choosePosts = async (user, { platform, posts }, now = Date.now()) => {
 }
 
 /** Empty when a post is better left alone, such as bad news or advertising. */
-const writeComment = async (user, { platform, text, tone }) => {
+const writeComment = async (user, { platform, text, tone }, alsoWritten = []) => {
   const account = await accountFor(user, platform)
   const [brandVoice, recent] = await Promise.all([
     BrandVoice.findOne({ user: user._id }).lean(),
     OutreachComment.find({ platformAccount: account._id, text: { $gt: '' } }).sort({ createdAt: -1 }).limit(5).lean(),
   ])
   return generateContextualReply({
-    tweetText: String(text || '').slice(0, 2000), platform, brandVoice,
+    tweetText: String(text || '').slice(0, 2000), platform, brandVoice, isReviewed: true,
     tone: typeof tone === 'string' ? tone.slice(0, 30) : undefined,
-    previous: recent.map((c) => c.text),
+    // The writer looks at the last five
+    previous: [...alsoWritten, ...recent.map((c) => c.text)].slice(0, 5),
   })
 }
 

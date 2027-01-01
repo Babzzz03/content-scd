@@ -27,6 +27,7 @@ const LeadRun = require('../models/LeadRun')
 const PlatformAccount = require('../models/PlatformAccount')
 const User = require('../models/User')
 const health = require('./accountHealth.service')
+const firstComment = require('./leadFirstComment.service')
 const leadGen = require('./leadGen.service')
 const { passesHardFilters } = require('./leadScoring.service')
 const { isOptOut } = require('../../automation/platforms/instagram/workflows/checkDmReplies')
@@ -51,11 +52,12 @@ const SEARCH_AGAIN_MS = 60 * 60_000
 const PLAN_KEEPS_MS = 3 * 24 * 60 * 60_000
 
 /** Only what a person approved, unless they chose otherwise for this campaign */
-const sendable = (campaign) => ({
+const approvedIn = (campaign) => ({
   campaign: campaign._id,
   optedOut: { $ne: true },
   status: { $in: campaign.messageSettings?.autoSend ? ['approved', 'drafted'] : ['approved'] },
 })
+const sendable = (campaign) => ({ ...approvedIn(campaign), ...firstComment.readyFilter(campaign) })
 
 const fail = (message, statusCode = 400) => Object.assign(new Error(message), { statusCode })
 const hash = (code) => crypto.createHash('sha256').update(code).digest('hex')
@@ -117,7 +119,11 @@ const start = async (user, campaignId, kind) => {
     await leadGen.resetDailyCounterIfNeeded(campaign)
     const problem = whyNoSending(campaign, siblings)
     if (problem) throw fail(problem)
-    if (!(await nextLead(campaign))) throw fail('There are no approved messages to send. Approve some first.')
+    if (!(await nextLead(campaign))) {
+      throw fail(await Lead.exists(approvedIn(campaign))
+        ? 'Your approved people need a comment first, or got one today. Their messages can go out from the next day on. See "Comment first".'
+        : 'There are no approved messages to send. Approve some first.')
+    }
   }
 
   const code = crypto.randomBytes(32).toString('hex')
@@ -145,11 +151,14 @@ const status = async (userId, campaignId) => {
   const siblings = account ? await health.findSiblings('instagram', account.username) : []
   const allowance = health.dmAllowance(siblings, { useWarmup: campaign.messageSettings?.useWarmup })
   const cap = Math.min(allowance.cap, leadGen.resolveDailyCap(campaign))
+  const [approved, ready] = await Promise.all([Lead.countDocuments(approvedIn(campaign)), Lead.countDocuments(sendable(campaign))])
   return {
     run: await latest(userId, campaignId),
     account: account && { username: account.username, needsConfirming: health.worstHealth(siblings).health === 'checkpointed' },
     today: { cap, sent: allowance.sent, left: Math.max(0, cap - allowance.sent) },
-    approved: await Lead.countDocuments({ ...sendable(campaign) }),
+    ready,
+    /** Approved, but without a comment yet or commented on today */
+    notYet: approved - ready,
   }
 }
 
@@ -245,7 +254,10 @@ const leadFromPosts = (posts, candidate, search) => {
   const newest = own.sort((a, b) => postedAt(b.code) - postedAt(a.code))
   const captions = newest.map((p) => String(p.caption || '').trim()).filter(Boolean)
   const everything = captions.join('\n').toLowerCase()
+  // The one to comment on. Hashtags alone say nothing to answer to
+  const spoken = newest.find((p) => String(p.caption || '').replace(/[#@]\S+/g, '').trim().length >= 20)
   return {
+    firstComment: spoken && { postUrl: `https://www.instagram.com/p/${spoken.code}/`, postText: String(spoken.caption).trim().slice(0, 2000) },
     username: candidate.username,
     // Many write their name in fancy letters, which nobody can search for
     fullName: String(own.find((p) => p.name)?.name || '').normalize('NFKC').slice(0, 120),

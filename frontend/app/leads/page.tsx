@@ -16,6 +16,7 @@ import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from "@/components/ui/select"
 import { CampaignDialog } from "@/components/leads/campaign-dialog"
+import { CommentFirst } from "@/components/leads/comment-first"
 import { LeadDetailSheet } from "@/components/leads/lead-detail-sheet"
 import { LeadRobot } from "@/components/leads/lead-robot"
 import { LeadRow } from "@/components/leads/lead-row"
@@ -110,10 +111,15 @@ export default function LeadsPage() {
   }, [loadLeads, view])
   useEffect(() => { setSelected(new Set()) }, [tab, activeCampaign])
 
+  // The two cards at the top load by themselves. This tells them that leads changed
+  const [version, setVersion] = useState(0)
+  const handleLeadsChanged = useCallback(() => setVersion((v) => v + 1), [])
+
   const handleRobotProgress = useCallback(() => {
     loadCampaigns()
     loadLeads()
-  }, [loadCampaigns, loadLeads])
+    handleLeadsChanged()
+  }, [loadCampaigns, loadLeads, handleLeadsChanged])
 
   // ── Actions ────────────────────────────────────────────────────────────────
 
@@ -138,6 +144,7 @@ export default function LeadsPage() {
       const res = await leadsApi.bulk([...selected], action)
       toast.success(res.message)
       setSelected(new Set())
+      handleLeadsChanged()
       await loadLeads()
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Bulk action failed")
@@ -174,6 +181,7 @@ export default function LeadsPage() {
   const handleLeadUpdated = (updated: Lead) => {
     setLeads((prev) => prev.map((l) => (l._id === updated._id ? updated : l)))
     setDetailLead(updated)
+    handleLeadsChanged()
     loadLeads()
   }
 
@@ -279,8 +287,12 @@ export default function LeadsPage() {
           key={campaign._id}
           campaignId={campaign._id}
           isPaused={campaign.status === "paused"}
+          version={version}
           onProgress={handleRobotProgress}
         />
+      )}
+      {campaign && (
+        <CommentFirst key={`comments ${campaign._id}`} campaignId={campaign._id} version={version} onChange={handleLeadsChanged} />
       )}
 
       {/* ── Why nothing is sending ─────────────────────────────────────── */}
@@ -426,6 +438,7 @@ export default function LeadsPage() {
             return exists ? prev.map((x) => (x._id === c._id ? c : x)) : [c, ...prev]
           })
           setActiveCampaign(c._id)
+          handleLeadsChanged()
         }}
       />
 

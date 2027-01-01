@@ -84,3 +84,20 @@ test('what we do not know never counts against a lead, nor for it', () => {
   // Known to be dormant is known
   assert.equal(passesHardFilters({ ...lead, lastPostAt: new Date('2020-01-01') }, { activeWithinDays: 60 }).pass, false)
 })
+
+// ─── The comment before the message ───
+
+test('the post to comment on is the newest one that says something', () => {
+  const quiet = { code: 'DhmumDfiIwQ', username: 'good_one', caption: '#design #lagos @friend' }
+  const found = leadFromPosts([quiet, ...posts], { username: 'good_one', topic: 'x' }, { niches: [], locations: [] })
+  assert.deepEqual(found.firstComment, { postUrl: 'https://www.instagram.com/p/DhmumDfiIwP/', postText: 'Newest. Call +234 803 123 4567' })
+  assert.equal(leadFromPosts([quiet], { username: 'good_one', topic: 'x' }, { niches: [], locations: [] }).firstComment, undefined)
+})
+
+test('a message waits for the day after the comment, unless that is switched off', () => {
+  const { readyFilter } = require('../leadFirstComment.service')
+  const [, , commented] = readyFilter({ messageSettings: {} }, NOW).$or
+  assert.equal(NOW - commented['firstComment.commentedAt'].$lte, OUTREACH.dm.afterCommentMs)
+  assert.deepEqual(readyFilter({ messageSettings: { commentFirst: false } }), {})
+  assert.deepEqual(readyFilter({ source: 'google_maps' }), {})
+})

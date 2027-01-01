@@ -19,8 +19,27 @@ export interface RobotStatus {
   account: { username: string; needsConfirming: boolean } | null
   /** Messages the Instagram account may send today, over all campaigns */
   today: { cap: number; sent: number; left: number }
-  approved: number
+  /** Approved messages that may go out now */
+  ready: number
+  /** Approved, but without a comment yet or commented on today */
+  notYet: number
 }
+
+/** Somebody to leave a comment for, the day before the message */
+export interface CommentPerson {
+  _id: string
+  username: string
+  fullName: string
+  profileUrl: string
+  /** Null for leads found before we kept it. Then only the words are known */
+  postUrl: string | null
+  postText: string
+  comment: string
+  isWritten: boolean
+  isApproved: boolean
+}
+export interface WaitingPerson extends CommentPerson { readyAt: string }
+export interface FirstComments { isOn: boolean; left: number; people: CommentPerson[]; waiting: WaitingPerson[] }
 
 /** Backend wraps every payload as { success, message, data }. */
 interface Envelope<T> {
@@ -94,6 +113,16 @@ export const leadsApi = {
 
   /** The user has confirmed on Instagram that it is them */
   confirmedIdentity: (campaignId: string) => post<Envelope<unknown>>(`/leads/campaigns/${campaignId}/robot/confirmed`),
+
+  // ── The comment before the message ─────────────────────────────────────────
+  firstComments: async (campaignId: string) =>
+    (await get<Envelope<FirstComments>>(`/leads/campaigns/${campaignId}/comments`)).data,
+  writeFirstComment: async (id: string) =>
+    (await post<Envelope<{ person: CommentPerson }>>(`/leads/${id}/comment/write`)).data.person,
+  /** Counts it for today. The message may go out from `readyAt` on */
+  firstCommentDone: (id: string, text: string) => post<Envelope<{ readyAt: string }>>(`/leads/${id}/comment/done`, { text }),
+  skipFirstComment: (id: string) => post<Envelope<unknown>>(`/leads/${id}/comment/skip`),
+  undoFirstComment: (id: string) => post<Envelope<unknown>>(`/leads/${id}/comment/undo`),
 
   pauseCampaign:  (id: string) => post<Envelope<{ campaign: LeadCampaign }>>(`/leads/campaigns/${id}/pause`),
   resumeCampaign: (id: string) => post<Envelope<{ campaign: LeadCampaign }>>(`/leads/campaigns/${id}/resume`),

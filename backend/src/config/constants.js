@@ -104,6 +104,9 @@ const OUTREACH = {
     /** After somebody we did not write to, before looking at the next one */
     skipGapMs: 20 * 1000,
 
+    /** After our comment, before the message. Commented in the afternoon is fine from the next morning */
+    afterCommentMs: 18 * 60 * 60 * 1000,
+
     /** Give up on a lead after this many failed send attempts */
     maxSendAttempts: 2,
 

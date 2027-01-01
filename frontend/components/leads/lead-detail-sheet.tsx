@@ -300,7 +300,9 @@ export function LeadDetailSheet({
               </Button>
             </div>
             <p className="pt-2 text-[11px] text-muted-foreground">
-              Approving does not send it yet. Press Send messages on the leads page, and your approved messages go out one by one from your own Chrome.
+              {campaign?.messageSettings?.commentFirst === false
+                ? "Approving does not send it yet. Press Send messages on the leads page, and your approved messages go out one by one from your own Chrome."
+                : "Approving does not send it yet. Leave a comment first, under Comment first on the leads page. From the next day on, press Send messages there."}
             </p>
           </div>
         )}

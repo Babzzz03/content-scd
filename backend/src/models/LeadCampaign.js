@@ -110,6 +110,9 @@ const leadCampaignSchema = new mongoose.Schema(
        */
       engageBeforeDm: { type: Boolean, default: true },
       engageLikes:    { type: Number,  default: 2, min: 0, max: 3 },
+
+      /** The customer comments on one of their posts first, and the message waits a day */
+      commentFirst:   { type: Boolean, default: true },
     },
 
     /**

@@ -6,6 +6,7 @@ const { getAgenda } = require('../jobs/agenda')
 const { sendLeadDm, draftForLead, canSendNow, resolveDailyCap } = require('../services/leadGen.service')
 const { OUTREACH, leadsOnServer } = require('../config/constants')
 const robot = require('../services/leadRobot.service')
+const firstComment = require('../services/leadFirstComment.service')
 const { ok, created, notFound, badRequest } = require('../utils/apiResponse')
 const logger = require('../utils/logger')
 
@@ -231,6 +232,20 @@ const robotConfirmed = async (req, res) => {
 const robotStep = async (req, res) => {
   const { code, ...answer } = req.body
   ok(res, await robot.step(code, answer))
+}
+
+// ─── The comment before the message ───────────────────────────────────────────
+
+const firstComments = async (req, res) => ok(res, await firstComment.today(req.user._id, req.params.id))
+const writeFirstComment = async (req, res) => ok(res, { person: await firstComment.write(req.user, req.params.id) })
+const firstCommentDone = async (req, res) => ok(res, await firstComment.done(req.user._id, req.params.id, req.body.text))
+const skipFirstComment = async (req, res) => {
+  await firstComment.skip(req.user._id, req.params.id)
+  ok(res, {}, 'You can message this person without a comment.')
+}
+const undoFirstComment = async (req, res) => {
+  await firstComment.undo(req.user._id, req.params.id)
+  ok(res, {})
 }
 
 // ─── Leads ────────────────────────────────────────────────────────────────────
@@ -526,4 +541,5 @@ module.exports = {
   approveLead, skipLead, redraftLead, sendLeadNow, bulkAction, exportLeads,
   generateScript, recordOutcome,
   robotStatus, robotStart, robotStop, robotConfirmed, robotStep,
+  firstComments, writeFirstComment, firstCommentDone, skipFirstComment, undoFirstComment,
 }

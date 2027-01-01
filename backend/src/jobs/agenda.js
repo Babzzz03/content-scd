@@ -326,6 +326,7 @@ const initAgenda = async () => {
       const queue = await Lead.find({
         campaign: campaign._id,
         status: { $in: sendableStatuses },
+        ...require('../services/leadFirstComment.service').readyFilter(campaign),
       })
         .sort({ score: -1 })
         .limit(budget)

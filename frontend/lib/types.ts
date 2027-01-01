@@ -728,6 +728,8 @@ export interface LeadCampaign {
     sendWindow: { start: number; end: number }
     timezone: string
     useWarmup: boolean
+    /** Missing on campaigns from before, where it counts as on */
+    commentFirst?: boolean
   }
   stats: {
     discovered: number

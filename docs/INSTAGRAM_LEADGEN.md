@@ -293,6 +293,24 @@ own before any stranger.
 
 ---
 
+### 4.5 A comment the day before (`leadFirstComment.service.js`)
+
+The first real message from PostFlow was delivered, and Instagram put it in the
+recipient's spam folder. So a first message now waits until the customer has left
+a comment under one of that person's posts, the day before.
+
+- PostFlow picks as many people as may be messaged tomorrow, approved ones first,
+  and writes the words. **The customer posts the comment.** No program ever does.
+- "Copied" counts as commented, because we cannot see Instagram. "I did not post
+  it" takes it back. It shares the limit of 15 comments a day.
+- `readyFilter` decides who may get a message. Every query that looks for somebody
+  to write to has to use it. Follow-ups pass: those people know us already.
+- Off with `messageSettings.commentFirst: false`, or for one person with "Message
+  without a comment".
+- Leads found before this only have the words of their post, not its address.
+
+Whether it keeps messages out of the spam folder is not proven. Compare reply rates.
+
 ## 5. Anti-flagging — the part that matters most
 
 An account **was checkpointed** during development. The cause was cumulative:

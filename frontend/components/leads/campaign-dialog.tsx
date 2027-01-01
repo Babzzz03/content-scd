@@ -73,6 +73,7 @@ export function CampaignDialog({ open, onClose, onCreated, editing = null }: Cam
   const [windowStart, setWindowStart] = useState(9)
   const [windowEnd, setWindowEnd] = useState(18)
   const [useWarmup, setUseWarmup] = useState(true)
+  const [commentFirst, setCommentFirst] = useState(true)
 
   // Load the campaign's current values when the dialog opens for an edit.
   // Without this there was no way to fix a campaign at all: an empty offer made
@@ -102,6 +103,7 @@ export function CampaignDialog({ open, onClose, onCreated, editing = null }: Cam
     setWindowStart(editing.messageSettings?.sendWindow?.start ?? 9)
     setWindowEnd(editing.messageSettings?.sendWindow?.end ?? 18)
     setUseWarmup(editing.messageSettings?.useWarmup !== false)
+    setCommentFirst(editing.messageSettings?.commentFirst !== false)
   }, [open, editing])
 
   const canSave = name.trim().length > 0 && niches.length > 0 &&
@@ -133,6 +135,7 @@ export function CampaignDialog({ open, onClose, onCreated, editing = null }: Cam
           sendWindow: { start: windowStart, end: windowEnd },
           timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC",
           useWarmup,
+          commentFirst,
         },
       }
 
@@ -358,6 +361,16 @@ export function CampaignDialog({ open, onClose, onCreated, editing = null }: Cam
                   </p>
                 </div>
                 <Switch id="warmup" checked={useWarmup} onCheckedChange={setUseWarmup} />
+              </div>
+
+              <div className="flex items-start justify-between gap-3">
+                <div className="space-y-0.5">
+                  <Label htmlFor="comment-first" className="text-sm">Comment first</Label>
+                  <p className="text-xs text-muted-foreground">
+                    You leave a comment the day before, so you are not a stranger. Nobody gets a message before that.
+                  </p>
+                </div>
+                <Switch id="comment-first" checked={commentFirst} onCheckedChange={setCommentFirst} />
               </div>
 
               <Separator />

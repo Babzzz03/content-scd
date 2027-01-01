@@ -19,7 +19,7 @@ const { extractJson, asList } = require('../utils/helpers')
 const { pickAngles, describeAngles, attachStrategies } = require('./marketingAngles')
 const { FLYER_MOOD_RULE, cleanMood, CAROUSEL_DESIGN_RULES, flyerDesignRule, cleanDesign, designSlides, addedSlide, flyerDesign } = require('./slideDesigns')
 const { FLYER_LOOKS } = require('./brandLook.service')
-const { OWN_COMMENT_VOICE, OWN_TRUTH_RULE, findScript, REPLY_VOICE, KINDNESS_RULE, SKIP_RULE, TRUTH_RULE, pickLength, pickMove, findHabits, tidyReply, isSkip, isTooShort } = require('./replyVoice')
+const { ECHOES_POST, OWN_COMMENT_VOICE, OWN_TRUTH_RULE, findScript, REPLY_VOICE, KINDNESS_RULE, SKIP_RULE, TRUTH_RULE, pickLength, pickMove, findHabits, tidyReply, isSkip, isTooShort } = require('./replyVoice')
 const logger = require('../utils/logger')
 
 const client = new OpenAI({
@@ -999,11 +999,13 @@ const isFineToAnswer = async (post, brandVoice) => {
 
 /**
  * One reply to one real post. Returns '' when the business should stay silent, or
- * when the reply still reads like a bot after two rewrites. Nobody reads these
- * before they go out, so a missed comment is better than a bad one.
+ * when the reply still reads like a bot after two rewrites: a missed comment is
+ * better than a bad one. With `isReviewed` a person reads it before it goes out.
+ * Then it is tried once more, and using words of the post is fine: "happy new
+ * year" cannot be answered without.
  * `previous` are the replies already sent in this run, so none sounds the same.
  */
-const generateContextualReply = async ({ tweetText, tone = 'casual', brandVoice, comments = [], platform = 'x', engagementType, previous = [] }) => {
+const generateContextualReply = async ({ tweetText, tone = 'casual', brandVoice, comments = [], platform = 'x', engagementType, previous = [], isReviewed = false }) => {
   if (isTooShort(tweetText) || !(await isFineToAnswer(tweetText, brandVoice))) return ''
 
   const isInstagram = platform === 'instagram'
@@ -1027,14 +1029,15 @@ Tone: ${tone}
 This time: ${pickMove(engagementType)}, in ${pickLength()}. If the post calls for something else, trust the post.
 `.trim()
 
-  const text = tidyReply(await chat(systemPrompt, userPrompt, { temperature: 1.1, maxTokens: 200 }))
-  if (!text) return ''
-  const [reply] = await humanise([text], { post: tweetText, platform, brandVoice })
-  if (reply.problems.length) {
-    logger.info('Reply dropped, it was not good enough', { reply: reply.text, wrong: reply.problems })
-    return ''
+  for (let attempt = 0; attempt < (isReviewed ? 2 : 1); attempt++) {
+    const text = tidyReply(await chat(systemPrompt, userPrompt, { temperature: 1.1, maxTokens: 200 }))
+    if (!text) continue
+    const [reply] = await humanise([text], { post: tweetText, platform, brandVoice })
+    const wrong = isReviewed ? reply.problems.filter((p) => p !== ECHOES_POST) : reply.problems
+    if (!wrong.length) return reply.text
+    logger.info('Reply dropped, it was not good enough', { reply: reply.text, wrong })
   }
-  return reply.text
+  return ''
 }
 
 // ─── Answers under the business's own posts ─────────────────────────────────

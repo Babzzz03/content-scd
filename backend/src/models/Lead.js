@@ -149,6 +149,22 @@ const leadSchema = new mongoose.Schema(
       default: 'new',
       index: true,
     },
+    /**
+     * The comment under one of their posts, a day before the first message.
+     * Written by AI, posted by the customer. See leadFirstComment.service.js
+     */
+    firstComment: {
+      postUrl:     { type: String, default: '' },
+      postText:    { type: String, default: '', maxlength: 2000 },
+      text:        { type: String, default: '' },
+      writtenAt:   { type: Date, default: null },
+      commentedAt: { type: Date, default: null },
+      /** Our record in OutreachComment, empty when it was counted elsewhere */
+      countedAs:   { type: String, default: '' },
+      /** The customer chose to write without a comment */
+      skippedAt:   { type: Date, default: null },
+    },
+
     // ── Follow-up sequence ─────────────────────────────────────────────────
     /** Messages actually delivered to this lead. The first send sets it to 1. */
     touches:        { type: Number, default: 0 },

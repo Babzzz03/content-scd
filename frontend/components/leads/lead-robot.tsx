@@ -20,6 +20,8 @@ const WORKING: Record<RobotTask, string> = {
 interface LeadRobotProps {
   campaignId: string
   isPaused: boolean
+  /** Changes when a message was approved or a comment was left */
+  version: number
   /** New leads, sent messages or replies came in */
   onProgress: () => void
 }
@@ -29,7 +31,7 @@ interface LeadRobotProps {
  * extension. The server decides every step, so this only starts, stops and shows it.
  * Mount it with a key per campaign.
  */
-export function LeadRobot({ campaignId, isPaused, onProgress }: LeadRobotProps) {
+export function LeadRobot({ campaignId, isPaused, version, onProgress }: LeadRobotProps) {
   const [status, setStatus] = useState<RobotStatus | null>(null)
   const [hasExtension, setHasExtension] = useState<boolean | null>(null)
   const [busy, setBusy] = useState(false)
@@ -50,7 +52,7 @@ export function LeadRobot({ campaignId, isPaused, onProgress }: LeadRobotProps) 
 
   useEffect(() => {
     load().catch(() => { /* the notice at the top already says the server is away */ })
-  }, [load])
+  }, [load, version])
 
   const run = status?.run
   const isRunning = run?.isRunning ?? false
@@ -119,9 +121,9 @@ export function LeadRobot({ campaignId, isPaused, onProgress }: LeadRobotProps) 
             <Search data-icon="inline-start" />
             Find leads
           </Button>
-          <Button size="sm" variant="outline" onClick={() => start("send")} disabled={isOff || isPaused || !status.approved || !status.today.left}>
+          <Button size="sm" variant="outline" onClick={() => start("send")} disabled={isOff || isPaused || !status.ready || !status.today.left}>
             <Send data-icon="inline-start" />
-            Send messages{status.approved > 0 && ` (${status.approved} approved)`}
+            Send messages{status.ready > 0 && ` (${status.ready} ready)`}
           </Button>
           <Button size="sm" variant="outline" onClick={() => start("replies")} disabled={isOff}>
             <MessageCircle data-icon="inline-start" />
@@ -138,6 +140,12 @@ export function LeadRobot({ campaignId, isPaused, onProgress }: LeadRobotProps) 
             {status.account && `, from @${status.account.username}`}
           </span>
         </div>
+
+        {status.notYet > 0 && (
+          <p className="text-sm text-muted-foreground">
+            {status.notYet} approved {status.notYet === 1 ? "message waits" : "messages wait"} for a comment, or for the day after it. See Comment first below.
+          </p>
+        )}
 
         {run && (
           <div className="flex items-start gap-2 text-sm" aria-live="polite">

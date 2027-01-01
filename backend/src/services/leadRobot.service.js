@@ -37,6 +37,8 @@ const { discovery, dm } = OUTREACH
 
 /** One wait is never longer than this, so we notice a closed window soon */
 const MAX_WAIT_MS = 45_000
+/** After the last message. Closing the window at once could cut off a slow connection */
+const LAST_WAIT_MS = 15_000
 /** Without a sign of life for this long, the window was closed */
 const ALIVE_MS = 3 * 60_000
 /** A person does not look at new shops all day. After this many it is enough for now */
@@ -430,15 +432,20 @@ const whyNoSending = (campaign, siblings) => {
   return left ? null : `This account has sent its ${cap} messages for today. The number grows a little every day you use it.`
 }
 
-const beginLead = async (run, campaign, account) => {
+/** The next person, or what to say when there is nobody to write to now. */
+const whoIsNext = async (run, campaign, account) => {
   await leadGen.resetDailyCounterIfNeeded(campaign)
   const siblings = await health.findSiblings('instagram', account.username)
   const problem = whyNoSending(campaign, siblings)
   const lead = !problem && await nextLead(campaign)
-  if (!lead) {
-    const sent = `${run.sent} ${run.sent === 1 ? 'message' : 'messages'} sent.`
-    return end(run, problem ? `${sent} ${problem}` : `Done. ${sent}`)
-  }
+  if (lead) return { lead }
+  const sent = `${run.sent} ${run.sent === 1 ? 'message' : 'messages'} sent.`
+  return { ending: problem ? `${sent} ${problem}` : `Done. ${sent}` }
+}
+
+const beginLead = async (run, campaign, account) => {
+  const { lead, ending } = await whoIsNext(run, campaign, account)
+  if (!lead) return end(run, ending)
   run.lead = lead._id
   const reason = await leadGen.whyNotSend(lead)
   if (reason) {
@@ -462,7 +469,7 @@ const SEND_STEPS = {
   chat: async (run, campaign, account, lead, answer) => {
     if (answer.chat === 'refused') {
       await closeLead(lead, campaign, 'This account does not take messages from you')
-      return pauseBeforeNext(run, dm.skipGapMs)
+      return pauseBeforeNext(run, campaign, account, dm.skipGapMs)
     }
     // Without reading it we cannot know if they said stop, or were written to by hand
     if (answer.chat !== 'read' || !Number.isInteger(answer.count)) {
@@ -474,14 +481,14 @@ const SEND_STEPS = {
     const reason = await leadGen.whyNotSend(fresh)
     if (reason) {
       if (!['opted_out', 'replied', 'messaged'].includes(fresh.status)) await closeLead(fresh, campaign, reason)
-      return pauseBeforeNext(run, dm.skipGapMs)
+      return pauseBeforeNext(run, campaign, account, dm.skipGapMs)
     }
     // A follow-up has a conversation by nature. A first message must not
     if (!fresh.touches && answer.count) {
       await closeLead(fresh, campaign, 'You already have a conversation with this account')
       run.talked += 1
       if (run.talked >= MAX_TALKED) return end(run, `${run.sent} sent. ${MAX_TALKED} people in a row already had a conversation with you, which is unusual. Look in your Instagram messages before you go on.`, { isProblem: true })
-      return pauseBeforeNext(run, dm.skipGapMs)
+      return pauseBeforeNext(run, campaign, account, dm.skipGapMs)
     }
     run.talked = 0
     // Saved before it goes out. If we never hear back, it is not sent again
@@ -533,10 +540,11 @@ const SEND_STEPS = {
       return end(run, `We could not see if the message to @${lead.username} was sent. Look in your Instagram messages.`, { isProblem: true })
     }
     if (answer.result === 'sent') run.misses = 0
-    return pauseBeforeNext(run, answer.result === 'sent' ? between(dm.minGapMs, dm.maxGapMs) : dm.skipGapMs)
+    return pauseBeforeNext(run, campaign, account, answer.result === 'sent' ? between(dm.minGapMs, dm.maxGapMs) : dm.skipGapMs)
   },
 
   wait: async (run, campaign, account, lead) => {
+    if (run.plan.ending && Date.now() >= run.plan.until) return end(run, run.plan.ending)
     if (run.plan.until) return Date.now() < run.plan.until ? rest(run) : beginLead(run, campaign, account)
     const post = run.plan.posts?.shift()
     run.markModified('plan')
@@ -545,15 +553,16 @@ const SEND_STEPS = {
   },
 }
 
-const pauseBeforeNext = (run, ms) => {
-  run.plan = { until: Date.now() + ms }
+const pauseBeforeNext = async (run, campaign, account, ms) => {
+  const { ending } = await whoIsNext(run, campaign, account)
+  run.plan = ending ? { ending, until: Date.now() + Math.min(ms, LAST_WAIT_MS) } : { until: Date.now() + ms }
   return rest(run)
 }
 
 /** The gap between two messages, in pieces */
 const rest = (run) => {
   const left = run.plan.until - Date.now()
-  run.message = `${run.sent} sent. The next one goes in about ${Math.max(1, Math.round(left / 60_000))} min`
+  run.message = run.plan.ending ? `${run.sent} sent. Nobody is left for now, finishing` : `${run.sent} sent. The next one goes in about ${Math.max(1, Math.round(left / 60_000))} min`
   return { do: 'wait', ms: Math.max(1000, Math.min(left, MAX_WAIT_MS)), note: {} }
 }
 

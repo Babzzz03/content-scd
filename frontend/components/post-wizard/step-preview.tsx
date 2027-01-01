@@ -32,6 +32,7 @@ import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { Textarea } from "@/components/ui/textarea"
+import { postLength } from "@/lib/post-length"
 import { Label } from "@/components/ui/label"
 import { Separator } from "@/components/ui/separator"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
@@ -222,7 +223,7 @@ export function StepPreview({
   const toggleHashtag = (tag: string) => {
     const next = hasHashtag(hashtagText, tag)
       ? removeHashtag(hashtagText, tag)
-      : addHashtags(hashtagText, [tag], cfg.charLimit)
+      : addHashtags(hashtagText, [tag], state.platform)
     if (next === hashtagText) {
       toast.error("No room for that hashtag", { description: "Shorten your text first" })
       return
@@ -231,7 +232,7 @@ export function StepPreview({
     else onUpdateCaption(next)
   }
 
-  const captionLength = content.caption.length
+  const captionLength = postLength(state.platform, content.caption)
   const isOverLimit   = captionLength > cfg.charLimit
 
   return (
@@ -853,7 +854,8 @@ export function StepPreview({
 
           <div className="space-y-2">
             {content.threadPosts.map((post, idx) => {
-              const overLimit = post.length > 280
+              const length = postLength("x", post)
+              const overLimit = length > 280
               return (
                 <div key={idx} className="flex gap-3">
                   <div className="flex flex-col items-center shrink-0">
@@ -874,7 +876,7 @@ export function StepPreview({
                     />
                     <div className="flex items-center justify-between">
                       <span className={cn("text-[10px] font-medium", overLimit ? "text-destructive" : "text-muted-foreground")}>
-                        {post.length}/280{overLimit && " — over limit"}
+                        {length}/280{overLimit && " — over limit"}
                       </span>
                       {content.threadPosts!.length > 2 && (
                         <button

@@ -9,6 +9,7 @@ import { PLATFORM_ICONS, PLATFORM_LABELS } from "@/components/ui/platform-icons"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Switch } from "@/components/ui/switch"
 import { Textarea } from "@/components/ui/textarea"
+import { postLength } from "@/lib/post-length"
 import { PLATFORM_CONFIG } from "@/lib/types"
 import type { CrossPosts, Platform } from "@/lib/types"
 import { cn } from "@/lib/utils"
@@ -61,7 +62,8 @@ export function CrossPostPanel({
         const version = versions[platform]
         const isFinished = finished.includes(platform)
         const limit = PLATFORM_CONFIG[platform].charLimit
-        const isOver = (version?.text.length ?? 0) > limit
+        const length = postLength(platform, version?.text ?? "")
+        const isOver = length > limit
         const isStale = version?.status === "ready" && version.source !== source
         const id = `share-${platform}`
 
@@ -120,7 +122,7 @@ export function CrossPostPanel({
                 />
                 <div className="flex items-center justify-between gap-3">
                   <span className={cn("text-xs", isOver ? "text-destructive" : "text-muted-foreground")}>
-                    {version.text.length.toLocaleString()} / {limit.toLocaleString()} characters{isOver && ", too long"}
+                    {length.toLocaleString()} / {limit.toLocaleString()} characters{isOver && ", too long"}
                   </span>
                   <span className="flex shrink-0">
                     {version.text !== source && (

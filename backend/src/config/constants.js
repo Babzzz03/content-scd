@@ -101,6 +101,8 @@ const OUTREACH = {
     /** Random gap between two DMs. Never send back-to-back. */
     minGapMs: 90 * 1000,
     maxGapMs: 7 * 60 * 1000,
+    /** After somebody we did not write to, before looking at the next one */
+    skipGapMs: 20 * 1000,
 
     /** Give up on a lead after this many failed send attempts */
     maxSendAttempts: 2,

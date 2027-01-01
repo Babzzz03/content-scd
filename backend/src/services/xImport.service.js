@@ -66,7 +66,29 @@ const readText = (post) => {
   return decode(text).replace(/[ \t]+$/gm, '').trim()
 }
 
-/** The same, from the HTML of the embed service. The links there already show what they are. */
+const SHORT_LINK = /https:\/\/t\.co\/\w+/g
+const MAX_LINKS = 30
+
+/**
+ * X replaces every link with a short one of its own. We ask only X where it goes
+ * and never open that address. A link we cannot look up stays short, and works.
+ */
+const writeOutLinks = async (text) => {
+  const links = [...new Set(text.match(SHORT_LINK))].slice(0, MAX_LINKS)
+  const found = new Map(await Promise.all(links.map(async (link) => {
+    try {
+      const res = await axios.get(link, { maxRedirects: 0, timeout: 10_000, validateStatus: (status) => status === 301 || status === 302 })
+      const full = String(res.headers.location || '')
+      return [link, /^https?:\/\/\S+$/.test(full) ? full : link]
+    } catch (err) {
+      logger.warn('X import: link not looked up', { status: err.response?.status, code: err.code })
+      return [link, link]
+    }
+  })))
+  return text.replace(SHORT_LINK, (link) => found.get(link) ?? link)
+}
+
+/** The same, from the HTML of the embed service. Its links are still the short ones. */
 const readEmbed = (html) => {
   const media = /<a\b[^>]*>pic\.(?:twitter|x)\.com\/\w+<\/a>/g
   const text = html
@@ -211,7 +233,7 @@ const importPost = async (link) => {
     return {
       url: `https://x.com/${author.handle}/status/${id}`,
       author,
-      text,
+      text: await writeOutLinks(text),
       media: [],
       missingMedia: 0,
       hasHiddenMedia: hasMedia,
@@ -292,7 +314,7 @@ const importSeen = async (link, seen) => {
   }
   const result = await toResult(id, post)
   // What the page shows is what people read. Nothing in it is escaped any more
-  return { ...result, text: String(seen.text || '').slice(0, MAX_SEEN_TEXT).trim(), hasVideo: seen.hasVideo === true }
+  return { ...result, text: await writeOutLinks(String(seen.text || '').slice(0, MAX_SEEN_TEXT).trim()), hasVideo: seen.hasVideo === true }
 }
 
 module.exports = { importPost, importSeen, sendVideo, pickVideo, parsePostId, readText, ImportError }

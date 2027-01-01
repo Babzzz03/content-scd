@@ -4,7 +4,6 @@ import { useRef, useState } from "react"
 import { generateApi } from "@/lib/api/generate"
 import { ApiError } from "@/lib/api/client"
 import { addHashtags } from "@/lib/hashtags"
-import { PLATFORM_CONFIG } from "@/lib/types"
 import type { CrossPost, CrossPosts, Platform } from "@/lib/types"
 
 interface WriteOptions {
@@ -36,7 +35,7 @@ export function useCrossPosts() {
       const res = await generateApi.adapt({ text: source, from, targets, useBrandVoice })
       settle((p) => {
         const { content, hashtags } = res.data.versions[p]
-        return { status: "ready", text: addHashtags(content, hashtags, PLATFORM_CONFIG[p].charLimit), source, requestId }
+        return { status: "ready", text: addHashtags(content, hashtags, p), source, requestId }
       })
     } catch (err) {
       const error = err instanceof ApiError ? err.message : "Could not write this version. Please try again."

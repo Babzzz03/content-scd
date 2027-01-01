@@ -5,7 +5,7 @@ process.env.DEEPSEEK_API_KEY = process.env.DEEPSEEK_API_KEY || 'test'
 
 const { asList } = require('../../utils/helpers')
 const { ANGLES, pickAngles, attachStrategies } = require('../marketingAngles')
-const { buildVoiceContext, normalizeBrandProfile, safeFlyerTag, tweetLength } = require('../deepseek.service')
+const { buildVoiceContext, normalizeBrandProfile, safeFlyerTag, tweetLength, hideLinks } = require('../deepseek.service')
 const { parseWebsiteUrl, extractPage, findKeyPages, isPublicIp } = require('../brandWebsite.service')
 
 // ─── AI output shapes ─────────────────────────────────────────────────────────
@@ -16,6 +16,20 @@ test('asList accepts a list, a bare object and a wrapped list', () => {
   assert.deepEqual(asList({ posts: [{ a: 1 }, { a: 2 }] }), [{ a: 1 }, { a: 2 }])
 })
 
+test('asList keeps a single carousel whole, and does not take its slides for posts', () => {
+  const carousel = { caption: 'x', flyerTag: 'Tips', hashtags: ['a'], slides: [{ layout: 'cover' }, { layout: 'cta' }] }
+  assert.deepEqual(asList(carousel), [carousel])
+  assert.deepEqual(asList({ posts: [carousel], count: 1 }), [carousel])
+})
+
+test('the AI never sees a link, and every one comes back as it was', () => {
+  const text = 'Look: https://github.com/a/b-c (Parts).\nhttps://x.ng/p?a=1&b=2, again https://github.com/a/b-c'
+  const { hidden, showLinks } = hideLinks(text)
+  assert.equal(hidden, 'Look: [link1] (Parts).\n[link2], again [link1]')
+  assert.equal(showLinks(hidden), text)
+  assert.equal(showLinks('New [Link2] and [link9]'), 'New https://x.ng/p?a=1&b=2 and ')
+})
+
 test('asList rejects unusable output', () => {
   for (const bad of [null, undefined, 'text', {}]) assert.equal(asList(bad), null)
 })
@@ -23,6 +37,7 @@ test('asList rejects unusable output', () => {
 test('tweet length counts emoji as two, as X does', () => {
   assert.equal(tweetLength('hello'), 5)
   assert.equal(tweetLength('₦500 🎂'), 8)
+  assert.equal(tweetLength('See https://github.com/a/very-long-name-that-goes-on-and-on'), 27)
 })
 
 test('a picture label never calls a true claim a myth', () => {

@@ -2,8 +2,8 @@
 // given and reports back, until it hears "done". Loaded after schedulers/page.js
 // and the other two readers/instagram-*.js.
 //
-// It can only read the few pages below and never sends anything about people
-// PostFlow did not ask for. Private messages of others stay on this computer.
+// It can only read the few pages below. It opens a conversation only with somebody
+// PostFlow named, and of that one only their last message leaves this computer.
 
 const readData = async (path) => {
   try {
@@ -56,6 +56,61 @@ const COMPOSER = [
 const buttonOf = (el) => el?.closest('button, [role="button"]')
 const byLabel = (pattern, root = document) => all('button, [role="button"]', root).find((b) => pattern.test(b.innerText.trim()) && !isOff(b))
 
+/** The part with the messages: the largest box above the message field that can scroll */
+const findMessageArea = () => {
+  const box = first(COMPOSER)
+  const main = box?.closest("main")
+  if (!main) return null
+  const field = box.getBoundingClientRect()
+  return all("div", main)
+    .filter((el) => /auto|scroll/.test(getComputedStyle(el).overflowY) && !el.contains(box))
+    .map((el) => ({ el, rect: el.getBoundingClientRect() }))
+    // The list of other conversations scrolls too, but stands beside the field
+    .filter(({ rect }) => rect.height > 150 && rect.left <= field.left && rect.right >= field.right)
+    .sort((a, b) => b.rect.height * b.rect.width - a.rect.height * a.rect.width)[0]?.el ?? null
+}
+
+const hasName = (root, username, isInside = () => true) => {
+  const name = username.toLowerCase()
+  return all("a[href]", root).some((a) => a.getAttribute("href").toLowerCase() === `/${name}/` && isInside(a))
+    // The whole name. "sam" is not "sam.shop"
+    || all("span, div, h1, h2", root).some((el) => !el.children.length && el.textContent.toLowerCase().split(/[^\w.]+/).includes(name) && isInside(el))
+}
+
+/** Is the open conversation the one with this person? The list beside it also holds names */
+const isWith = (username) => {
+  const area = findMessageArea()
+  if (!area || !/^\/direct\/t\//.test(location.pathname)) return false
+  const { left } = area.getBoundingClientRect()
+  return hasName(area.closest("main"), username, (el) => el.getBoundingClientRect().left >= left)
+}
+
+/**
+ * Who said what, by where it stands: ours on the right, theirs on the left. Dates
+ * and the card with their profile are in the middle. Counting texts instead once
+ * took that card for a conversation, with everybody.
+ */
+const messagesIn = (area) => {
+  const { left, right, width } = area.getBoundingClientRect()
+  const isText = (el) => [...el.childNodes].some((n) => n.nodeType === Node.TEXT_NODE && n.textContent.trim())
+  const sideOf = (rect) => {
+    const lean = (rect.left - left - (right - rect.right)) / width
+    if (Math.abs(lean) > 0.12) return lean < 0 ? "theirs" : "ours"
+    // Nearly as wide as the conversation: a message, but it could be from either
+    return Math.abs(lean) > 0.02 && rect.width > width / 2 ? "unsure" : "middle"
+  }
+  return all("*", area)
+    .filter((el) => isText(el) || (/^(IMG|VIDEO|CANVAS)$/.test(el.tagName) && el.getBoundingClientRect().height >= 60))
+    .map((el) => ({ el, rect: el.getBoundingClientRect() }))
+    // Hints for screen readers are one pixel large
+    .filter(({ rect }) => rect.width > 4 && rect.height > 4)
+    .map(({ el, rect }) => ({ top: rect.top, side: sideOf(rect), text: (el.closest('[dir="auto"]') ?? el).innerText?.trim() ?? "" }))
+    .filter(({ side }) => side !== "middle")
+    .sort((a, b) => a.top - b.top)
+}
+
+const theirsIn = (area) => messagesIn(area).filter((m) => m.side === "theirs")
+
 /** Many profiles have no Message button, so this goes through "New message", which works for everyone. */
 const openConversation = async (username) => {
   dismissDialogs()
@@ -69,7 +124,10 @@ const openConversation = async (username) => {
   const findRow = () => all('[role="button"], [role="option"], label', dialog())
     .find((row) => row.innerText.split("\n").some((line) => line.trim().toLowerCase() === username.toLowerCase()))
   const row = await waitFor(findRow, { seconds: 25 }).catch(() => null)
-  if (!row) return false
+  if (!row) {
+    buttonOf(dialog()?.querySelector('svg[aria-label="Close" i]'))?.click()
+    return false
+  }
   row.click()
   const chat = await waitFor(() => byLabel(/^(chat|next)$/i, dialog()), { seconds: 10 }).catch(() => null)
   if (!chat) return false
@@ -78,29 +136,78 @@ const openConversation = async (username) => {
   await waitFor(() => /^\/direct\/t\//.test(location.pathname) && first(COMPOSER), { step: "the message box", seconds: 25 })
   dismissDialogs()
   // The wrong person would be worse than nobody
-  await waitFor(() => [...document.querySelectorAll("main a[href]")].some((a) => a.getAttribute("href").toLowerCase() === `/${username.toLowerCase()}/`) || document.querySelector("main").innerText.toLowerCase().includes(username.toLowerCase()), { step: "their name above the conversation", seconds: 10 })
+  await waitFor(() => isWith(username), { step: "their name above the conversation", seconds: 10 })
   return true
 }
 
-const sendMessage = async ({ username, text }) => {
+const CANNOT_WRITE = /you can'?t (message|send messages to) this account|not everyone can message this account|invite is accepted|accepts? your (invite|request)/i
+
+const EMPTY_FOR_MS = 8000
+const STEADY_FOR_MS = 2500
+const SPINNER = '[role="progressbar"], svg[aria-label*="Loading" i]'
+
+/**
+ * Reads the open conversation. "Still loading" looks the same as "empty", so it is
+ * only empty when their profile card is there and nothing else came for a while.
+ * Null means we could not tell, and then nothing may be sent.
+ */
+const readConversation = async (username) => {
+  let last = null
+  let since = Date.now()
+  return waitFor(() => {
+    const area = findMessageArea()
+    if (!area) return null
+    const messages = messagesIn(area)
+    const hasCard = hasName(area, username)
+    const now = JSON.stringify([messages, hasCard])
+    if (now !== last) [last, since] = [now, Date.now()]
+    const wait = messages.length ? STEADY_FOR_MS : EMPTY_FOR_MS
+    if (first(SPINNER, area) || Date.now() - since < wait || (!messages.length && !hasCard)) return null
+    if (messages.some((m) => m.side === "unsure")) return null
+    const theirs = messages.filter((m) => m.side === "theirs")
+    return { count: messages.length, theirs: theirs.length ? theirs.at(-1).text || "Sent a picture or voice message" : null }
+  }, { seconds: 25 }).catch(() => null)
+}
+
+/** Opens the conversation with one person and says what is in it. Writes nothing. */
+const openChat = async ({ username }) => {
   if (document.hidden) chrome.runtime.sendMessage({ type: "ROBOT_SHOW" })
+  try {
+    if (!(await openConversation(username))) return { chat: "refused" }
+  } catch (err) {
+    if (CANNOT_WRITE.test(document.querySelector("main")?.innerText ?? "")) return { chat: "refused" }
+    return { chat: "failed", detail: err.detail || err.reason || err.message }
+  }
+  const said = await readConversation(username)
+  return said ? { chat: "read", url: location.href, ...said } : { chat: "failed", detail: "the messages" }
+}
+
+const sendMessage = async ({ username, text }) => {
   let hasPressed = false
   try {
-    if (!(await openConversation(username))) return { result: "refused" }
+    // Still the conversation that was just read, with nothing new in it
+    if (!isWith(username)) return { result: "failed", detail: "their name above the conversation" }
+    const before = theirsIn(findMessageArea()).length
+    const PROBLEM = /not delivered|couldn'?t send|failed to send/gi
+    const problems = () => findMessageArea().innerText.match(PROBLEM)?.length ?? 0
+    const problemsBefore = problems() + (text.match(PROBLEM)?.length ?? 0)
     const findBox = () => first(COMPOSER)
     // Typed at once, this editor keeps only the last of several lines
     await writeText(findBox, text, ["paste", "type"])
     // People read their words once more
     await new Promise((resolve) => setTimeout(resolve, 1500 + Math.random() * 2500))
     if (findWarning()) return { result: "failed", detail: "a warning" }
+    if (!isWith(username) || theirsIn(findMessageArea()).length !== before) return { result: "failed", detail: "the conversation changed" }
 
     const send = byLabel(/^send$/i, document.querySelector("main"))
     hasPressed = true
     if (send) send.click()
     else findBox().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", code: "Enter", keyCode: 13, which: 13, bubbles: true, cancelable: true }))
-    // The box empties once Instagram has taken it
-    await waitFor(() => findBox() && !wordsOf(findBox().innerText), { seconds: 20 })
-    return { result: "sent", url: location.href }
+    // The box empties at once. Our words in the conversation are the better proof
+    const isThere = () => messagesIn(findMessageArea()).some((m) => m.side !== "theirs" && wordsOf(m.text) && wordsOf(text).startsWith(wordsOf(m.text).slice(0, 40)))
+    await waitFor(() => findBox() && !wordsOf(findBox().innerText) && isThere(), { seconds: 20 })
+    const hasFailed = await waitFor(() => problems() > problemsBefore, { seconds: 3 }).catch(() => false)
+    return hasFailed ? { result: "unclear" } : { result: "sent", url: location.href }
   } catch (err) {
     return hasPressed ? { result: "unclear" } : { result: "failed", detail: err.detail || err.reason || err.message }
   }
@@ -142,25 +249,7 @@ const DO = {
 
   get: ({ path }) => readPublic(path),
 
-  inbox: async ({ watch }) => {
-    const { json, ...rest } = await readData("/api/v1/direct_v2/inbox/?visual_message_return_type=unseen&thread_message_limit=5&persistentBadging=true&limit=50")
-    const list = json?.inbox?.threads
-    if (!Array.isArray(list)) return { ...rest, threads: null }
-    const wanted = new Set(watch.map((name) => name.toLowerCase()))
-    const threads = list
-      .filter((t) => t.users?.length === 1 && wanted.has(String(t.users[0].username).toLowerCase()))
-      .map((t) => {
-        const [them] = t.users
-        const theirId = String(them.pk ?? them.pk_id ?? them.id)
-        const said = (t.items ?? []).find((i) => String(i.user_id) === theirId && i.item_type !== "action_log")
-        return {
-          username: them.username, threadId: t.thread_id,
-          text: said ? said.text || "Sent a picture or voice message" : "",
-          at: said?.timestamp ? Number(said.timestamp) / 1000 : null,
-        }
-      })
-    return { ...rest, threads }
-  },
+  chat: openChat,
 
   like: async () => {
     // The hearts beside comments are smaller. Those are not the post's own

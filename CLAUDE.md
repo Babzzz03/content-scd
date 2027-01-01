@@ -113,6 +113,10 @@ we used answered 404. Leads and posts to comment on now come from Instagram's pu
 pages, read without cookies, so without any account. Our copy of Instagram kept giving
 the old answers and every test passed: check the real site before trusting a stand-in.
 
+**An open conversation is read by where things stand, never by counting texts.** Ours
+are on the right, theirs on the left, the profile card in the middle. When the robot
+cannot tell, it sends nothing. See `docs/INSTAGRAM_LEADGEN.md` 4.4.
+
 **Comments are never posted by a program.** PostFlow finds the posts and writes, the
 customer presses the button, on every platform. The old automatic comments ran from our
 server with the customer's cookie, and on LinkedIn they came out as a post on the

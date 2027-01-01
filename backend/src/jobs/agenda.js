@@ -91,12 +91,16 @@ const initAgenda = async () => {
     await publishDirect(job.attrs.data.postId)
   })
 
-  agenda.define('check-direct-posts', { concurrency: 1 }, async () => {
+  // A server that is stopped in the middle keeps its job locked. Agenda's own ten
+  // minutes would leave posts on "publishing", and scheduled ones late, for that long
+  const MINUTE_JOB = { concurrency: 1, lockLifetime: 3 * 60_000 }
+
+  agenda.define('check-direct-posts', MINUTE_JOB, async () => {
     const { checkDirectPosts } = require('../services/social.service')
     await checkDirectPosts()
   })
 
-  agenda.define('queue-posts', { concurrency: 1 }, async () => {
+  agenda.define('queue-posts', MINUTE_JOB, async () => {
     const { queuePosts } = require('../services/social.service')
     await queuePosts()
   })
@@ -104,7 +108,7 @@ const initAgenda = async () => {
   // ── Check and queue due scheduled posts ──────────────────────────────────
   // Runs everywhere. A post that needs a browser waits in the queue for an
   // instance that has one, the others go out from here.
-  agenda.define('check-scheduled-posts', { concurrency: 1 }, async () => {
+  agenda.define('check-scheduled-posts', MINUTE_JOB, async () => {
     const { publishJobFor } = require('../services/social.service')
     const Post = require('../models/Post')
     const { settleHandovers } = require('../services/handover.service')

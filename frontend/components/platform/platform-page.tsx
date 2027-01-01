@@ -217,9 +217,11 @@ function PostQueueCard({
 
   const scheduled = filtered.filter((p) => p.status === "scheduled")
   const drafts = filtered.filter((p) => p.status === "draft")
-  const published = filtered.filter((p) => p.status === "published")
+  // On its way out right now. Left out, it would look lost until it is there
+  const publishing = filtered.filter((p) => p.status === "publishing")
+  const published = filtered.filter((p) => p.status === "published").reverse()
 
-  const queue = [...scheduled, ...drafts, ...published].slice(0, 8)
+  const queue = [...publishing, ...scheduled, ...drafts, ...published].slice(0, 8)
 
   return (
     <Card>
@@ -274,8 +276,8 @@ function PostQueueCard({
                     >
                       <Clock className="size-2.5" />
                       {post.status === "published"
-                        ? "Published"
-                        : formatRelativeTime(post.scheduledAt)}
+                        ? `Posted ${post.scheduledAt.toLocaleDateString("en-US", { month: "short", day: "numeric" })}`
+                        : post.status === "publishing" ? "Publishing now" : formatRelativeTime(post.scheduledAt)}
                     </span>
                     <Badge variant="outline" className="text-[10px] h-4 px-1.5 py-0 capitalize">
                       {post.postType}

@@ -50,6 +50,10 @@ interface PostsContextValue {
   refresh: () => Promise<void>
 }
 
+/** When it went out, or is meant to. A post without a date gets the day it was made, never today */
+const dateOf = (p: ApiPost) =>
+  new Date((p.status === "published" && p.publishedAt) || p.scheduledAt || p.createdAt)
+
 function apiPostToScheduled(p: ApiPost): ScheduledPost {
   return {
     id: p._id,
@@ -60,7 +64,7 @@ function apiPostToScheduled(p: ApiPost): ScheduledPost {
     threadParts: p.threadParts,
     mediaUrls: p.mediaUrls,
     previewUrls: p.previewUrls,
-    scheduledAt: p.scheduledAt ? new Date(p.scheduledAt) : new Date(),
+    scheduledAt: dateOf(p),
     status: p.status as ScheduledPost["status"],
     handover: p.handover,
     createdAt: new Date(p.createdAt),

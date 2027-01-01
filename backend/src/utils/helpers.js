@@ -67,14 +67,18 @@ const extractJson = (text) => {
  * Coerce an LLM result that should be a list of objects into one.
  * Asked for a single item, the model often returns the bare object, and
  * sometimes wraps the list as { posts: [...] }. Returns null if neither fits.
+ * A single carousel also holds a list, its slides. What tells them apart is that
+ * a wrapper has next to nothing else in it.
  */
 const asList = (parsed) => {
   if (Array.isArray(parsed)) return parsed
   if (!parsed || typeof parsed !== 'object') return null
-  const wrapped = Object.values(parsed).find(
+  const values = Object.values(parsed)
+  const isWrapper = values.filter((v) => !Array.isArray(v)).length < 2
+  const wrapped = isWrapper && values.find(
     (v) => Array.isArray(v) && v.length && v.every((x) => x && typeof x === 'object' && !Array.isArray(x))
   )
-  return wrapped || (Object.keys(parsed).length ? [parsed] : null)
+  return wrapped || (values.length ? [parsed] : null)
 }
 
 /** Format bytes to human-readable size string */

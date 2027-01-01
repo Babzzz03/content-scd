@@ -25,6 +25,21 @@ const readPageData = async () => {
   return html.replace(/\\+u0026/g, "&").replace(/\\+(["/])/g, "$1")
 }
 
+/** X cuts long links short on the screen. The address behind them is whole. */
+const textWithLinks = (el) => {
+  if (!el) return ""
+  let text = el.innerText
+  let from = 0
+  for (const link of el.querySelectorAll('a[href^="https://t.co/"]')) {
+    const shown = link.innerText
+    const at = shown ? text.indexOf(shown, from) : -1
+    if (at < 0) continue
+    text = text.slice(0, at) + link.href + text.slice(at + shown.length)
+    from = at + link.href.length
+  }
+  return text
+}
+
 globalThis.postflowRead = async (id) => {
   const problem = () => {
     if (/^\/(i\/(flow|jf)\/.*)?(login|signup|onboarding)/.test(location.pathname) || first('[role="dialog"][aria-label="Log in to X"], input[autocomplete="username"]')) return "signed_out"
@@ -58,7 +73,7 @@ globalThis.postflowRead = async (id) => {
     ok: true,
     post: {
       author: { handle, name: post.querySelector(`a[href="/${handle}"] [dir="auto"]`)?.innerText ?? handle },
-      text: post.querySelector('[dir="auto"][lang], [data-testid="tweetText"]')?.innerText ?? "",
+      text: textWithLinks(post.querySelector('[dir="auto"][lang], [data-testid="tweetText"]')),
       photos: photosNow(),
       gifs: players.map(sourceOf).filter(isGif),
       videos: videos.filter(Boolean),

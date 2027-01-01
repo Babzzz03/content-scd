@@ -1,5 +1,7 @@
 import { post } from './client'
 
+export type TextEdit = 'improve' | 'shorter' | 'own' | 'brand'
+
 export const generateApi = {
   /** Generate post variations for a specific platform */
   post: (params: {
@@ -23,6 +25,10 @@ export const generateApi = {
     targets: string[]
     useBrandVoice?: boolean
   }) => post<{ data: { versions: Record<string, { content: string; hashtags: string[] }> } }>('/generate/adapt', params),
+
+  /** Change a text that is already there, in one of the ready ways or as the user says */
+  edit: (params: { text: string; platform: string; edit?: TextEdit; instruction?: string }) =>
+    post<{ data: { text: string } }>('/generate/edit', params),
 
   /** Generate video / reel content ideas */
   contentIdeas: (params: {

@@ -60,6 +60,25 @@ const adaptPost = async (req, res) => {
   ok(res, { versions: await deepseek.adaptPost({ text, from, targets, brandVoice }) })
 }
 
+// ─── Change a text that is already there ─────────────────────────────────────
+
+const editPost = async (req, res) => {
+  const { platform, edit } = req.body
+  const text = String(req.body.text || '').trim()
+  const instruction = String(req.body.instruction || '').trim().slice(0, 500)
+  const isReady = Object.hasOwn(deepseek.EDITS, String(edit))
+
+  if (!isValidPlatform(platform)) return badRequest(res, 'Invalid platform')
+  if (!text) return badRequest(res, 'There is no text to change yet')
+  if (text.length > 8000) return badRequest(res, 'This text is too long for the AI. Shorten it a little first.')
+  if (!isReady && !instruction) return badRequest(res, 'Say what should change')
+
+  // The brand only comes in when it was asked for. This may be a post about something else
+  const brandVoice = edit === 'brand' || !isReady ? await getBrandVoice(req.user._id) : null
+  if (edit === 'brand' && !brandVoice) return badRequest(res, 'Set up your Brand Voice first')
+  ok(res, { text: await deepseek.editPost({ text, edit: isReady ? edit : null, instruction, platform, brandVoice }) })
+}
+
 // ─── Generate content ideas ───────────────────────────────────────────────────
 
 const generateIdeas = async (req, res) => {
@@ -186,4 +205,4 @@ const generateEngagements = async (req, res) => {
   ok(res, { engagements })
 }
 
-module.exports = { generatePost, adaptPost, generateIdeas, generatePostIdeas, generateSlide, generateBrandVoice, generateBrandVoiceFromWebsite, generateReply, generateEngagements }
+module.exports = { generatePost, adaptPost, editPost, generateIdeas, generatePostIdeas, generateSlide, generateBrandVoice, generateBrandVoiceFromWebsite, generateReply, generateEngagements }

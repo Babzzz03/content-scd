@@ -37,7 +37,7 @@ const closeRobot = async () => {
 const startRobot = async ({ code }) => {
   if (typeof code !== "string" || !code) return { ok: false, reason: "bad_request" }
   await closeRobot()
-  const { id, tabs } = await chrome.windows.create({ url: "about:blank", type: "normal", width: 1100, height: 860, focused: true })
+  const { id, tabs } = await chrome.windows.create({ url: "about:blank", type: "normal", width: 1280, height: 860, focused: true })
   // Saved before Instagram loads, or its first page could come too early
   await saveRobot({ code, step: 0, windowId: id, tabId: tabs[0].id })
   await chrome.tabs.update(tabs[0].id, { url: ROBOT_START_URL })

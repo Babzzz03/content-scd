@@ -11,6 +11,7 @@ router.use(authenticate, genLimiter, checkAiQuota)
 
 router.post('/post',          w(ctrl.generatePost))
 router.post('/adapt',         w(ctrl.adaptPost))
+router.post('/edit',          w(ctrl.editPost))
 router.post('/ideas',         w(ctrl.generateIdeas))
 router.post('/post-ideas',    w(ctrl.generatePostIdeas))
 router.post('/slide',         w(ctrl.generateSlide))

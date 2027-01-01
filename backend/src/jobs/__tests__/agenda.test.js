@@ -13,7 +13,7 @@ class FakeAgenda {
     this.cancelled = []
     FakeAgenda.last = this
   }
-  define(name) { this.defined.push(name) }
+  define(name, options) { this.defined.push(name); this.options = { ...this.options, [name]: options } }
   on(event, fn) { this.listeners[event] = fn }
   async every(_interval, name) { this.repeating.push(name) }
   async cancel({ name }) { this.cancelled.push(...name.$in) }
@@ -117,4 +117,9 @@ test('our server never comments by itself, not even what was still waiting', asy
   const agenda = await boot('true')
   assert.ok(!agenda.defined.includes('engage'))
   assert.ok(agenda.cancelled.includes('engage'))
+})
+
+test('a stopped server holds up posts for minutes at most', async () => {
+  const { options } = await boot('false')
+  for (const name of ['check-scheduled-posts', 'check-direct-posts', 'queue-posts']) assert.ok(options[name].lockLifetime <= 3 * 60_000, name)
 })

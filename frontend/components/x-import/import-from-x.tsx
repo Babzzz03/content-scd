@@ -10,11 +10,15 @@ import { MediaThumb } from "@/components/ui/media-thumb"
 import { Label } from "@/components/ui/label"
 import { PLATFORM_ICONS, PLATFORM_LABELS } from "@/components/ui/platform-icons"
 import { Switch } from "@/components/ui/switch"
+import { Textarea } from "@/components/ui/textarea"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
+import { AiEdit } from "@/components/x-import/ai-edit"
 import { PostWizard, type ImportedPost } from "@/components/post-wizard/post-wizard"
 import { importApi, type XPost } from "@/lib/api/import"
 import { postReaderState, readXPost, type ExtensionState, type SeenPost } from "@/lib/extension"
-import type { Platform } from "@/lib/types"
+import { postLength } from "@/lib/post-length"
+import { PLATFORM_CONFIG, type Platform } from "@/lib/types"
+import { cn } from "@/lib/utils"
 
 const PLATFORMS: Platform[] = ["x", "instagram", "linkedin"]
 
@@ -59,6 +63,9 @@ export function ImportFromX({ platform: initialPlatform, onClose }: ImportFromXP
   const [link, setLink] = useState("")
   const [platform, setPlatform] = useState(initialPlatform)
   const [post, setPost] = useState<XPost | null>(null)
+  /** What it will say. Starts as the words on X, and the user or the AI may change them */
+  const [text, setText] = useState("")
+  const [isEditing, setIsEditing] = useState(false)
   const [loaded, setLoaded] = useState<{ media: Media; missing: number }>({ media: [], missing: 0 })
   /** Files the user picked because X did not share them */
   const [added, setAdded] = useState<Media>([])
@@ -96,24 +103,30 @@ export function ImportFromX({ platform: initialPlatform, onClose }: ImportFromXP
     })
   }
 
-  const load = async (url: string, seen?: SeenPost) => {
+  /** `keepText` for a second try at the pictures, which must not undo what was written since */
+  const load = async (url: string, seen?: SeenPost, keepText = false) => {
     const { data } = await importApi.fromX(url, seen)
     setLoaded(await loadMedia(data.post))
     setPost(data.post)
+    if (!keepText) setText(data.post.text)
     return data.post
   }
 
-  const openOnX = async (url: string) => {
+  const openOnX = async (url: string, keepText = false) => {
     setIsOpeningX(true)
     try {
-      await load(url, await readXPost(url))
+      await load(url, await readXPost(url), keepText)
     } finally {
       setIsOpeningX(false)
     }
   }
 
+  const fullText = [text.trim(), withCredit && post && `via @${post.author.handle} on X`].filter(Boolean).join("\n\n")
+  const length = postLength(platform, fullText)
+  const limit = PLATFORM_CONFIG[platform].charLimit
+
   const handleContinue = (current: XPost) => setImported({
-    text: [current.text, withCredit && `via @${current.author.handle} on X`].filter(Boolean).join("\n\n"),
+    text: fullText,
     media: [...loaded.media, ...added],
     from: `@${current.author.handle} on X`,
   })
@@ -143,7 +156,7 @@ export function ImportFromX({ platform: initialPlatform, onClose }: ImportFromXP
             disabled={isBusy}
             onChange={(e) => setLink(e.target.value)}
           />
-          <Button type="submit" variant={post ? "outline" : "default"} disabled={isBusy || !link.trim()}>
+          <Button type="submit" variant={post ? "outline" : "default"} disabled={isBusy || isEditing || !link.trim()}>
             {isBusy ? <Loader2 data-icon="inline-start" className="animate-spin" /> : <Link2 data-icon="inline-start" />}
             Get post
           </Button>
@@ -161,7 +174,19 @@ export function ImportFromX({ platform: initialPlatform, onClose }: ImportFromXP
               <p className="text-sm font-medium">
                 {post.author.name} <span className="font-normal text-muted-foreground">@{post.author.handle}</span>
               </p>
-              {post.text && <p className="max-h-48 overflow-y-auto whitespace-pre-wrap wrap-anywhere text-sm">{post.text}</p>}
+              <Textarea
+                aria-label="Text of the post"
+                placeholder="Write something to go with it"
+                className="max-h-48 wrap-anywhere"
+                value={text}
+                disabled={isBusy || isEditing}
+                onChange={(e) => setText(e.target.value)}
+              />
+              <p className={cn("text-xs text-muted-foreground", length > limit && "text-destructive")}>
+                {length.toLocaleString()} of {limit.toLocaleString()} characters for {PLATFORM_LABELS[platform]}
+                {length > limit && (platform === "x" ? ", too long without X Premium" : ", too long")}
+              </p>
+              <AiEdit key={post.url} text={text} platform={platform} disabled={isBusy} onChange={setText} onBusyChange={setIsEditing} />
               {media.length > 0 && (
                 <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
                   {media.map(({ file, previewUrl }, i) => (
@@ -190,7 +215,7 @@ export function ImportFromX({ platform: initialPlatform, onClose }: ImportFromXP
               <div className="flex flex-col gap-3">
                 {canOpenX && (
                   <div className="flex flex-col gap-1">
-                    <Button disabled={isBusy} onClick={() => run(() => openOnX(post.url))}>
+                    <Button disabled={isBusy} onClick={() => run(() => openOnX(post.url, text !== post.text))}>
                       {isOpeningX && <Loader2 data-icon="inline-start" className="animate-spin" />}
                       {isOpeningX ? "Getting the pictures from X" : "Try again to get the pictures"}
                     </Button>
@@ -236,7 +261,7 @@ export function ImportFromX({ platform: initialPlatform, onClose }: ImportFromXP
               <p className="text-xs text-muted-foreground">You can add the other platforms in the next step, each with its own wording.</p>
             </div>
 
-            <Button disabled={isBusy} onClick={() => handleContinue(post)}>
+            <Button disabled={isBusy || isEditing} onClick={() => handleContinue(post)}>
               Edit and schedule
               <ArrowRight data-icon="inline-end" />
             </Button>

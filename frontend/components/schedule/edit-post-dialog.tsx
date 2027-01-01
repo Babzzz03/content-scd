@@ -15,6 +15,7 @@ import { Button } from "@/components/ui/button"
 import { Label } from "@/components/ui/label"
 import { PLATFORM_LABELS } from "@/components/ui/platform-icons"
 import { Textarea } from "@/components/ui/textarea"
+import { postLength } from "@/lib/post-length"
 import { usePostsContext } from "@/lib/posts-context"
 import { PLATFORM_CONFIG, type ScheduledPost } from "@/lib/types"
 import { cn } from "@/lib/utils"
@@ -90,7 +91,7 @@ export function EditPostDialog({ post, onClose, onSaved }: EditPostDialogProps) 
 
         {parts.map((text, i) => {
           // Tags are added after a single post when it goes out, so they count too
-          const length = text.trim().length + (!isThread && tags ? tags.length + 2 : 0)
+          const length = postLength(post.platform, !isThread && tags ? `${text.trim()}\n\n${tags}` : text.trim())
           return (
             <div key={i} className="flex flex-col gap-1.5">
               <Label htmlFor={`edit-part-${i}`}>{isThread ? `Part ${i + 1}` : "Text"}</Label>

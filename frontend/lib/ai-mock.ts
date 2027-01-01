@@ -6,7 +6,6 @@
 import { generateApi } from "@/lib/api/generate"
 import { addHashtags } from "@/lib/hashtags"
 import { withLooks } from "@/lib/slide-designs"
-import { PLATFORM_CONFIG } from "@/lib/types"
 import type {
   PostWizardState,
   FlyerMood,
@@ -118,7 +117,6 @@ export async function generatePostContent(
   const innerData = rawData?.data as AnyObj | undefined
   const postsArray = arr(innerData?.posts ?? rawData?.posts)
 
-  const charLimit = PLATFORM_CONFIG[state.platform].charLimit
 
   // Build a GeneratedPostContent from a single raw post object
   const buildContent = (raw: AnyObj, idx: number): Omit<GeneratedPostContent, "variations"> => {
@@ -138,7 +136,7 @@ export async function generatePostContent(
     if (state.platform === "x" && state.postType === "thread") {
       const threadPosts = [str(raw.content), ...strArr(raw.threadParts)]
       const last = threadPosts.length - 1
-      threadPosts[last] = addHashtags(threadPosts[last], strArr(raw.hashtags), charLimit)
+      threadPosts[last] = addHashtags(threadPosts[last], strArr(raw.hashtags), state.platform)
       return {
         caption: str(raw.content, state.aiInput.topic),
         // One per tweet, in order. A tweet the AI wrote no slide for uses its own opening words
@@ -161,7 +159,7 @@ export async function generatePostContent(
       const flyers: FlyerContent[] = (state.postType === "carousel" && slides.length ? slides : [cover])
         .map((slide, i) => ({ id: `f${idx}-${i + 1}`, ...slide }))
       return {
-        caption: addHashtags(caption, strArr(raw.hashtags), charLimit),
+        caption: addHashtags(caption, strArr(raw.hashtags), state.platform),
         flyers,
         imageSuggestion,
         hashtags: strArr(raw.hashtags),
@@ -170,7 +168,7 @@ export async function generatePostContent(
     if (state.platform === "linkedin") {
       const content = str(raw.content, state.aiInput.topic)
       return {
-        caption: addHashtags(content, strArr(raw.hashtags), charLimit),
+        caption: addHashtags(content, strArr(raw.hashtags), state.platform),
         flyers: [{ id: `f${idx}-1`, text: flyerHeadline, subtext: flyerSubtext || str(raw.callToAction), design }],
         imageSuggestion,
         hashtags: strArr(raw.hashtags),
@@ -178,7 +176,7 @@ export async function generatePostContent(
     }
     // X single (fallback)
     return {
-      caption: addHashtags(str(raw.content, state.aiInput.topic), strArr(raw.hashtags), charLimit),
+      caption: addHashtags(str(raw.content, state.aiInput.topic), strArr(raw.hashtags), state.platform),
       flyers: [{ id: `f${idx}-1`, text: flyerHeadline, subtext: flyerSubtext, design }],
       imageSuggestion,
       hashtags: strArr(raw.hashtags),

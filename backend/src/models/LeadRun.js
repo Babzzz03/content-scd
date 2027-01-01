@@ -32,6 +32,8 @@ const leadRunSchema = new mongoose.Schema(
     sent:     { type: Number, default: 0 },
     /** Answers in a row without any data. Instagram has changed, or is refusing us */
     misses:   { type: Number, default: 0 },
+    /** First messages in a row that were not sent, because there was a conversation already */
+    talked:   { type: Number, default: 0 },
     lastStepAt: { type: Date, default: () => new Date() },
   },
   // Without this, Mongoose drops empty lists out of plan

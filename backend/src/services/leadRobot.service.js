@@ -12,10 +12,10 @@
  * Steps it can be given:
  *   who                 which account is signed in
  *   get {path}          read the posts on a public page, without the account
- *   inbox {watch}       the last messages from these people, and nobody else
+ *   chat {username}     open the conversation with one person and read it
  *   open {url}          go to a page
  *   like                like the open post
- *   message {username, text}
+ *   message {username, text}   into the conversation that was just read
  *   wait {ms}           rest, so the pace stays human
  *   done {message}
  */
@@ -345,37 +345,78 @@ const nextFind = async (run, campaign, _account, answer) => {
   return end(run, `Done. ${summary}. For more, add another niche.`)
 }
 
+// ─── Conversations ────────────────────────────────────────────────────────────
+
+const INBOX_URL = 'https://www.instagram.com/direct/inbox/'
+const CHAT_UNREADABLE = 'Instagram may have changed its messages page, so we stopped.'
+/** One earlier conversation is normal. This many in a row means we misread the page */
+const MAX_TALKED = 3
+
 // ─── Replies ──────────────────────────────────────────────────────────────────
 
-/** Instagram closed the address of the inbox on 1 January 2027. Without it nothing is sent: see beginLead */
-const INBOX_CLOSED = 'Instagram has changed how messages are read, so PostFlow cannot send or read them for now. Nothing was sent. You can copy a message and send it yourself.'
+/** More than this at once is not how a person reads their messages */
+const MAX_CHATS_PER_CHECK = 15
+/** Somebody who has not answered for this long will not */
+const WATCH_MS = 30 * 24 * 60 * 60_000
 
-const askInbox = async (userId, also = []) => {
-  const known = await Lead.distinct('username', { user: userId, source: 'instagram', touches: { $gt: 0 } })
-  const older = await Lead.distinct('username', { user: userId, source: 'instagram', status: { $in: ['messaged', 'replied'] } })
-  return { do: 'inbox', watch: [...new Set([...known, ...older, ...also])] }
+/** What they wrote last, if it is new to us. An opt-out counts for every campaign. */
+const readChat = async (run, lead, { theirs, url }) => {
+  if (!theirs || typeof theirs !== 'string') return { replies: 0, optOuts: 0 }
+  const text = theirs.slice(0, 500)
+  const isKnown = lead.status === 'replied' && lead.replyPreview === text
+  if (isKnown) return { replies: 0, optOuts: 0 }
+  return leadGen.applyReplies(run.user, [{
+    username: lead.username, text, optOut: isOptOut(theirs), repliedAt: new Date(),
+    threadUrl: /^https:\/\/www\.instagram\.com\/direct\/t\/[\w-]+\/?$/.test(url) ? url : '',
+  }])
 }
 
-const readInbox = (run, threads) => leadGen.applyReplies(run.user, threads
-  .filter((t) => t.text)
-  .map((t) => ({
-    username: String(t.username).toLowerCase(),
-    text: String(t.text).slice(0, 500),
-    optOut: isOptOut(String(t.text)),
-    threadUrl: t.threadId ? `https://www.instagram.com/direct/t/${encodeURIComponent(t.threadId)}/` : '',
-    repliedAt: t.at ? new Date(t.at) : new Date(),
-  })))
+const repliesSummary = ({ replies, optOuts, unread }) => {
+  const found = replies || optOuts
+    ? `${replies} new ${replies === 1 ? 'reply' : 'replies'}${optOuts ? `, and ${optOuts} asked not to be contacted` : ''}.`
+    : 'No new replies.'
+  return unread ? `${found} ${unread} ${unread === 1 ? 'conversation' : 'conversations'} could not be read.` : found
+}
 
 const nextReplies = async (run, _campaign, _account, answer) => {
-  if (run.pending?.do !== 'inbox') {
-    run.message = 'Reading the answers of your leads'
-    return askInbox(run.user)
+  if (!run.plan.chats) {
+    // Those who have waited longest for a look come first
+    const leads = await Lead.find({
+      user: run.user, source: 'instagram', status: { $in: ['messaged', 'replied'] }, messagedAt: { $gt: new Date(Date.now() - WATCH_MS) },
+    }).sort({ chatReadAt: 1, messagedAt: 1 }).limit(MAX_CHATS_PER_CHECK).select('_id')
+    run.plan = { chats: leads.map((l) => String(l._id)), replies: 0, optOuts: 0, unread: 0 }
+    if (!leads.length) return end(run, 'Nobody to check yet. Send some messages first.')
+    run.message = 'Opening your messages'
+    return { do: 'open', url: INBOX_URL, note: {} }
   }
-  if (!Array.isArray(answer.threads)) return end(run, answer.status === 404 ? INBOX_CLOSED : 'We could not read your messages. Try again later.', { isProblem: true })
-  const { replies, optOuts } = await readInbox(run, answer.threads)
-  return end(run, replies || optOuts
-    ? `${replies} new ${replies === 1 ? 'reply' : 'replies'}${optOuts ? `, and ${optOuts} asked not to be contacted` : ''}.`
-    : 'No new replies.')
+  const { plan } = run
+  run.markModified('plan')
+  if (run.pending.do === 'chat') {
+    const lead = await Lead.findById(run.pending.note.lead)
+    if (lead) {
+      await Lead.updateOne({ _id: lead._id }, { chatReadAt: new Date() })
+      if (answer.chat === 'read') {
+        const { replies, optOuts } = await readChat(run, lead, answer)
+        plan.replies += replies
+        plan.optOuts += optOuts
+        run.misses = 0
+      } else {
+        plan.unread += 1
+        run.misses += 1
+        // Not them but the page. The others would go the same way
+        if (run.misses >= 2) {
+          logger.warn('Instagram conversations could not be read', { runId: run._id, detail: String(answer.detail).slice(0, 100) })
+          return end(run, `${repliesSummary(plan)} ${CHAT_UNREADABLE}`, { isProblem: true })
+        }
+      }
+    }
+    if (plan.chats.length) return { do: 'wait', ms: between(3000, 8000), note: {} }
+  }
+  const id = plan.chats.shift()
+  const lead = id && await Lead.findById(id)
+  if (!lead) return end(run, repliesSummary(plan))
+  run.message = `Looking for an answer from @${lead.username}`
+  return { do: 'chat', username: lead.username, note: { lead: id } }
 }
 
 // ─── Sending ──────────────────────────────────────────────────────────────────
@@ -389,7 +430,6 @@ const whyNoSending = (campaign, siblings) => {
   return left ? null : `This account has sent its ${cap} messages for today. The number grows a little every day you use it.`
 }
 
-/** Takes the lead and goes to the inbox first: they may have written since. */
 const beginLead = async (run, campaign, account) => {
   await leadGen.resetDailyCounterIfNeeded(campaign)
   const siblings = await health.findSiblings('instagram', account.username)
@@ -400,8 +440,13 @@ const beginLead = async (run, campaign, account) => {
     return end(run, problem ? `${sent} ${problem}` : `Done. ${sent}`)
   }
   run.lead = lead._id
-  run.message = `Next is @${lead.username}. Checking your messages first`
-  return askInbox(run.user, [lead.username])
+  const reason = await leadGen.whyNotSend(lead)
+  if (reason) {
+    await closeLead(lead, campaign, reason)
+    return beginLead(run, campaign, account)
+  }
+  run.message = `Looking at the page of @${lead.username}`
+  return { do: 'open', url: profileUrl(lead.username), note: { page: 'profile' } }
 }
 
 const closeLead = async (lead, campaign, reason) => {
@@ -413,23 +458,38 @@ const closeLead = async (lead, campaign, reason) => {
 }
 
 const SEND_STEPS = {
-  inbox: async (run, campaign, account, lead, answer) => {
-    // Without the inbox we cannot know if they were written to by hand
-    if (!Array.isArray(answer.threads)) return end(run, answer.status === 404 ? INBOX_CLOSED : 'We could not read your messages, so nothing was sent. Try again later.', { isProblem: true })
-    await readInbox(run, answer.threads)
+  /** Their conversation, read a moment before we write in it */
+  chat: async (run, campaign, account, lead, answer) => {
+    if (answer.chat === 'refused') {
+      await closeLead(lead, campaign, 'This account does not take messages from you')
+      return pauseBeforeNext(run, dm.skipGapMs)
+    }
+    // Without reading it we cannot know if they said stop, or were written to by hand
+    if (answer.chat !== 'read' || !Number.isInteger(answer.count)) {
+      logger.warn('Instagram conversation could not be read', { runId: run._id, detail: String(answer.detail).slice(0, 100) })
+      return end(run, `${run.sent} sent. We could not read your conversation with @${lead.username}, so nothing was sent to them. ${CHAT_UNREADABLE}`, { isProblem: true })
+    }
+    await readChat(run, lead, answer)
     const fresh = await Lead.findById(lead._id)
     const reason = await leadGen.whyNotSend(fresh)
     if (reason) {
       if (!['opted_out', 'replied', 'messaged'].includes(fresh.status)) await closeLead(fresh, campaign, reason)
-      return beginLead(run, campaign, account)
+      return pauseBeforeNext(run, dm.skipGapMs)
     }
     // A follow-up has a conversation by nature. A first message must not
-    if (!fresh.touches && answer.threads.some((t) => String(t.username).toLowerCase() === fresh.username)) {
+    if (!fresh.touches && answer.count) {
       await closeLead(fresh, campaign, 'You already have a conversation with this account')
-      return beginLead(run, campaign, account)
+      run.talked += 1
+      if (run.talked >= MAX_TALKED) return end(run, `${run.sent} sent. ${MAX_TALKED} people in a row already had a conversation with you, which is unusual. Look in your Instagram messages before you go on.`, { isProblem: true })
+      return pauseBeforeNext(run, dm.skipGapMs)
     }
-    run.message = `Looking at the page of @${fresh.username}`
-    return { do: 'open', url: profileUrl(fresh.username), note: { page: 'profile' } }
+    run.talked = 0
+    // Saved before it goes out. If we never hear back, it is not sent again
+    fresh.status = 'queued'
+    fresh.sendAttempts += 1
+    await fresh.save()
+    run.message = `Writing to @${fresh.username}`
+    return { do: 'message', username: fresh.username, text: (fresh.approvedMessage || fresh.draftMessage).trim(), note: {} }
   },
 
   open: async (run, campaign, account, lead, answer) => {
@@ -445,12 +505,8 @@ const SEND_STEPS = {
     }
     if (page === 'post') return { do: 'like', note: {} }
     if (page === 'messages') {
-      // Saved before it goes out. If we never hear back, it is not sent again
-      lead.status = 'queued'
-      lead.sendAttempts += 1
-      await lead.save()
-      run.message = `Writing to @${lead.username}`
-      return { do: 'message', username: lead.username, text: (lead.approvedMessage || lead.draftMessage).trim(), note: {} }
+      run.message = `Reading your conversation with @${lead.username} first`
+      return { do: 'chat', username: lead.username, note: {} }
     }
     return { do: 'wait', ms: between(4000, 9000), note: { then: 'go on' } }
   },
@@ -477,8 +533,7 @@ const SEND_STEPS = {
       return end(run, `We could not see if the message to @${lead.username} was sent. Look in your Instagram messages.`, { isProblem: true })
     }
     if (answer.result === 'sent') run.misses = 0
-    run.plan = { until: Date.now() + (answer.result === 'sent' ? between(dm.minGapMs, dm.maxGapMs) : 20_000) }
-    return rest(run)
+    return pauseBeforeNext(run, answer.result === 'sent' ? between(dm.minGapMs, dm.maxGapMs) : dm.skipGapMs)
   },
 
   wait: async (run, campaign, account, lead) => {
@@ -486,8 +541,13 @@ const SEND_STEPS = {
     const post = run.plan.posts?.shift()
     run.markModified('plan')
     if (post) return { do: 'open', url: `https://www.instagram.com${post}`, note: { page: 'post' } }
-    return { do: 'open', url: 'https://www.instagram.com/direct/inbox/', note: { page: 'messages' } }
+    return { do: 'open', url: INBOX_URL, note: { page: 'messages' } }
   },
+}
+
+const pauseBeforeNext = (run, ms) => {
+  run.plan = { until: Date.now() + ms }
+  return rest(run)
 }
 
 /** The gap between two messages, in pieces */

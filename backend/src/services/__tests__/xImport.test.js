@@ -220,3 +220,17 @@ test('a GIF or video is asked for again when the connection fails', async () => 
   assert.equal(calls, 2)
   assert.equal(String(res.read()), 'mp4')
 })
+
+test('short links are written out by asking X only, and stay when X does not say', async () => {
+  const asked = []
+  axios.get = async (url, opts) => {
+    asked.push([url, opts.maxRedirects])
+    if (url.endsWith('/good')) return { headers: { location: 'https://github.com/a/long-name' } }
+    if (url.endsWith('/odd')) return { headers: { location: 'javascript:alert(1)' } }
+    throw Object.assign(new Error('no'), { code: 'ETIMEDOUT' })
+  }
+  const text = '1. https://t.co/good (Parts)\n2. https://t.co/odd\n3. https://t.co/slow https://t.co/good'
+  const result = await importSeen(LINK, { author: { handle: 'ada' }, text })
+  assert.equal(result.text, '1. https://github.com/a/long-name (Parts)\n2. https://t.co/odd\n3. https://t.co/slow https://github.com/a/long-name')
+  assert.deepEqual(asked, [['https://t.co/good', 0], ['https://t.co/odd', 0], ['https://t.co/slow', 0]])
+})

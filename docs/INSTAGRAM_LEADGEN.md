@@ -70,7 +70,7 @@ Leads page ── start ──► server makes a LeadRun and a code
    │                                   ▲
    └─ code ─► extension window ── "what now?" ── POST /api/leads/robot/step
                     ▲                  │
-                    └──── one step ────┘   who, get, inbox, open, like, message, wait, done
+                    └──── one step ────┘   who, get, chat, open, like, message, wait, done
 ```
 
 - **The server decides, the extension obeys.** `services/leadRobot.service.js`
@@ -82,9 +82,10 @@ Leads page ── start ──► server makes a LeadRun and a code
 - **A message is marked `queued` before it is given out.** If the page closes,
   the network fails or the answer never comes, the lead becomes `failed` with a
   note to go and look. It is never sent again by itself.
-- **The inbox is read before every message**, so a reply or an opt-out that came
-  in a minute ago still counts. Only the last message of our own leads leaves the
-  customer's computer.
+- **The conversation is read before every message**, on the screen and a moment
+  before writing in it, so an opt-out that came in a minute ago still counts. Only
+  the last message of that one lead leaves the customer's computer.
+- **If it cannot be read, nothing is sent** and the run ends. See 4.4.
 - **No page fallback.** Three empty answers or one 429 end the run. See 3.2.
 - **The slow start belongs to the account** (`dmAllowance` in
   `accountHealth.service.js`): 5, 8, 12, 16, then 20 a day, counted over all
@@ -137,8 +138,8 @@ They depend only on a Playwright `page` and a couple of sleep/random helpers.
 >   `enrichedVia: 'post'` and those filters are skipped, never failed.
 > - **Dates:** the code of a post holds its time (`postedAt`).
 > - **Topics with a town** ("bakery lagos") are mostly empty. Google Maps is for that.
-> - **Reading and sending messages:** not replaced yet. The robot stops before
->   sending, because it cannot read the inbox first.
+> - **Reading and sending messages:** the robot opens the conversation with one
+>   person and reads the screen. See 4.4.
 >
 > `backend/test_leadgen.js` stages 1 to 6 still use the closed addresses.
 
@@ -270,6 +271,26 @@ The database is the primary guard (lead status + a unique index on username).
 The inbox check is secondary, so an inconclusive read should return `false`:
 risking one duplicate beats never sending anything.
 
+> This is about the old sender on the server, which has the database to go by and
+> an inbox address that has closed since. The robot in the extension fails CLOSED.
+
+### 4.4 Reading a conversation on the screen (the extension)
+
+`readConversation` in `browser-extension/leads/instagram.js`:
+
+- **By place, never by counting texts.** Ours stand on the right, theirs on the
+  left, dates and the profile card in the middle. Class names are not used.
+- **"Still loading" is not "empty".** Empty means: their profile card is there,
+  nothing is spinning, and no message came for 8 seconds.
+- **Unsure is not a guess.** A message nearly as wide as the conversation could be
+  from either side. Then the answer is null, and null means nothing is sent.
+- **Three people in a row with an earlier conversation ends the run.** That is what
+  misreading the page would look like.
+- **Sent means our words are in the conversation**, not only that the box is empty.
+
+Tested on our own copy of the page. On the real site, try it with an account you
+own before any stranger.
+
 ---
 
 ## 5. Anti-flagging — the part that matters most
@@ -296,7 +317,7 @@ Any one is survivable. Together they are unmistakable.
 | Consecutive failures | 3 | trips a 6h circuit breaker |
 
 DM caps live separately in `OUTREACH.dm`: warmup `[5, 8, 12, 16]`
-over the first days, hard ceiling 40/day, 90s-7min random gaps, send window.
+over the first days, hard ceiling 20/day, 90s-7min random gaps, send window.
 
 ### 5.2 Account health states
 

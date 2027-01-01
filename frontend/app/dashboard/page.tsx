@@ -183,9 +183,38 @@ const PLATFORM_COLOR: Record<Platform, string> = {
 
 // ─── Sub-components ───────────────────────────────────────────────────────────
 
+const shownTime = ({ status, scheduledAt }: ScheduledPost) => {
+  if (status === "publishing") return "Publishing now"
+  if (status === "published") return `Posted ${scheduledAt.toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}`
+  return formatRelative(scheduledAt)
+}
+
+function PostList({ posts }: { posts: ScheduledPost[] }) {
+  return (
+    <div className="space-y-2">
+      {posts.map((post) => (
+        <div key={post.id} className="flex items-start gap-3 rounded-xl border bg-card px-3 py-2.5 hover:bg-accent/40 transition-colors">
+          <div className="flex-1 min-w-0">
+            <p className="text-xs leading-relaxed line-clamp-1 text-foreground">{post.content}</p>
+            <div className="flex items-center gap-2 mt-1">
+              <span className={cn("text-[10px] font-semibold", PLATFORM_COLOR[post.platform])}>
+                {PLATFORM_LABEL[post.platform]}
+              </span>
+              <span className="text-[10px] text-muted-foreground flex items-center gap-1">
+                <Clock className="size-2.5" />
+                {shownTime(post)}
+              </span>
+            </div>
+          </div>
+        </div>
+      ))}
+    </div>
+  )
+}
+
 function UpcomingPosts({ posts, onCreatePost }: { posts: ScheduledPost[]; onCreatePost: () => void }) {
   const upcoming = posts
-    .filter((p) => p.status !== "failed")
+    .filter((p) => p.status === "scheduled" || p.status === "publishing")
     .sort((a, b) => a.scheduledAt.getTime() - b.scheduledAt.getTime())
     .slice(0, 4)
 
@@ -203,26 +232,7 @@ function UpcomingPosts({ posts, onCreatePost }: { posts: ScheduledPost[]; onCrea
     )
   }
 
-  return (
-    <div className="space-y-2">
-      {upcoming.map((post) => (
-        <div key={post.id} className="flex items-start gap-3 rounded-xl border bg-card px-3 py-2.5 hover:bg-accent/40 transition-colors">
-          <div className="flex-1 min-w-0">
-            <p className="text-xs leading-relaxed line-clamp-1 text-foreground">{post.content}</p>
-            <div className="flex items-center gap-2 mt-1">
-              <span className={cn("text-[10px] font-semibold", PLATFORM_COLOR[post.platform])}>
-                {PLATFORM_LABEL[post.platform]}
-              </span>
-              <span className="text-[10px] text-muted-foreground flex items-center gap-1">
-                <Clock className="size-2.5" />
-                {post.status === "published" ? "Published" : formatRelative(post.scheduledAt)}
-              </span>
-            </div>
-          </div>
-        </div>
-      ))}
-    </div>
-  )
+  return <PostList posts={upcoming} />
 }
 
 // ─── Main dashboard ───────────────────────────────────────────────────────────
@@ -257,6 +267,11 @@ function DashboardContent() {
       })
     })
   }, [scheduledPosts])
+
+  const recent = scheduledPosts
+    .filter((p) => p.status === "published")
+    .sort((a, b) => b.scheduledAt.getTime() - a.scheduledAt.getTime())
+    .slice(0, 4)
 
   const scheduled = stats.scheduled
   const drafts = stats.drafts
@@ -403,6 +418,13 @@ function DashboardContent() {
             </div>
             <UpcomingPosts posts={scheduledPosts} onCreatePost={() => setCreateOpen(true)} />
           </section>
+
+          {recent.length > 0 && (
+            <section>
+              <h2 className="mb-2.5 text-sm font-semibold">Recently Posted</h2>
+              <PostList posts={recent} />
+            </section>
+          )}
 
           {/* ── PostFlow intro (first-time hint) ─────────────────────────────── */}
           <div className="rounded-xl border bg-primary/5 border-primary/20 p-4 flex items-start gap-3">

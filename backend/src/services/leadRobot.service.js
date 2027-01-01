@@ -1,21 +1,16 @@
 /**
  * The lead robot, working in the customer's own Chrome through the extension.
  *
- * The extension is only the hands. It asks "what now?", does that one thing on
- * instagram.com, and reports what it saw. Every limit, filter and decision about
- * who may be messaged is made here, where it cannot be skipped.
+ * It finds leads and does nothing else. It reads the pages that Instagram shows to
+ * everybody, without the customer's account. Messages are sent by hand, see
+ * leadMessages.service.js
  *
- * No session cookie is involved: the customer is simply signed in, on their own
- * computer and connection. Finding leads does not even need that. It reads the
- * pages that Instagram shows to everybody.
+ * The extension is only the hands. It asks "what now?", does that one thing on
+ * instagram.com, and reports what it saw. Every limit, filter and decision is made
+ * here, where it cannot be skipped.
  *
  * Steps it can be given:
- *   who                 which account is signed in
  *   get {path}          read the posts on a public page, without the account
- *   chat {username}     open the conversation with one person and read it
- *   open {url}          go to a page
- *   like                like the open post
- *   message {username, text}   into the conversation that was just read
  *   wait {ms}           rest, so the pace stays human
  *   done {message}
  */
@@ -27,19 +22,13 @@ const LeadRun = require('../models/LeadRun')
 const PlatformAccount = require('../models/PlatformAccount')
 const User = require('../models/User')
 const health = require('./accountHealth.service')
-const firstComment = require('./leadFirstComment.service')
 const leadGen = require('./leadGen.service')
 const { passesHardFilters } = require('./leadScoring.service')
-const { isOptOut } = require('../../automation/platforms/instagram/workflows/checkDmReplies')
 const { OUTREACH } = require('../config/constants')
 const logger = require('../utils/logger')
 
-const { discovery, dm } = OUTREACH
+const { discovery } = OUTREACH
 
-/** One wait is never longer than this, so we notice a closed window soon */
-const MAX_WAIT_MS = 45_000
-/** After the last message. Closing the window at once could cut off a slow connection */
-const LAST_WAIT_MS = 15_000
 /** Without a sign of life for this long, the window was closed */
 const ALIVE_MS = 3 * 60_000
 /** A person does not look at new shops all day. After this many it is enough for now */
@@ -50,14 +39,6 @@ const MAX_EMPTY = 8
 /** Asking Instagram the same thing twice in a row finds nobody new */
 const SEARCH_AGAIN_MS = 60 * 60_000
 const PLAN_KEEPS_MS = 3 * 24 * 60 * 60_000
-
-/** Only what a person approved, unless they chose otherwise for this campaign */
-const approvedIn = (campaign) => ({
-  campaign: campaign._id,
-  optedOut: { $ne: true },
-  status: { $in: campaign.messageSettings?.autoSend ? ['approved', 'drafted'] : ['approved'] },
-})
-const sendable = (campaign) => ({ ...approvedIn(campaign), ...firstComment.readyFilter(campaign) })
 
 const fail = (message, statusCode = 400) => Object.assign(new Error(message), { statusCode })
 const hash = (code) => crypto.createHash('sha256').update(code).digest('hex')
@@ -75,60 +56,34 @@ const end = async (run, message, { isProblem = false } = {}) => {
   return { do: 'done', message, isProblem }
 }
 
-/**
- * Enter was pressed, or might have been, and we never saw how it ended. It must
- * not be sent again by itself: only the customer can look.
- */
-const markUnclear = async (leadId) => {
-  const { modifiedCount } = await Lead.updateOne({ _id: leadId, status: 'queued' }, {
-    status: 'failed',
-    sendError: 'We could not see if this message was sent. Look in your Instagram messages before you try again.',
-  })
-  if (modifiedCount) logger.warn('Lead message ended unclear', { leadId })
-}
-
 const closeOldRuns = async (accountIds) => {
-  for (const run of await LeadRun.find({ account: { $in: accountIds }, status: 'running' })) {
+  for (const run of await LeadRun.find({ account: { $in: accountIds }, kind: 'find', status: 'running' })) {
     if (isAlive(run)) throw fail('Your Instagram window is already working. Wait until it is done, or press Stop first.', 409)
-    if (run.pending?.do === 'message') await markUnclear(run.lead)
     await end(run, 'The Instagram window was closed.', { isProblem: true })
   }
 }
 
-const start = async (user, campaignId, kind) => {
-  if (!['find', 'send', 'replies'].includes(kind)) throw fail('Unknown task')
+const start = async (user, campaignId) => {
   const campaign = await LeadCampaign.findOne({ _id: campaignId, user: user._id, source: { $ne: 'google_maps' } })
   if (!campaign) throw fail('Campaign not found', 404)
-  if (campaign.status === 'paused' && kind !== 'replies') throw fail('This campaign is paused. Press Resume first.')
+  if (campaign.status === 'paused') throw fail('This campaign is paused. Press Resume first.')
 
   const account = await PlatformAccount.findOne({ _id: campaign.platformAccountId, user: user._id, isActive: true })
   if (!account) throw fail('The Instagram account of this campaign is no longer connected. Connect it in Settings.')
   const siblings = await health.findSiblings('instagram', account.username)
   await closeOldRuns(siblings.map((a) => a._id))
 
-  const gate = health.canRun(account, { kind: { find: 'discovery', send: 'dm', replies: 'check' }[kind], siblings, isOwnBrowser: true })
+  const gate = health.canRun(account, { kind: 'discovery', siblings, isOwnBrowser: true })
   if (!gate.ok) throw fail(gate.reason, 409)
 
-  if (kind === 'find') {
-    await user.resetUsageIfNeeded()
-    if (leadGen.leadsWanted(campaign, user) <= 0) throw fail('This campaign already has the number of leads you asked for.')
-    const last = await lastPlan(campaign)
-    if (last?.isUsedUp && Date.now() - last.at < SEARCH_AGAIN_MS) throw fail('This search was finished just now. Add a niche or a location, or try again in an hour.')
-  }
-  if (kind === 'send') {
-    await leadGen.resetDailyCounterIfNeeded(campaign)
-    const problem = whyNoSending(campaign, siblings)
-    if (problem) throw fail(problem)
-    if (!(await nextLead(campaign))) {
-      throw fail(await Lead.exists(approvedIn(campaign))
-        ? 'Your approved people need a comment first, or got one today. Their messages can go out from the next day on. See "Comment first".'
-        : 'There are no approved messages to send. Approve some first.')
-    }
-  }
+  await user.resetUsageIfNeeded()
+  if (leadGen.leadsWanted(campaign, user) <= 0) throw fail('This campaign already has the number of leads you asked for.')
+  const last = await lastPlan(campaign)
+  if (last?.isUsedUp && Date.now() - last.at < SEARCH_AGAIN_MS) throw fail('This search was finished just now. Add a niche or a location, or try again in an hour.')
 
   const code = crypto.randomBytes(32).toString('hex')
   const run = await LeadRun.create({
-    user: user._id, account: account._id, campaign: campaign._id, kind, codeHash: hash(code), message: 'Opening Instagram',
+    user: user._id, account: account._id, campaign: campaign._id, codeHash: hash(code), message: 'Opening Instagram',
   })
   // Left behind by the old robot on the server, which wrote its state here
   const isStale = ['draft', 'discovering', 'error'].includes(campaign.status)
@@ -139,36 +94,28 @@ const start = async (user, campaignId, kind) => {
 const stop = async (userId, runId, message = 'Stopped by you.') => {
   const run = await LeadRun.findOne({ _id: runId, user: userId, status: 'running' })
   if (!run) return
-  if (run.pending?.do === 'message') await markUnclear(run.lead)
   await end(run, message)
 }
 
-/** The latest run of a campaign and what the account may still do today. */
+/** The latest run of a campaign, and whether its account is in trouble. */
 const status = async (userId, campaignId) => {
   const campaign = await LeadCampaign.findOne({ _id: campaignId, user: userId })
   if (!campaign) throw fail('Campaign not found', 404)
   const account = await PlatformAccount.findOne({ _id: campaign.platformAccountId, user: userId })
   const siblings = account ? await health.findSiblings('instagram', account.username) : []
-  const allowance = health.dmAllowance(siblings, { useWarmup: campaign.messageSettings?.useWarmup })
-  const cap = Math.min(allowance.cap, leadGen.resolveDailyCap(campaign))
-  const [approved, ready] = await Promise.all([Lead.countDocuments(approvedIn(campaign)), Lead.countDocuments(sendable(campaign))])
   return {
     run: await latest(userId, campaignId),
     account: account && { username: account.username, needsConfirming: health.worstHealth(siblings).health === 'checkpointed' },
-    today: { cap, sent: allowance.sent, left: Math.max(0, cap - allowance.sent) },
-    ready,
-    /** Approved, but without a comment yet or commented on today */
-    notYet: approved - ready,
   }
 }
 
 const latest = async (userId, campaignId) => {
-  const run = await LeadRun.findOne({ user: userId, campaign: campaignId }).sort({ createdAt: -1 })
-    .select('kind status message isProblem checked found sent lastStepAt createdAt')
+  const run = await LeadRun.findOne({ user: userId, campaign: campaignId, kind: 'find' }).sort({ createdAt: -1 })
+    .select('status message isProblem checked found lastStepAt createdAt')
   if (!run) return null
   const hasStopped = run.status === 'running' && !isAlive(run)
   return {
-    id: run._id, kind: run.kind, checked: run.checked, found: run.found, sent: run.sent, createdAt: run.createdAt,
+    id: run._id, checked: run.checked, found: run.found, createdAt: run.createdAt,
     isRunning: isAlive(run),
     isProblem: run.isProblem || hasStopped,
     message: hasStopped ? 'The Instagram window was closed. Start again to go on.' : run.message,
@@ -190,11 +137,10 @@ const confirmedIdentity = async (userId, campaignId) => {
 
 // ─── Reading what came back ───────────────────────────────────────────────────
 
-/** Words that recordFailure knows. A warning ends the run, whatever we were doing. */
-const problemIn = ({ warning, status, note = '' }, username) => {
-  if (warning === 'checkpoint' || /challenge_required|checkpoint/i.test(note)) return 'Instagram checkpoint: confirm that it is you in the Instagram window. Nothing runs until you have.'
-  if (warning === 'blocked' || status === 429 || /wait a few minutes/i.test(note)) return 'Instagram rate limit: it asked us to slow down, so we stopped.'
-  if (warning === 'signed_out' || /login_required/i.test(note)) return `You are not signed in to Instagram in this browser. Sign in as @${username} in the Instagram window, then start again.`
+/** Words that recordFailure knows. A warning ends the run. */
+const problemIn = ({ warning, status }) => {
+  if (warning === 'checkpoint') return 'Instagram checkpoint: confirm that it is you in the Instagram window. Nothing runs until you have.'
+  if (warning === 'blocked' || status === 429) return 'Instagram rate limit: it asked us to slow down, so we stopped.'
   return null
 }
 
@@ -307,7 +253,7 @@ const checkCandidate = async (run, campaign, posts, candidate) => {
 
 const NOBODY_SEEN = 'Instagram has no public posts about these niches, so we stopped. Try more common words, for example "web design agency" or "bakery".'
 
-const nextFind = async (run, campaign, _account, answer) => {
+const nextFind = async (run, campaign, answer) => {
   if (!run.plan.topics) run.plan = await makePlan(campaign)
   const { plan } = run
   const { note } = run.pending || {}
@@ -359,282 +305,24 @@ const nextFind = async (run, campaign, _account, answer) => {
   return end(run, `Done. ${summary}. For more, add another niche.`)
 }
 
-// ─── Conversations ────────────────────────────────────────────────────────────
-
-const INBOX_URL = 'https://www.instagram.com/direct/inbox/'
-const CHAT_UNREADABLE = 'Instagram may have changed its messages page, so we stopped.'
-/** One earlier conversation is normal. This many in a row means we misread the page */
-const MAX_TALKED = 3
-
-// ─── Replies ──────────────────────────────────────────────────────────────────
-
-/** More than this at once is not how a person reads their messages */
-const MAX_CHATS_PER_CHECK = 15
-/** Somebody who has not answered for this long will not */
-const WATCH_MS = 30 * 24 * 60 * 60_000
-
-/** What they wrote last, if it is new to us. An opt-out counts for every campaign. */
-const readChat = async (run, lead, { theirs, url }) => {
-  if (!theirs || typeof theirs !== 'string') return { replies: 0, optOuts: 0 }
-  const text = theirs.slice(0, 500)
-  const isKnown = lead.status === 'replied' && lead.replyPreview === text
-  if (isKnown) return { replies: 0, optOuts: 0 }
-  return leadGen.applyReplies(run.user, [{
-    username: lead.username, text, optOut: isOptOut(theirs), repliedAt: new Date(),
-    threadUrl: /^https:\/\/www\.instagram\.com\/direct\/t\/[\w-]+\/?$/.test(url) ? url : '',
-  }])
-}
-
-const repliesSummary = ({ replies, optOuts, unread }) => {
-  const found = replies || optOuts
-    ? `${replies} new ${replies === 1 ? 'reply' : 'replies'}${optOuts ? `, and ${optOuts} asked not to be contacted` : ''}.`
-    : 'No new replies.'
-  return unread ? `${found} ${unread} ${unread === 1 ? 'conversation' : 'conversations'} could not be read.` : found
-}
-
-const nextReplies = async (run, _campaign, _account, answer) => {
-  if (!run.plan.chats) {
-    // Those who have waited longest for a look come first
-    const leads = await Lead.find({
-      user: run.user, source: 'instagram', status: { $in: ['messaged', 'replied'] }, messagedAt: { $gt: new Date(Date.now() - WATCH_MS) },
-    }).sort({ chatReadAt: 1, messagedAt: 1 }).limit(MAX_CHATS_PER_CHECK).select('_id')
-    run.plan = { chats: leads.map((l) => String(l._id)), replies: 0, optOuts: 0, unread: 0 }
-    if (!leads.length) return end(run, 'Nobody to check yet. Send some messages first.')
-    run.message = 'Opening your messages'
-    return { do: 'open', url: INBOX_URL, note: {} }
-  }
-  const { plan } = run
-  run.markModified('plan')
-  if (run.pending.do === 'chat') {
-    const lead = await Lead.findById(run.pending.note.lead)
-    if (lead) {
-      await Lead.updateOne({ _id: lead._id }, { chatReadAt: new Date() })
-      if (answer.chat === 'read') {
-        const { replies, optOuts } = await readChat(run, lead, answer)
-        plan.replies += replies
-        plan.optOuts += optOuts
-        run.misses = 0
-      } else {
-        plan.unread += 1
-        run.misses += 1
-        // Not them but the page. The others would go the same way
-        if (run.misses >= 2) {
-          logger.warn('Instagram conversations could not be read', { runId: run._id, detail: String(answer.detail).slice(0, 100) })
-          return end(run, `${repliesSummary(plan)} ${CHAT_UNREADABLE}`, { isProblem: true })
-        }
-      }
-    }
-    if (plan.chats.length) return { do: 'wait', ms: between(3000, 8000), note: {} }
-  }
-  const id = plan.chats.shift()
-  const lead = id && await Lead.findById(id)
-  if (!lead) return end(run, repliesSummary(plan))
-  run.message = `Looking for an answer from @${lead.username}`
-  return { do: 'chat', username: lead.username, note: { lead: id } }
-}
-
-// ─── Sending ──────────────────────────────────────────────────────────────────
-
-const nextLead = (campaign) => Lead.findOne(sendable(campaign)).sort({ score: -1 })
-
-const whyNoSending = (campaign, siblings) => {
-  const gate = leadGen.canSendNow(campaign)
-  if (!gate.allowed) return gate.reason
-  const { left, cap } = health.dmAllowance(siblings, { useWarmup: campaign.messageSettings?.useWarmup })
-  return left ? null : `This account has sent its ${cap} messages for today. The number grows a little every day you use it.`
-}
-
-/** The next person, or what to say when there is nobody to write to now. */
-const whoIsNext = async (run, campaign, account) => {
-  await leadGen.resetDailyCounterIfNeeded(campaign)
-  const siblings = await health.findSiblings('instagram', account.username)
-  const problem = whyNoSending(campaign, siblings)
-  const lead = !problem && await nextLead(campaign)
-  if (lead) return { lead }
-  const sent = `${run.sent} ${run.sent === 1 ? 'message' : 'messages'} sent.`
-  return { ending: problem ? `${sent} ${problem}` : `Done. ${sent}` }
-}
-
-const beginLead = async (run, campaign, account) => {
-  const { lead, ending } = await whoIsNext(run, campaign, account)
-  if (!lead) return end(run, ending)
-  run.lead = lead._id
-  const reason = await leadGen.whyNotSend(lead)
-  if (reason) {
-    await closeLead(lead, campaign, reason)
-    return beginLead(run, campaign, account)
-  }
-  run.message = `Looking at the page of @${lead.username}`
-  return { do: 'open', url: profileUrl(lead.username), note: { page: 'profile' } }
-}
-
-const closeLead = async (lead, campaign, reason) => {
-  lead.status = 'skipped'
-  lead.skipReason = reason
-  await lead.save()
-  campaign.stats.skipped += 1
-  await campaign.save()
-}
-
-const SEND_STEPS = {
-  /** Their conversation, read a moment before we write in it */
-  chat: async (run, campaign, account, lead, answer) => {
-    if (answer.chat === 'refused') {
-      await closeLead(lead, campaign, 'This account does not take messages from you')
-      return pauseBeforeNext(run, campaign, account, dm.skipGapMs)
-    }
-    // Without reading it we cannot know if they said stop, or were written to by hand
-    if (answer.chat !== 'read' || !Number.isInteger(answer.count)) {
-      logger.warn('Instagram conversation could not be read', { runId: run._id, detail: String(answer.detail).slice(0, 100) })
-      return end(run, `${run.sent} sent. We could not read your conversation with @${lead.username}, so nothing was sent to them. ${CHAT_UNREADABLE}`, { isProblem: true })
-    }
-    await readChat(run, lead, answer)
-    const fresh = await Lead.findById(lead._id)
-    const reason = await leadGen.whyNotSend(fresh)
-    if (reason) {
-      if (!['opted_out', 'replied', 'messaged'].includes(fresh.status)) await closeLead(fresh, campaign, reason)
-      return pauseBeforeNext(run, campaign, account, dm.skipGapMs)
-    }
-    // A follow-up has a conversation by nature. A first message must not
-    if (!fresh.touches && answer.count) {
-      await closeLead(fresh, campaign, 'You already have a conversation with this account')
-      run.talked += 1
-      if (run.talked >= MAX_TALKED) return end(run, `${run.sent} sent. ${MAX_TALKED} people in a row already had a conversation with you, which is unusual. Look in your Instagram messages before you go on.`, { isProblem: true })
-      return pauseBeforeNext(run, campaign, account, dm.skipGapMs)
-    }
-    run.talked = 0
-    // Saved before it goes out. If we never hear back, it is not sent again
-    fresh.status = 'queued'
-    fresh.sendAttempts += 1
-    await fresh.save()
-    run.message = `Writing to @${fresh.username}`
-    return { do: 'message', username: fresh.username, text: (fresh.approvedMessage || fresh.draftMessage).trim(), note: {} }
-  },
-
-  open: async (run, campaign, account, lead, answer) => {
-    const { page } = run.pending.note
-    const settings = campaign.messageSettings || {}
-    if (page === 'profile') {
-      if (answer.isMissing) {
-        await closeLead(lead, campaign, 'This account no longer exists')
-        return beginLead(run, campaign, account)
-      }
-      const count = settings.engageBeforeDm === false || lead.touches ? 0 : settings.engageLikes ?? 2
-      run.plan = { posts: (answer.posts || []).filter((p) => /^\/([\w.]+\/)?(p|reel)\/[\w-]+\/?$/.test(p)).slice(0, count) }
-    }
-    if (page === 'post') return { do: 'like', note: {} }
-    if (page === 'messages') {
-      run.message = `Reading your conversation with @${lead.username} first`
-      return { do: 'chat', username: lead.username, note: {} }
-    }
-    return { do: 'wait', ms: between(4000, 9000), note: { then: 'go on' } }
-  },
-
-  like: async () => ({ do: 'wait', ms: between(3000, 8000), note: { then: 'go on' } }),
-
-  message: async (run, campaign, account, lead, answer) => {
-    const text = (lead.approvedMessage || lead.draftMessage).trim()
-    if (answer.result === 'sent') {
-      await leadGen.recordSent(lead, campaign, account, { message: text, threadUrl: answer.url })
-      run.sent += 1
-    } else if (answer.result === 'refused') {
-      await closeLead(lead, campaign, 'This account does not take messages from you')
-    } else if (answer.result === 'failed') {
-      // Nothing was pressed, so trying again later is safe
-      const isLast = lead.sendAttempts >= dm.maxSendAttempts
-      lead.status = isLast ? 'failed' : 'approved'
-      lead.sendError = `Instagram's message window did not work as expected${answer.detail ? ` (${answer.detail})` : ''}.`
-      await lead.save()
-      run.misses += 1
-      if (run.misses >= 2) return end(run, `${run.sent} sent. ${lead.sendError} We stopped, and nothing was sent twice.`, { isProblem: true })
-    } else {
-      await markUnclear(lead._id)
-      return end(run, `We could not see if the message to @${lead.username} was sent. Look in your Instagram messages.`, { isProblem: true })
-    }
-    if (answer.result === 'sent') run.misses = 0
-    return pauseBeforeNext(run, campaign, account, answer.result === 'sent' ? between(dm.minGapMs, dm.maxGapMs) : dm.skipGapMs)
-  },
-
-  wait: async (run, campaign, account, lead) => {
-    if (run.plan.ending && Date.now() >= run.plan.until) return end(run, run.plan.ending)
-    if (run.plan.until) return Date.now() < run.plan.until ? rest(run) : beginLead(run, campaign, account)
-    const post = run.plan.posts?.shift()
-    run.markModified('plan')
-    if (post) return { do: 'open', url: `https://www.instagram.com${post}`, note: { page: 'post' } }
-    return { do: 'open', url: INBOX_URL, note: { page: 'messages' } }
-  },
-}
-
-const pauseBeforeNext = async (run, campaign, account, ms) => {
-  const { ending } = await whoIsNext(run, campaign, account)
-  run.plan = ending ? { ending, until: Date.now() + Math.min(ms, LAST_WAIT_MS) } : { until: Date.now() + ms }
-  return rest(run)
-}
-
-/** The gap between two messages, in pieces */
-const rest = (run) => {
-  const left = run.plan.until - Date.now()
-  run.message = run.plan.ending ? `${run.sent} sent. Nobody is left for now, finishing` : `${run.sent} sent. The next one goes in about ${Math.max(1, Math.round(left / 60_000))} min`
-  return { do: 'wait', ms: Math.max(1000, Math.min(left, MAX_WAIT_MS)), note: {} }
-}
-
-const nextSend = async (run, campaign, account, answer) => {
-  const step = SEND_STEPS[run.pending?.do]
-  const lead = run.lead && await Lead.findById(run.lead)
-  if (!step || !lead) return beginLead(run, campaign, account)
-  return step(run, campaign, account, lead, answer)
-}
-
 // ─── One step ─────────────────────────────────────────────────────────────────
-
-const NEXT = { find: nextFind, replies: nextReplies, send: nextSend }
 
 const decide = async (run, answer) => {
   const [campaign, account] = await Promise.all([LeadCampaign.findById(run.campaign), PlatformAccount.findById(run.account)])
   if (!campaign || !account?.isActive) return end(run, 'The campaign or its Instagram account is gone.', { isProblem: true })
-
-  if (answer.isClosed) {
-    if (run.pending?.do === 'message') await markUnclear(run.lead)
-    return end(run, 'The Instagram window was closed. Start again to go on.')
-  }
+  if (answer.isClosed) return end(run, 'The Instagram window was closed. Start again to go on.')
 
   // Seen before anything else. Going on after a warning is what costs an account
-  // Finding leads uses public pages only. Being signed out does not matter there,
-  // and a refusal there says nothing about the account
-  const isPublic = run.kind === 'find'
-  const problem = problemIn(isPublic && answer.warning === 'signed_out' ? { ...answer, warning: null } : answer, account.username)
+  const problem = problemIn(answer)
   if (problem) {
-    if (run.pending?.do === 'message') await markUnclear(run.lead)
-    // Being signed out in this browser says nothing about the account
-    if (!problem.startsWith('You are not') && !(isPublic && !answer.warning)) await health.recordFailure(account, new Error(problem))
+    // A public page that refuses us says nothing about the account. A warning on screen does
+    if (answer.warning) await health.recordFailure(account, new Error(problem))
     return end(run, problem, { isProblem: true })
   }
-  if (campaign.status === 'paused' && run.kind !== 'replies' && run.pending?.do !== 'message') return end(run, 'You paused this campaign.')
-
-  // ── The page was loaded again while a step was open ──
-  if (answer.isNewPage && run.pending && run.pending.do !== 'open') {
-    if (run.pending.do === 'message') {
-      await markUnclear(run.lead)
-      return end(run, 'The page closed while a message was being sent. Look in your Instagram messages.', { isProblem: true })
-    }
-    return run.pending
-  }
-
-  if (!run.pending && !isPublic) return { do: 'who' }
-  if (run.pending?.do === 'who') {
-    // The limits belong to one account. Working from another would go around them
-    if (!answer.username) {
-      logger.warn('Instagram gave no account name', { runId: run._id, status: answer.status, note: answer.note, seen: String(answer.seen).slice(0, 500) })
-      return end(run, 'Instagram did not say which account is signed in. Reload Instagram, then start again.', { isProblem: true })
-    }
-    if (answer.username.toLowerCase() !== account.username.toLowerCase()) {
-      return end(run, `This browser is signed in to Instagram as @${answer.username}, and this campaign uses @${account.username}. Switch accounts, then start again.`, { isProblem: true })
-    }
-    run.pending = null
-  }
-  const next = await NEXT[run.kind](run, campaign, account, answer)
-  if (next.do === 'done' && !next.isProblem && !isPublic) await health.recordSuccess(account)
-  return next
+  if (campaign.status === 'paused') return end(run, 'You paused this campaign.')
+  // The page was loaded again while a step was open
+  if (answer.isNewPage && run.pending) return run.pending
+  return nextFind(run, campaign, answer)
 }
 
 /**
@@ -644,13 +332,12 @@ const decide = async (run, answer) => {
 const step = async (code, { step: number, ...answer }) => {
   if (typeof code !== 'string' || !Number.isInteger(number)) throw fail('Bad request')
   const run = await LeadRun.findOneAndUpdate(
-    { codeHash: hash(code), status: 'running', step: number },
-    // Emptied while we think. A repeated question must never get the old step
-    // again: that could be a message which has just been sent
+    { codeHash: hash(code), kind: 'find', status: 'running', step: number },
+    // Emptied while we think, so a repeated question never gets the old step again
     { $inc: { step: 1 }, $set: { lastStepAt: new Date(), pending: null } }
   )
   if (!run) {
-    const known = await LeadRun.findOne({ codeHash: hash(code) })
+    const known = await LeadRun.findOne({ codeHash: hash(code), kind: 'find' })
     if (!known) throw fail('This run is over.', 404)
     if (known.status !== 'running') return { do: 'done', message: known.message, isProblem: known.isProblem, step: known.step }
     if (known.step !== number + 1) throw fail('This step was already answered.', 409)

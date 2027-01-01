@@ -1,7 +1,7 @@
 "use client"
 
 import { formatDistanceToNow } from "date-fns"
-import { Globe, Mail, Phone, MessageSquare } from "lucide-react"
+import { Globe, Mail, Phone } from "lucide-react"
 import { Badge } from "@/components/ui/badge"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar"
@@ -80,11 +80,6 @@ export function LeadRow({ lead, selected, onSelect, onOpen }: LeadRowProps) {
             )}
             {lead.contact?.email && <Mail className="size-3" />}
             {lead.contact?.phone && <Phone className="size-3" />}
-            {lead.replyPreview && (
-              <span className="flex items-center gap-1 text-emerald-600 dark:text-emerald-400">
-                <MessageSquare className="size-3" /> Replied
-              </span>
-            )}
           </div>
         </div>
 

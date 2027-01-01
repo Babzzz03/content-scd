@@ -6,7 +6,7 @@ const rateLimit = require('express-rate-limit')
 
 const w = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next)
 
-// Discovery and sending both drive a real browser — throttle them hard so a
+// Discovery drives a real browser — throttle them hard so a
 // runaway client cannot queue dozens of concurrent automation runs.
 const automationLimiter = rateLimit({
   windowMs: 60 * 1000,
@@ -30,7 +30,6 @@ router.delete('/campaigns/:id',     w(ctrl.deleteCampaign))
 router.post('/campaigns/:id/discover',     automationLimiter, w(ctrl.startDiscovery))
 router.post('/campaigns/:id/pause',        w(ctrl.pauseCampaign))
 router.post('/campaigns/:id/resume',       w(ctrl.resumeCampaign))
-router.post('/campaigns/:id/sync-replies', automationLimiter, w(ctrl.syncCampaignReplies))
 
 router.get('/campaigns/:id/robot',            w(ctrl.robotStatus))
 router.post('/campaigns/:id/robot',           automationLimiter, w(ctrl.robotStart))
@@ -45,6 +44,12 @@ router.post('/:id/comment/done',      w(ctrl.firstCommentDone))
 router.post('/:id/comment/skip',      w(ctrl.skipFirstComment))
 router.post('/:id/comment/undo',      w(ctrl.undoFirstComment))
 
+// ── Messages, sent by hand ───────────────────────────────────────────────────
+router.get('/campaigns/:id/messages', w(ctrl.messagesToday))
+router.post('/:id/message/copied',    w(ctrl.messageCopied))
+router.post('/:id/message/undo',      w(ctrl.undoMessage))
+router.post('/:id/message/answered',  w(ctrl.leadAnswered))
+
 // ── Leads ────────────────────────────────────────────────────────────────────
 // Static paths must precede /:id or "stats" and "export" match as ids
 router.get('/stats',    w(ctrl.getLeadStats))
@@ -57,7 +62,6 @@ router.patch('/:id',       w(ctrl.updateLead))
 router.post('/:id/approve', w(ctrl.approveLead))
 router.post('/:id/skip',    w(ctrl.skipLead))
 router.post('/:id/draft',   automationLimiter, w(ctrl.redraftLead))
-router.post('/:id/send',    automationLimiter, w(ctrl.sendLeadNow))
 
 // ── Google Maps call list ────────────────────────────────────────────────────
 router.post('/:id/script',  automationLimiter, w(ctrl.generateScript))

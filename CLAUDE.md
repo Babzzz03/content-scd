@@ -10,7 +10,7 @@ Google Maps.
 frontend/            Next.js 16 (App Router), React 19, Tailwind v4, shadcn/ui
 backend/             Express + MongoDB (Atlas), Agenda jobs, Playwright automation
 browser-extension/   Chrome MV3 helper: connects accounts, fills in X and LinkedIn schedulers,
-                     runs the Instagram lead robot, reads posts for helped comments
+                     finds Instagram leads, reads posts for helped comments
 docs/                INSTAGRAM_LEADGEN.md, the lead system architecture guide
 ```
 
@@ -58,10 +58,11 @@ opening several free Zernio accounts to avoid the limit breaks their terms.
 
 **Two lead sources**, both feeding the same `Lead` model:
 
-- *Instagram* (`/leads`): scraped profiles, AI-drafted DMs, human review queue,
-  drip sender. Carries real account risk. Runs in the customer's own Chrome:
-  `services/leadRobot.service.js` decides each step, the extension does it. The
-  Playwright version on the server is off unless `LEADS_ON_SERVER=true`.
+- *Instagram* (`/leads`): scraped profiles, AI-drafted DMs, human review queue, and
+  the customer sends them by hand. Finding runs in the customer's own Chrome, on public
+  pages without their account: `services/leadRobot.service.js` decides each step, the
+  extension does it. The Playwright search on the server is off unless
+  `LEADS_ON_SERVER=true`.
 - *Google Maps* (`/google-leads`): scraped listings, no login, no account risk.
   Produces a phone call sheet. Nothing is ever sent automatically.
 
@@ -112,18 +113,19 @@ opposite, and automation must halt entirely on a checkpoint. Health flags must
 also be clearable, or a recovered account stays stranded forever.
 
 **Not hearing back is not a failure.** Once a message or post may have gone out,
-it counts as sent until a person says otherwise. The lead robot and the handover
-of scheduled posts both save "it is going out" before they act, so a crash,
-a closed window or a lost answer can never send twice.
+it counts as sent until a person says otherwise. The handover of scheduled posts saves
+"it is going out" before it acts, and a copied message counts as sent, so a crash, a
+closed window or a lost answer can never send twice.
 
 **Instagram's data addresses are gone.** On 1 January 2027 every `/api/v1/...` address
 we used answered 404. Leads and posts to comment on now come from Instagram's public
 pages, read without cookies, so without any account. Our copy of Instagram kept giving
 the old answers and every test passed: check the real site before trusting a stand-in.
 
-**An open conversation is read by where things stand, never by counting texts.** Ours
-are on the right, theirs on the left, the profile card in the middle. When the robot
-cannot tell, it sends nothing. See `docs/INSTAGRAM_LEADGEN.md` 4.4.
+**Messages are never sent or read by a program.** PostFlow writes, the customer copies,
+pastes and presses Send (`services/leadMessages.service.js`). A robot did it until
+1 January 2027, when Instagram suspended the account it had just sent one message from.
+The customer also says who replied and who said no.
 
 **A first message waits for a comment.** The customer comments the day before, or the
 message lands in the spam folder of a stranger. Use `readyFilter` of
@@ -163,14 +165,13 @@ timestamps also hides the lines naming the failing step. Read the raw log.
 ## Testing
 
 `backend/test_leadgen.js` runs the real pipeline one layer at a time, so a
-failure names the broken layer. Stages 1 to 4 and `maps` send nothing.
+failure names the broken layer. No stage sends anything.
 
 ```bash
 node test_leadgen.js cookie          # is the stored session valid
 node test_leadgen.js api             # do Instagram JSON endpoints still work
 node test_leadgen.js discover        # full discovery, sends nothing
 node test_leadgen.js draft --all     # AI qualification and drafting
-node test_leadgen.js dm-dry --target=your_own_account
 node test_leadgen.js maps --niche=bakery --location="Ikeja Lagos"
 ```
 

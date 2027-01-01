@@ -1,5 +1,4 @@
-// Who is signed in to Instagram, read from its own page. Used by the background
-// worker on the page's text, and by the lead robot inside the page.
+// Who is signed in to Instagram, read from the text of its own page.
 
 /**
  * Every page carries a block about the viewer. Gives back what it says, null when

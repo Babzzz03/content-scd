@@ -74,7 +74,7 @@ const verifyCookie = async ({ platform, cookie, sessionFile }) => {
 }
 
 /**
- * Run a non-publishing task (lead discovery, DM send, reply check) through the
+ * Run a non-publishing task (lead discovery) through the
  * same authenticated-session pipeline as publishing.
  *
  * Identical to publish() except the payload carries a `task` field, which the
@@ -82,7 +82,7 @@ const verifyCookie = async ({ platform, cookie, sessionFile }) => {
  *
  * @param {object} payload
  * @param {string} payload.platform
- * @param {string} payload.task - 'discover-leads' | 'send-dm' | 'check-replies'
+ * @param {string} payload.task - 'discover-leads'
  * @param {object} payload.cookie
  * @param {string} payload.username - the SENDING account, not the target
  */

@@ -2,8 +2,6 @@ const BasePlatform = require('../../core/BasePlatform')
 const sel = require('./selectors')
 const { createPost } = require('./workflows/createPost')
 const { discoverLeads } = require('./workflows/discoverLeads')
-const { sendDm } = require('./workflows/sendDm')
-const { checkDmReplies } = require('./workflows/checkDmReplies')
 const { sleep, randInt } = require('../../utils/random')
 const logger = require('../../../src/utils/logger')
 
@@ -62,12 +60,9 @@ class InstagramAutomation extends BasePlatform {
   }
 
   async publish(payload) {
-    // Lead-generation tasks share the authenticated session but are not posts
-    switch (payload.task) {
-      case 'discover-leads': return discoverLeads(this.page, payload)
-      case 'send-dm':        return sendDm(this.page, this.human, payload)
-      case 'check-replies':  return checkDmReplies(this.page, payload)
-    }
+    // Finding leads shares the authenticated session but is not a post. There is no
+    // task for writing or reading messages, on purpose: customers do that by hand
+    if (payload.task === 'discover-leads') return discoverLeads(this.page, payload)
 
     return createPost(this.page, this.human, payload)
   }

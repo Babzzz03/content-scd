@@ -67,7 +67,7 @@ const show = (lead) => ({
   comment: lead.firstComment?.text || '',
   /** Empty words that were written on purpose: the AI would rather say nothing */
   isWritten: Boolean(lead.firstComment?.writtenAt),
-  isApproved: ['approved', 'queued'].includes(lead.status),
+  isApproved: lead.status === 'approved',
 })
 
 const today = async (userId, campaignId) => {
@@ -158,4 +158,4 @@ const undo = async (userId, leadId) => {
   await Lead.updateOne({ _id: lead._id }, { 'firstComment.commentedAt': null, 'firstComment.skippedAt': null, 'firstComment.countedAs': '' })
 }
 
-module.exports = { isOn, readyFilter, today, write, done, skip, undo }
+module.exports = { isOn, readyFilter, findLead, accountOf, today, write, done, skip, undo }

@@ -2,7 +2,7 @@
 //   CONNECT   reads one session cookie and sends it straight to PostFlow's
 //             server. The page only hears how it went
 //   READ_POSTS and READ_POST  the posts of one search, or one post, see reading.js
-//   LEADS_START and LEADS_STOP  the lead robot on Instagram, see leads.js
+//   LEADS_START and LEADS_STOP  finding leads on Instagram, see leads.js
 //   SCHEDULE  fills in the platform's own scheduler, see scheduling.js
 importScripts("config.js", "platforms.js", "scheduling.js", "leads.js", "reading.js", "readers/instagram-name.js")
 
@@ -84,7 +84,6 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     nextStep(message.answer, sender).then(sendResponse)
     return true
   }
-  if (message?.type === "ROBOT_SHOW" && sender.id === chrome.runtime.id) return void chrome.windows.update(sender.tab.windowId, { focused: true })
   if (!isPostFlow(sender)) return
   if (message?.type === "CONNECT") connect(message).then(sendResponse)
   else if (message?.type === "SCHEDULE") schedule(message, sender.tab).then(sendResponse)

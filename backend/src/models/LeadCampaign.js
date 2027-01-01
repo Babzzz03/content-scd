@@ -4,12 +4,10 @@ const mongoose = require('mongoose')
  * LeadCampaign
  *
  * A saved search + filter + offer definition. Discovery jobs read `search` and
- * `filters`; the AI drafter reads `offer` and `icp`; the sender reads
- * `messageSettings`.
+ * `filters`; the AI drafter reads `offer` and `icp`.
  *
- * A campaign never sends on its own unless messageSettings.autoSend is true.
- * The default is the review queue: drafts pile up as "drafted" and a human
- * approves them.
+ * A campaign never sends anything. Drafts pile up as "drafted", a human approves
+ * them, and sends them by hand within the limits in `messageSettings`.
  */
 const leadCampaignSchema = new mongoose.Schema(
   {
@@ -92,24 +90,9 @@ const leadCampaignSchema = new mongoose.Schema(
 
     // ── Sending behaviour ──────────────────────────────────────────────────
     messageSettings: {
-      /** false = review queue (default). true = drafts send themselves. */
-      autoSend:   { type: Boolean, default: false },
       dailyCap:   { type: Number,  default: 20 },
-      /** Local hours, 24h. DMs only go out inside this window. */
-      sendWindow: {
-        start: { type: Number, default: 9 },
-        end:   { type: Number, default: 18 },
-      },
-      timezone:   { type: String, default: 'Africa/Lagos' },
       /** Ramp sends up over the first days instead of hitting the cap on day 1 */
       useWarmup:  { type: Boolean, default: true },
-
-      /**
-       * Like a couple of the recipient's posts before the DM. Puts you in their
-       * notifications first, and makes the DM look less like a cold blast.
-       */
-      engageBeforeDm: { type: Boolean, default: true },
-      engageLikes:    { type: Number,  default: 2, min: 0, max: 3 },
 
       /** The customer comments on one of their posts first, and the message waits a day */
       commentFirst:   { type: Boolean, default: true },
@@ -148,12 +131,6 @@ const leadCampaignSchema = new mongoose.Schema(
       skipped:    { type: Number, default: 0 },
       failed:     { type: Number, default: 0 },
     },
-
-    /** Sends made today, reset nightly. Enforces dailyCap independent of leads. */
-    sentToday:      { type: Number, default: 0 },
-    sentTodayResetAt:{ type: Date,  default: () => new Date() },
-    /** First send date, anchors the warmup ramp */
-    firstSentAt:    { type: Date, default: null },
 
     /**
      * Live progress for the running discovery job.

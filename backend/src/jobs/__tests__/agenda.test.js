@@ -33,7 +33,6 @@ const { initAgenda } = require('../agenda')
 
 const NEEDS_BROWSER = [
   'publish-post', 'discover-leads',
-  'send-lead-dm', 'dispatch-dm-queue', 'check-lead-replies',
 ]
 
 const boot = async (flag) => {
@@ -76,18 +75,15 @@ test('repeating jobs survive a run, finished one-off jobs are removed', async ()
   assert.equal(finish(agenda, { name: 'publish-post', nextRunAt: null }), true)
 })
 
-test('the server only messages leads itself when that is switched on', async () => {
-  const LEAD_SWEEPS = ['dispatch-dm-queue', 'check-lead-replies']
-  delete process.env.LEADS_ON_SERVER
-  const normal = await boot('true')
-  for (const name of LEAD_SWEEPS) assert.ok(!normal.repeating.includes(name), name)
-  // They repeat from the database, so an older version left them running
-  for (const name of [...LEAD_SWEEPS, 'send-lead-dm']) assert.ok(normal.cancelled.includes(name), name)
-
+test('the server never messages leads or reads answers, not even where it once did', async () => {
+  const MESSAGE_JOBS = ['dispatch-dm-queue', 'check-lead-replies', 'send-lead-dm']
   process.env.LEADS_ON_SERVER = 'true'
   try {
-    const testing = await boot('true')
-    for (const name of LEAD_SWEEPS) assert.ok(testing.repeating.includes(name), name)
+    for (const flag of ['true', 'false']) {
+      const agenda = await boot(flag)
+      // They repeat from the database, so an older version left them running
+      for (const name of MESSAGE_JOBS) assert.ok(!agenda.defined.includes(name) && agenda.cancelled.includes(name), `${name} (${flag})`)
+    }
   } finally {
     delete process.env.LEADS_ON_SERVER
   }

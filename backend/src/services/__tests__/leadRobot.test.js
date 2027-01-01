@@ -32,10 +32,23 @@ test('nobody goes over the hard limit', () => {
   assert.equal(health.dmAllowance([row()], { now: NOW, useWarmup: false }).cap, OUTREACH.dm.dailyCapMax)
 })
 
+test('a message that was not sent after all gives its place back', async () => {
+  const account = row({ dmDays: 1, dmDay: '2027-01-09', dmsToday: 4 })
+  await health.recordDm(account, NOW)
+  await health.takeBackDm(account, NOW)
+  assert.deepEqual(health.dmAllowance([account], { now: NOW }), { cap: OUTREACH.dm.warmupSchedule[2], sent: 0, left: OUTREACH.dm.warmupSchedule[2] })
+  // Nothing was sent that day, so it is no practice either
+  assert.equal(health.dmAllowance([account], { now: NOW + DAY }).cap, OUTREACH.dm.warmupSchedule[2])
+  // Yesterday's message says nothing about today
+  await health.recordDm(account, NOW + DAY)
+  await health.takeBackDm(account, NOW)
+  assert.equal(account.dmsToday, 1)
+})
+
 // ─── In the customer's own browser ───
 
 test('an identity check stops that browser too, a missing cookie does not', () => {
-  const check = (extra) => health.canRun(row({ sessionWindowAt: new Date(), profileWindowAt: new Date(), sessionsThisHour: 0, profileFetchesThisHour: 0, ...extra }), { kind: 'dm', isOwnBrowser: true }).ok
+  const check = (extra) => health.canRun(row({ sessionWindowAt: new Date(), profileWindowAt: new Date(), sessionsThisHour: 0, profileFetchesThisHour: 0, ...extra }), { kind: 'discovery', isOwnBrowser: true }).ok
   assert.equal(check({ health: 'checkpointed' }), false)
   assert.equal(check({ health: 'rate_limited', cooldownUntil: new Date(Date.now() + DAY) }), false)
   assert.equal(check({ health: 'disabled' }), true)
@@ -83,6 +96,21 @@ test('what we do not know never counts against a lead, nor for it', () => {
   assert.equal(passesHardFilters({ ...lead, recentPosts: 'See www.good.com' }, strict).pass, false)
   // Known to be dormant is known
   assert.equal(passesHardFilters({ ...lead, lastPostAt: new Date('2020-01-01') }, { activeWithinDays: 60 }).pass, false)
+})
+
+// ─── Nobody is written to by a program ───
+
+test('the extension can only read public pages and wait', () => {
+  const { readFileSync } = require('node:fs')
+  const hands = readFileSync(require('node:path').join(__dirname, '../../../../browser-extension/leads/instagram.js'), 'utf8')
+  const steps = hands.slice(hands.indexOf('const DO = {'), hands.indexOf('const runRobot'))
+  assert.deepEqual([...steps.matchAll(/^ {2}(\w+):/gm)].map((m) => m[1]), ['get', 'wait'])
+  assert.ok(!/\.click\(|execCommand|dispatchEvent|writeText|setValue|credentials: "include"/.test(hands))
+})
+
+test('the server has no task for messages', () => {
+  const Instagram = require('../../../automation/platforms/instagram/InstagramAutomation')
+  assert.ok(!/send-dm|check-replies/.test(Instagram.toString()))
 })
 
 // ─── The comment before the message ───

@@ -13,9 +13,6 @@ import { Switch } from "@/components/ui/switch"
 import { Separator } from "@/components/ui/separator"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
-import {
-  Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
-} from "@/components/ui/select"
 import { TagInput } from "./tag-input"
 import { leadsApi } from "@/lib/api/leads"
 import { useAccounts } from "@/lib/accounts-context"
@@ -27,7 +24,7 @@ const NICHE_SUGGESTIONS = [
   "photographer", "car wash", "real estate", "catering",
 ]
 
-/** Sending caps above this are rejected by the backend, so the UI stops here too. */
+/** Daily limits above this are rejected by the backend, so the UI stops here too. */
 const DAILY_CAP_MAX = 20
 
 interface CampaignDialogProps {
@@ -68,10 +65,7 @@ export function CampaignDialog({ open, onClose, onCreated, editing = null }: Cam
   const [offerCta, setOfferCta] = useState("")
   const [icp, setIcp] = useState("")
 
-  const [autoSend, setAutoSend] = useState(false)
   const [dailyCap, setDailyCap] = useState(20)
-  const [windowStart, setWindowStart] = useState(9)
-  const [windowEnd, setWindowEnd] = useState(18)
   const [useWarmup, setUseWarmup] = useState(true)
   const [commentFirst, setCommentFirst] = useState(true)
 
@@ -98,10 +92,7 @@ export function CampaignDialog({ open, onClose, onCreated, editing = null }: Cam
     setOfferProof(editing.offer?.proof || "")
     setOfferCta(editing.offer?.callToAction || "")
     setIcp(editing.icp || "")
-    setAutoSend(Boolean(editing.messageSettings?.autoSend))
     setDailyCap(Math.min(editing.messageSettings?.dailyCap ?? 20, DAILY_CAP_MAX))
-    setWindowStart(editing.messageSettings?.sendWindow?.start ?? 9)
-    setWindowEnd(editing.messageSettings?.sendWindow?.end ?? 18)
     setUseWarmup(editing.messageSettings?.useWarmup !== false)
     setCommentFirst(editing.messageSettings?.commentFirst !== false)
   }, [open, editing])
@@ -130,10 +121,7 @@ export function CampaignDialog({ open, onClose, onCreated, editing = null }: Cam
         offer: { what: offerWhat, painPoint: offerPain, proof: offerProof, callToAction: offerCta },
         icp,
         messageSettings: {
-          autoSend,
           dailyCap: Math.min(dailyCap, DAILY_CAP_MAX),
-          sendWindow: { start: windowStart, end: windowEnd },
-          timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC",
           useWarmup,
           commentFirst,
         },
@@ -170,7 +158,7 @@ export function CampaignDialog({ open, onClose, onCreated, editing = null }: Cam
             <TabsTrigger value="search"><Search className="size-3.5" /> Search</TabsTrigger>
             <TabsTrigger value="filters"><Filter className="size-3.5" /> Filters</TabsTrigger>
             <TabsTrigger value="offer"><Target className="size-3.5" /> Offer</TabsTrigger>
-            <TabsTrigger value="sending"><Send className="size-3.5" /> Sending</TabsTrigger>
+            <TabsTrigger value="sending"><Send className="size-3.5" /> Messages</TabsTrigger>
           </TabsList>
 
           <ScrollArea className="mt-4 max-h-[52vh] pr-3">
@@ -333,24 +321,14 @@ export function CampaignDialog({ open, onClose, onCreated, editing = null }: Cam
               </div>
             </TabsContent>
 
-            {/* ── Sending ───────────────────────────────────────────────── */}
+            {/* ── Messages ───────────────────────────────────────────────── */}
             <TabsContent value="sending" className="space-y-4">
               <div className="flex gap-2 rounded-md border border-amber-500/30 bg-amber-500/10 p-3 text-xs">
                 <Info className="mt-0.5 size-4 shrink-0 text-amber-600 dark:text-amber-500" />
                 <p className="text-muted-foreground">
-                  Instagram restricts accounts that DM strangers in bulk. These caps keep you well under
-                  the threshold. Raising them raises your risk of a ban, not your reply count.
+                  You send every message yourself. Instagram also restricts people who write to many strangers by
+                  hand, so PostFlow keeps count and stops at your limit.
                 </p>
-              </div>
-
-              <div className="flex items-start justify-between gap-3">
-                <div className="space-y-0.5">
-                  <Label htmlFor="auto-send" className="text-sm">Send without review</Label>
-                  <p className="text-xs text-muted-foreground">
-                    Off means drafts wait for your approval. Leave it off until you trust the messages.
-                  </p>
-                </div>
-                <Switch id="auto-send" checked={autoSend} onCheckedChange={setAutoSend} />
               </div>
 
               <div className="flex items-start justify-between gap-3">
@@ -383,32 +361,6 @@ export function CampaignDialog({ open, onClose, onCreated, editing = null }: Cam
                     className="w-24" />
                   <span className="text-sm text-muted-foreground">DMs per day (max {DAILY_CAP_MAX})</span>
                 </div>
-              </div>
-
-              <div className="space-y-2">
-                <Label>Send only between</Label>
-                <div className="flex items-center gap-2">
-                  <Select value={String(windowStart)} onValueChange={(v) => setWindowStart(Number(v))}>
-                    <SelectTrigger className="w-28"><SelectValue /></SelectTrigger>
-                    <SelectContent>
-                      {Array.from({ length: 24 }, (_, i) => (
-                        <SelectItem key={i} value={String(i)}>{String(i).padStart(2, "0")}:00</SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                  <span className="text-sm text-muted-foreground">and</span>
-                  <Select value={String(windowEnd)} onValueChange={(v) => setWindowEnd(Number(v))}>
-                    <SelectTrigger className="w-28"><SelectValue /></SelectTrigger>
-                    <SelectContent>
-                      {Array.from({ length: 24 }, (_, i) => (
-                        <SelectItem key={i} value={String(i)}>{String(i).padStart(2, "0")}:00</SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
-                <p className="text-xs text-muted-foreground">
-                  Local time. Messages at 3am read as automated.
-                </p>
               </div>
             </TabsContent>
           </ScrollArea>

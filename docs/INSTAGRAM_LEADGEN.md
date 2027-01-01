@@ -2,8 +2,13 @@
 
 A portable subsystem that finds business accounts on Instagram by niche and
 location, filters them (notably: **businesses with no website**), enriches and
-scores them, writes a personalised DM for each with an LLM, and sends those DMs
-on a human-paced drip behind a review queue.
+scores them, writes a personalised DM for each with an LLM, and helps a person
+send those DMs by hand.
+
+> **Nothing here sends or reads a message by itself. Keep it that way.** Until
+> 1 January 2027 a robot did. That evening it sent one message, and Instagram
+> suspended the account it came from. Instagram did not say why, and the account had
+> also been used for searches while signed in. See 4.
 
 This document is written to be **self-contained**. An agent dropped into a
 different codebase should be able to read this file alone and reimplement or
@@ -42,12 +47,16 @@ niches × locations
    │
    ▼
 [8] REVIEW QUEUE            human approves / edits / skips  (default)
-   │                        optional autoSend per campaign
-   ▼
-[9] DRIP SENDER             daily cap + warmup ramp + send window + random gaps
    │
    ▼
-[10] REPLY SYNC             detects replies and opt-outs; opt-outs are permanent
+[9] COMMENT FIRST           the customer leaves a comment, the message waits a day
+   │
+   ▼
+[10] SEND BY HAND           the customer copies, pastes and presses Send; we count
+   │                        daily cap + slow start, over all campaigns
+   ▼
+[11] ANSWERS                the customer says who replied and who said no;
+                            a no is permanent
 ```
 
 The two-phase split at [2]/[3] is the core design decision. Candidate
@@ -59,39 +68,26 @@ budget re-fetching leads you already have.
 
 ## 1b. Where it runs: the customer's own browser
 
-Everything below was first built as a browser on our server, holding the
-customer's cookie. That is now only a testing path (`LEADS_ON_SERVER=true`, and
-`test_leadgen.js`). In normal use the browser extension does the work on
-instagram.com, in the customer's own Chrome, on their own connection, and no
-cookie is stored at all.
+Finding leads was first built as a browser on our server, holding the customer's
+cookie. That is now only a testing path (`LEADS_ON_SERVER=true`, and
+`test_leadgen.js`). In normal use the browser extension reads Instagram's public
+pages in the customer's own Chrome, without their account.
 
 ```
 Leads page ── start ──► server makes a LeadRun and a code
    │                                   ▲
    └─ code ─► extension window ── "what now?" ── POST /api/leads/robot/step
                     ▲                  │
-                    └──── one step ────┘   who, get, chat, open, like, message, wait, done
+                    └──── one step ────┘   get, wait, done
 ```
 
 - **The server decides, the extension obeys.** `services/leadRobot.service.js`
-  holds the filters, limits, opt-outs and the choice of who gets a message. The
-  extension (`browser-extension/leads/`) does one step and reports what it saw.
-- **Every step has a number**, and an answer counts once. While the server is
-  thinking the step is emptied, so a repeated request can never be handed the
-  same message again.
-- **A message is marked `queued` before it is given out.** If the page closes,
-  the network fails or the answer never comes, the lead becomes `failed` with a
-  note to go and look. It is never sent again by itself.
-- **The conversation is read before every message**, on the screen and a moment
-  before writing in it, so an opt-out that came in a minute ago still counts. Only
-  the last message of that one lead leaves the customer's computer.
-- **If it cannot be read, nothing is sent** and the run ends. See 4.4.
+  holds the filters and limits. The extension (`browser-extension/leads/`) does one
+  step and reports what it saw. It has no step that clicks, types or opens a chat.
+- **Every step has a number**, and an answer counts once.
 - **No page fallback.** Three empty answers or one 429 end the run. See 3.2.
-- **The slow start belongs to the account** (`dmAllowance` in
-  `accountHealth.service.js`): 5, 8, 12, 16, then 20 a day, counted over all
-  campaigns and users, and only days with a message count as practice.
-- **The signed in account must be the campaign's account**, or the limits of one
-  account could be spent on another.
+- **A warning on the screen ends the run**, also though the account is not used:
+  an identity check or a suspension means everything stops.
 
 ## 2. File map
 
@@ -99,13 +95,13 @@ Leads page ── start ──► server makes a LeadRun and a code
 |---|---|
 | Instagram JSON API + DOM fallback | `backend/automation/platforms/instagram/igApi.js` |
 | Discovery workflow | `backend/automation/platforms/instagram/workflows/discoverLeads.js` |
-| DM sender | `backend/automation/platforms/instagram/workflows/sendDm.js` |
-| Reply / opt-out reader | `backend/automation/platforms/instagram/workflows/checkDmReplies.js` |
 | Selectors | `backend/automation/platforms/instagram/selectors.js` |
 | Filters + scoring (pure) | `backend/src/services/leadScoring.service.js` |
 | Pipeline orchestration | `backend/src/services/leadGen.service.js` |
 | **Lead robot, steps** | `backend/src/services/leadRobot.service.js`, `models/LeadRun.js` |
 | **Lead robot, hands** | `browser-extension/leads.js`, `browser-extension/leads/instagram.js` |
+| **Messages by hand** | `backend/src/services/leadMessages.service.js`, `frontend/components/leads/send-by-hand.tsx` |
+| **Comment first** | `backend/src/services/leadFirstComment.service.js`, `frontend/components/leads/comment-first.tsx` |
 | **Anti-flagging guard** | `backend/src/services/accountHealth.service.js` |
 | LLM prompts | `backend/src/services/deepseek.service.js` (`expandLeadQueries`, `qualifyLead`, `draftLeadDm`) |
 | Models | `backend/src/models/Lead.js`, `LeadCampaign.js`, `PlatformAccount.js` |
@@ -115,8 +111,8 @@ Leads page ── start ──► server makes a LeadRun and a code
 | Staged test harness | `backend/test_leadgen.js` |
 
 **Minimum viable port.** To lift just the Instagram mechanics into another
-project, you need four files and nothing else:
-`igApi.js`, `discoverLeads.js`, `sendDm.js`, `leadScoring.service.js`.
+project, you need three files and nothing else:
+`igApi.js`, `discoverLeads.js`, `leadScoring.service.js`.
 They depend only on a Playwright `page` and a couple of sleep/random helpers.
 
 ---
@@ -138,8 +134,6 @@ They depend only on a Playwright `page` and a couple of sleep/random helpers.
 >   `enrichedVia: 'post'` and those filters are skipped, never failed.
 > - **Dates:** the code of a post holds its time (`postedAt`).
 > - **Topics with a town** ("bakery lagos") are mostly empty. Google Maps is for that.
-> - **Reading and sending messages:** the robot opens the conversation with one
->   person and reads the screen. See 4.4.
 >
 > `backend/test_leadgen.js` stages 1 to 6 still use the closed addresses.
 
@@ -153,7 +147,6 @@ rather than the abbreviated `"1.2K"` the DOM renders.
 | Hashtag media | `/api/v1/tags/web_info/?tag_name=X` |
 | Account/place search | `/api/v1/web/search/topsearch/?context=blended&query=X` |
 | Location media | `/api/v1/locations/web_info/?location_id=X` |
-| DM inbox | `/api/v1/direct_v2/inbox/?thread_message_limit=1&limit=50` |
 
 Required header: `x-ig-app-id: 936619743392459` (the public web app id), with
 `credentials: 'include'`. Use an **absolute** URL — a relative path throws if
@@ -208,92 +201,33 @@ Leads record `enrichedVia: 'api' | 'dom'` so data provenance is visible.
 
 ---
 
-## 4. Sending DMs
+## 4. Messages
 
-### 4.1 Use the compose dialog, not the profile Message button
+### 4.1 By hand (`leadMessages.service.js`)
 
-**Many profiles render no Message button at all** — it depends on the target's
-message settings. Observed directly: `feedritebakery` shows one, `breadlineng`
-shows only "Follow". Treating its absence as failure makes a large share of
-leads unreachable.
+The customer sends every message. PostFlow picks the people, copies the words, opens
+the chat and keeps count.
 
-Working sequence:
+- **Who:** approved, ready by `readyFilter` (see 4.2), best score first, and never
+  more people than may still be written to today.
+- **"Copied" counts as sent**, because we cannot see Instagram. Counting too early
+  costs nothing. Not counting could write to somebody twice. "I did not send it"
+  takes it back for 24 hours.
+- **The chat opens with `https://ig.me/m/<username>`**, Instagram's own short link.
+  Many profiles have no Message button, so there is also a link to their page.
+- **The limits are for the Instagram account** (`dmAllowance` in
+  `accountHealth.service.js`): 5, 8, 12, 16, then 20 a day, over all campaigns and
+  users, and only days with a message count as practice. People who write to many
+  strangers by hand get restricted too.
+- **Answers come from the customer.** "They replied" ends the follow-ups. "They said
+  no" is permanent and counts for every campaign.
+- **Follow-ups** are drafted by `prepare-followups` and go through the same list, with
+  the advice to look in the chat first.
 
-1. Navigate to `/direct/inbox/` (or `/direct/new/`)
-2. **Click the compose pencil** — `svg[aria-label="New message"]`.
-   Navigating to `/direct/new/` alone does *not* open the dialog.
-3. Type into **`input[name="queryBox"]`**
-4. Click the result row whose own text contains the exact handle
-5. Click **Chat** — it is `aria-disabled` until a recipient is selected
-6. Type into the composer, then Enter or the Send button
+There is no endpoint, job or extension step that writes or reads a message. Two tests
+in `leadRobot.test.js` and one in `agenda.test.js` fail when somebody adds one.
 
-> **Selector trap.** `input[name="queryBox"], input[placeholder*="Search"]`
-> looks harmless and is wrong. A CSS selector list resolves in **document
-> order**, and the inbox's own search box appears earlier in the DOM, so the
-> generic fallback always wins and you type into the wrong field. Keep the
-> compose selector exactly specific.
-
-### 4.2 Never use fixed sleeps
-
-Instagram's DM UI renders in stages with latency varying by seconds. Every
-`sleep(3000)` before an element check is a race. This produced the exact
-symptom of a dry run passing and an identical send failing minutes later.
-
-Poll instead, and perform the click *inside* the predicate so it cannot catch a
-re-rendered node:
-
-```js
-const waitFor = async (page, timeoutMs, predicate, arg) => {
-  const deadline = Date.now() + timeoutMs
-  while (Date.now() < deadline) {
-    try { if (await page.evaluate(predicate, arg)) return true } catch {}
-    await sleep(500)
-  }
-  return false
-}
-```
-
-Three places need it: the compose pencil, the result row, and the Chat button.
-
-### 4.3 The double-message guard must fail OPEN
-
-Check the **inbox** for an existing thread with the target. A thread only
-appears there once a message has actually been exchanged, and a never-messaged
-thread does not exist server-side at all (its detail endpoint 500s).
-
-> **Do not** infer history by counting text nodes on the thread page. An
-> earlier version counted `[dir="auto"]` under `main` and returned true above
-> 6; an *empty* thread has 9, because `main` includes the sidebar and profile
-> card. It reported "already in conversation" for every target and, failing
-> closed, would have blocked 100% of sends while looking healthy.
-
-The database is the primary guard (lead status + a unique index on username).
-The inbox check is secondary, so an inconclusive read should return `false`:
-risking one duplicate beats never sending anything.
-
-> This is about the old sender on the server, which has the database to go by and
-> an inbox address that has closed since. The robot in the extension fails CLOSED.
-
-### 4.4 Reading a conversation on the screen (the extension)
-
-`readConversation` in `browser-extension/leads/instagram.js`:
-
-- **By place, never by counting texts.** Ours stand on the right, theirs on the
-  left, dates and the profile card in the middle. Class names are not used.
-- **"Still loading" is not "empty".** Empty means: their profile card is there,
-  nothing is spinning, and no message came for 8 seconds.
-- **Unsure is not a guess.** A message nearly as wide as the conversation could be
-  from either side. Then the answer is null, and null means nothing is sent.
-- **Three people in a row with an earlier conversation ends the run.** That is what
-  misreading the page would look like.
-- **Sent means our words are in the conversation**, not only that the box is empty.
-
-Tested on our own copy of the page. On the real site, try it with an account you
-own before any stranger.
-
----
-
-### 4.5 A comment the day before (`leadFirstComment.service.js`)
+### 4.2 A comment the day before (`leadFirstComment.service.js`)
 
 The first real message from PostFlow was delivered, and Instagram put it in the
 recipient's spam folder. So a first message now waits until the customer has left
@@ -335,7 +269,7 @@ Any one is survivable. Together they are unmistakable.
 | Consecutive failures | 3 | trips a 6h circuit breaker |
 
 DM caps live separately in `OUTREACH.dm`: warmup `[5, 8, 12, 16]`
-over the first days, hard ceiling 20/day, 90s-7min random gaps, send window.
+over the first days, hard ceiling 20/day.
 
 ### 5.2 Account health states
 
@@ -401,8 +335,8 @@ Real output from a live scraped lead:
 
 ## 7. Porting checklist
 
-1. Copy `igApi.js`, `discoverLeads.js`, `sendDm.js`, `checkDmReplies.js`,
-   `selectors.js`, `leadScoring.service.js`, `accountHealth.service.js`
+1. Copy `igApi.js`, `discoverLeads.js`, `selectors.js`,
+   `leadScoring.service.js`, `accountHealth.service.js`
 2. Provide a Playwright `page` with the `sessionid` cookie injected on
    `.instagram.com` (`sameSite: 'Lax'`, `httpOnly`, `secure`)
 3. Provide `sleep`, `randInt`, `pick`, and a logger
@@ -416,35 +350,30 @@ Real output from a live scraped lead:
 ## 8. Testing
 
 `test_leadgen.js` runs the real pipeline one layer at a time so a failure names
-the broken layer. Stages 1-4 send nothing; stage 5 opens a real thread and
-stops before typing.
+the broken layer. No stage sends anything.
 
 ```
 node test_leadgen.js cookie
 node test_leadgen.js api --username=X --tag=Y
 node test_leadgen.js discover --niche=bakery --location=Lagos --count=3
 node test_leadgen.js draft --all
-node test_leadgen.js dm-dry  --target=your_own_second_account
-node test_leadgen.js dm-send --target=your_own_second_account
-node test_leadgen.js replies
+node test_leadgen.js maps --niche=bakery --location="Ikeja Lagos"
 ```
 
 Run with `BROWSER_HEADLESS=false` to watch. Screenshots land in
 `/tmp/leadgen_*.png` on every browser stage.
 
 > **Do not filter the logs.** Piping through `grep -v` to hide timestamps also
-> hides the `sendDm:` lines that name the failing step. Two debugging detours
-> during development came from exactly that.
+> hides the lines that name the failing step.
 
-Test against a second account you own before any stranger, and respect the
-budgets while testing — the checkpoint in §5 happened *during testing*, not in
-production use.
+Respect the budgets while testing. The checkpoint in §5 happened *during testing*,
+and so did the suspension in §4. Never test with an account somebody needs.
 
 ---
 
 ## 9. Legal and ethical
 
-Automated scraping and messaging violate Instagram's Terms of Service.
-Accounts can be restricted or banned; the measures here reduce but do not
+Automated scraping violates Instagram's Terms of Service, and writing to many
+strangers can count as spam, also by hand. Accounts can be restricted or banned; the measures here reduce but do not
 eliminate that. Use only accounts you own, keep volumes low, honour opt-outs
 permanently and across all campaigns, and do not send claims you cannot back.

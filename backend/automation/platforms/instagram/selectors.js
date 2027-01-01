@@ -61,53 +61,9 @@ module.exports = {
   postLikeBtn:   'svg[aria-label="Like"], button:has(svg[aria-label="Like"])',
   postUnlikeBtn: 'svg[aria-label="Unlike"], button:has(svg[aria-label="Unlike"])',
 
-  // ── Lead generation + direct messaging ─────────────────────────────────────
+  // ── Lead generation ─────────────────────────────────────────────────────────
   profileUrl:   (username) => `https://www.instagram.com/${String(username).replace(/^@/, '')}/`,
-  inboxUrl:     'https://www.instagram.com/direct/inbox/',
-  newMessageUrl:'https://www.instagram.com/direct/new/',
   locationUrl:  (id) => `https://www.instagram.com/explore/locations/${id}/`,
-
-  // Profile header — "Message" button. Instagram renders it as a div[role=button]
-  // on desktop and a plain button on narrower viewports.
-  profileMessageBtn: [
-    'div[role="button"]:has-text("Message")',
-    'button:has-text("Message")',
-    'a[href^="/direct/t/"]',
-  ].join(', '),
-
-  // Profile "..." overflow, which hides Message on some layouts
-  profileMoreBtn: 'svg[aria-label="Options"], div[role="button"]:has-text("More")',
-
-  // DM composer — contenteditable on current web, textarea on older builds
-  dmComposer: [
-    'div[role="textbox"][contenteditable="true"][aria-label*="Message" i]',
-    'div[aria-label*="Message" i][contenteditable="true"]',
-    'textarea[placeholder*="Message" i]',
-    'div[role="textbox"][contenteditable="true"]',
-  ].join(', '),
-
-  dmSendBtn: 'div[role="button"]:has-text("Send"), button:has-text("Send")',
-
-  // Any message bubble already in the open thread — used to detect that we
-  // have talked to this person before and must not message again.
-  dmMessageRow: 'div[role="row"], div[data-testid="message-container"], div[class*="message"] [dir="auto"]',
-
-  // New-message dialog (the universal path — many profiles have no Message button)
-  // The pencil in the inbox header; /direct/new/ alone does NOT open the dialog.
-  dmComposePencil: 'svg[aria-label="New message"], svg[aria-label="New Message"]',
-  // MUST stay this specific. The inbox has its own input[placeholder="Search"]
-  // earlier in the DOM, and a selector list resolves in document order, so any
-  // generic fallback here silently targets the wrong field.
-  dmSearchInput:  'input[name="queryBox"]',
-  dmSearchResult: '[role="dialog"] [role="button"], [role="dialog"] [role="option"], [role="dialog"] label',
-  dmChatNextBtn:  '[role="dialog"] div[role="button"]:has-text("Chat"), [role="dialog"] button:has-text("Chat")',
-
-  // Inbox thread list
-  inboxThread:    'div[role="listitem"], a[href^="/direct/t/"]',
-  inboxUnreadDot: 'div[class*="unread"], span[class*="unread"]',
-
-  // Post-send interstitials
-  notificationsDialog: 'button:has-text("Not Now"), button:has-text("Not now"), div[role="button"]:has-text("Not Now")',
 
   postText:      'div[data-testid="post-comment-root-0"] span, h1 + div span, div._a9zs span',
 }

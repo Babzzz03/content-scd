@@ -1,8 +1,7 @@
 # PostFlow Connect, Chrome extension
 
 Connects X, LinkedIn and Instagram to PostFlow in one click, with no copying and
-pasting. It is only needed for features that use a session cookie: posting to X,
-Instagram lead messages and comments on other people's posts.
+pasting, and does the work that belongs in the customer's own Chrome. See below.
 
 It also puts scheduled posts in the platform's own scheduler (X and LinkedIn), so
 the platform sends them by itself, even when the computer and our server are off.
@@ -30,12 +29,13 @@ If version 1 is installed, press the reload arrow on its card instead.
    `POST /api/platforms/link`, where it is encrypted
 4. The page hears whether it worked and the account name, never the cookie
 
-### Finding leads and sending approved messages
+### Finding leads
 
 `leads.js` opens a window on instagram.com and asks the server for one step at a
-time. `leads/instagram.js` does that step and reports back. It can only read the
-addresses in its `READABLE` list, and it sends nothing about people PostFlow did
-not ask for. See `docs/INSTAGRAM_LEADGEN.md`.
+time. `leads/instagram.js` does that step and reports back. It knows two steps:
+read a public page (`PUBLIC_PAGE` in `readers/instagram-public.js`), without the
+customer's account, and wait. It cannot write, read or send messages. Customers do
+that by hand. See `docs/INSTAGRAM_LEADGEN.md`.
 
 ### Finding posts to comment on
 

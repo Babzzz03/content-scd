@@ -272,119 +272,6 @@ const initAgenda = async () => {
     await draftForLead(job.attrs.data.leadId)
   })
 
-  // ── Send one approved DM ─────────────────────────────────────────────────
-  defineBrowserJob('send-lead-dm', { concurrency: 1 }, async (job) => {
-    const { sendLeadDm } = require('../services/leadGen.service')
-    const { leadId, attempt = 0 } = job.attrs.data
-    if (!leadsOnServer()) return
-    try {
-      const result = await sendLeadDm(leadId)
-      // A deferred send is not a failure. The dispatcher will pick it up in
-      // the next window rather than burning a retry now.
-      if (result.deferred) logger.info('send-lead-dm: deferred', { leadId, reason: result.reason })
-    } catch (err) {
-      const { OUTREACH } = require('../config/constants')
-      if (process.env.DISABLE_AUTO_RETRY !== 'true' && attempt < OUTREACH.dm.maxSendAttempts - 1) {
-        const delayMs = (attempt + 1) * 10 * 60 * 1000  // 10 min, 20 min
-        await agenda.schedule(new Date(Date.now() + delayMs), 'send-lead-dm', { leadId, attempt: attempt + 1 })
-        logger.info('send-lead-dm: retry scheduled', { leadId, attempt: attempt + 1 })
-      }
-      throw err
-    }
-  })
-
-  // ── Drip dispatcher: release approved DMs inside each campaign's window ──
-  defineBrowserJob('dispatch-dm-queue', { concurrency: 1 }, async () => {
-    const LeadCampaign = require('../models/LeadCampaign')
-    const Lead = require('../models/Lead')
-    const { OUTREACH } = require('../config/constants')
-    const { canSendNow, resetDailyCounterIfNeeded } = require('../services/leadGen.service')
-
-    const active = await LeadCampaign.find({ status: { $in: ['ready', 'sending'] } })
-    const queuedLeads = (await pendingJobs('send-lead-dm')).map((job) => job.attrs.data.leadId)
-
-    for (const campaign of active) {
-      await resetDailyCounterIfNeeded(campaign)
-
-      const gate = canSendNow(campaign)
-      if (!gate.allowed) continue
-
-      // In review mode only human-approved leads go out. In autoSend mode a
-      // finished draft is enough.
-      const sendableStatuses = campaign.messageSettings?.autoSend
-        ? ['approved', 'drafted']
-        : ['approved']
-
-      const budget = gate.capToday - campaign.sentToday
-      if (budget <= 0) continue
-
-      // This sweep runs every 10 minutes but one batch can take hours. Let it
-      // drain first, or each sweep queues the same leads again and overlapping
-      // batches destroy the gaps between sends.
-      if (await Lead.exists({ campaign: campaign._id, _id: { $in: queuedLeads } })) continue
-
-      const queue = await Lead.find({
-        campaign: campaign._id,
-        status: { $in: sendableStatuses },
-        ...require('../services/leadFirstComment.service').readyFilter(campaign),
-      })
-        .sort({ score: -1 })
-        .limit(budget)
-        .select('_id')
-        .lean()
-
-      if (!queue.length) continue
-
-      // Stagger sends across the rest of the window with random gaps. Sending
-      // the whole day's batch back to back is the fastest way to get flagged.
-      let offset = randomGap()
-      for (const { _id } of queue) {
-        await agenda.schedule(new Date(Date.now() + offset), 'send-lead-dm', { leadId: _id })
-        offset += randomGap()
-      }
-
-      if (campaign.status !== 'sending') {
-        campaign.status = 'sending'
-        await campaign.save()
-      }
-
-      logger.info('dispatch-dm-queue: scheduled sends', {
-        campaignId: String(campaign._id),
-        queued: queue.length,
-        capToday: gate.capToday,
-      })
-    }
-
-    function randomGap() {
-      const { minGapMs, maxGapMs } = OUTREACH.dm
-      return Math.floor(Math.random() * (maxGapMs - minGapMs + 1)) + minGapMs
-    }
-  })
-
-  // ── Poll the inbox for replies and opt-outs ──────────────────────────────
-  defineBrowserJob('check-lead-replies', { concurrency: 1 }, async () => {
-    const LeadCampaign = require('../models/LeadCampaign')
-    const { syncReplies } = require('../services/leadGen.service')
-
-    // One inbox read per sending account covers all of that account's
-    // campaigns, so only the most recent campaign per account is polled.
-    const campaigns = await LeadCampaign.find({
-      status: { $in: ['ready', 'sending', 'paused'] },
-    }).sort({ updatedAt: -1 })
-
-    const seenAccounts = new Set()
-    for (const campaign of campaigns) {
-      const key = String(campaign.platformAccountId)
-      if (seenAccounts.has(key)) continue
-      seenAccounts.add(key)
-      try {
-        await syncReplies(campaign._id)
-      } catch (err) {
-        logger.warn('check-lead-replies: sync failed', { campaignId: String(campaign._id), err: err.message })
-      }
-    }
-  })
-
   // ── Follow-up sequencing ──────────────────────────────────────────────────
   // Drafts the next touch for leads whose wait has elapsed. Drafting rather
   // than sending keeps a human in the loop, the same as a first message.
@@ -454,21 +341,10 @@ const initAgenda = async () => {
   // Agenda skips a job that is already scheduled, so doing this again after a
   // dropped connection is safe
   await untilReachable(async () => {
-    // Only schedule the browser-dependent sweeps where a browser can actually run
-    if (browserJobsEnabled()) {
-      if (leadsOnServer()) {
-        await agenda.every('10 minutes', 'dispatch-dm-queue', {}, { skipImmediate: true })
-        await agenda.every('30 minutes', 'check-lead-replies', {}, { skipImmediate: true })
-      } else {
-        // Repeating jobs live in the database, so an earlier start left them there
-        await agenda.cancel({ name: { $in: ['dispatch-dm-queue', 'check-lead-replies', 'send-lead-dm'] } })
-      }
-    } else {
-      logger.info('Browser jobs disabled on this instance (ENABLE_BROWSER_JOBS=false)')
-    }
-    // Comments posted by our server got accounts banned, so that is gone for good.
-    // One that was still waiting must not run on an older instance either
-    await agenda.cancel({ name: { $in: ['engage'] } })
+    if (!browserJobsEnabled()) logger.info('Browser jobs disabled on this instance (ENABLE_BROWSER_JOBS=false)')
+    // People comment and write messages themselves now. Repeating jobs live in the
+    // database, so an older version left these there, and one may still be waiting
+    await agenda.cancel({ name: { $in: ['engage', 'dispatch-dm-queue', 'check-lead-replies', 'send-lead-dm'] } })
     await agenda.every('1 minute', 'check-scheduled-posts', {}, { skipImmediate: true })
     await agenda.every('1 minute', 'check-direct-posts', {}, { skipImmediate: true })
     await agenda.every('1 minute', 'queue-posts', {}, { skipImmediate: true })

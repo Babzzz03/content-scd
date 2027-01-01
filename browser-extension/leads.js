@@ -1,12 +1,13 @@
-// The lead robot, in a window of its own on instagram.com. PostFlow's server
-// decides every step and keeps count of the limits. This file only carries the
-// questions and answers between that window and the server.
+// The lead robot, in a window of its own on instagram.com. It finds leads on public
+// pages and never writes to anybody. PostFlow's server decides every step and keeps
+// count of the limits. This file only carries the questions and answers between that
+// window and the server.
 //
 // What is going on is kept in session storage, because Chrome puts this worker to
 // sleep between two steps.
 
 const ROBOT_START_URL = "https://www.instagram.com/"
-const ROBOT_FILES = ["schedulers/page.js", "readers/instagram-name.js", "readers/instagram-public.js", "leads/instagram.js"]
+const ROBOT_FILES = ["schedulers/page.js", "readers/instagram-public.js", "leads/instagram.js"]
 
 const getRobot = async () => (await chrome.storage.session.get("robot")).robot ?? null
 const saveRobot = (robot) => chrome.storage.session.set({ robot })

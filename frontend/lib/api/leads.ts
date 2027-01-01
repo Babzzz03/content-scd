@@ -1,28 +1,18 @@
 import { get, post, patch, del, getAccessToken } from "./client"
 import type { Lead, LeadCampaign, LeadStats, LeadStatus } from "@/lib/types"
 
-export type RobotTask = "find" | "send" | "replies"
-
 export interface RobotStatus {
   /** The latest sitting of this campaign */
   run: {
     id: string
-    kind: RobotTask
     checked: number
     found: number
-    sent: number
     isRunning: boolean
     isProblem: boolean
     message: string
     createdAt: string
   } | null
   account: { username: string; needsConfirming: boolean } | null
-  /** Messages the Instagram account may send today, over all campaigns */
-  today: { cap: number; sent: number; left: number }
-  /** Approved messages that may go out now */
-  ready: number
-  /** Approved, but without a comment yet or commented on today */
-  notYet: number
 }
 
 /** Somebody to leave a comment for, the day before the message */
@@ -40,6 +30,30 @@ export interface CommentPerson {
 }
 export interface WaitingPerson extends CommentPerson { readyAt: string }
 export interface FirstComments { isOn: boolean; left: number; people: CommentPerson[]; waiting: WaitingPerson[] }
+
+/** Somebody to write to, or written to in the last day */
+export interface MessagePerson {
+  _id: string
+  username: string
+  fullName: string
+  profileUrl: string
+  chatUrl: string
+  message: string
+  isFollowUp: boolean
+  sentAt: string | null
+}
+export interface MessagesToday {
+  /** Null when the account of this campaign is no longer connected */
+  username: string | null
+  /** For the Instagram account, over all its campaigns */
+  today: { cap: number; sent: number; left: number }
+  people: MessagePerson[]
+  /** Approved messages that may go out, also those for another day */
+  ready: number
+  /** Approved, but without a comment yet or commented on today */
+  notYet: number
+  sent: MessagePerson[]
+}
 
 /** Backend wraps every payload as { success, message, data }. */
 interface Envelope<T> {
@@ -105,8 +119,8 @@ export const leadsApi = {
     (await get<Envelope<RobotStatus>>(`/leads/campaigns/${campaignId}/robot`)).data,
 
   /** The code is for the extension. It only fits this one run */
-  startRobot: async (campaignId: string, kind: RobotTask) =>
-    (await post<Envelope<{ id: string; code: string }>>(`/leads/campaigns/${campaignId}/robot`, { kind })).data,
+  startRobot: async (campaignId: string) =>
+    (await post<Envelope<{ id: string; code: string }>>(`/leads/campaigns/${campaignId}/robot`)).data,
 
   /** `didNotOpen`: the extension could not start it, so nobody pressed Stop */
   stopRobot: (runId: string, didNotOpen = false) => post<Envelope<unknown>>(`/leads/robot/${runId}/stop`, { didNotOpen }),
@@ -124,9 +138,19 @@ export const leadsApi = {
   skipFirstComment: (id: string) => post<Envelope<unknown>>(`/leads/${id}/comment/skip`),
   undoFirstComment: (id: string) => post<Envelope<unknown>>(`/leads/${id}/comment/undo`),
 
+  // ── Messages, sent by hand ─────────────────────────────────────────────────
+  messagesToday: async (campaignId: string) =>
+    (await get<Envelope<MessagesToday>>(`/leads/campaigns/${campaignId}/messages`)).data,
+  /** Counts it as sent. We cannot see what happens on Instagram */
+  messageCopied: async (id: string, text: string) =>
+    (await post<Envelope<{ lead: Lead }>>(`/leads/${id}/message/copied`, { text })).data.lead,
+  undoMessage: async (id: string) => (await post<Envelope<{ lead: Lead }>>(`/leads/${id}/message/undo`)).data.lead,
+  /** `saidNo` is for good: nobody writes to them again */
+  answered: async (id: string, saidNo: boolean) =>
+    (await post<Envelope<{ lead: Lead }>>(`/leads/${id}/message/answered`, { saidNo })).data.lead,
+
   pauseCampaign:  (id: string) => post<Envelope<{ campaign: LeadCampaign }>>(`/leads/campaigns/${id}/pause`),
   resumeCampaign: (id: string) => post<Envelope<{ campaign: LeadCampaign }>>(`/leads/campaigns/${id}/resume`),
-  syncReplies:    (id: string) => post<Envelope<unknown>>(`/leads/campaigns/${id}/sync-replies`),
 
   // ── Leads ──────────────────────────────────────────────────────────────────
   listLeads: async (params: ListLeadsParams = {}) => {
@@ -159,15 +183,6 @@ export const leadsApi = {
   redraft: async (id: string) => {
     const res = await post<Envelope<{ lead: Lead }>>(`/leads/${id}/draft`)
     return res.data.lead
-  },
-
-  /** Send immediately. The daily cap still applies unless force is set. */
-  sendNow: async (id: string, opts: { message?: string; force?: boolean } = {}) => {
-    const res = await post<Envelope<{ lead: Lead; result: { sent: boolean; reason?: string } }>>(
-      `/leads/${id}/send`,
-      opts
-    )
-    return res
   },
 
   // ── Google Maps call list ──────────────────────────────────────────────────

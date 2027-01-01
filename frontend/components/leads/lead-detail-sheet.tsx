@@ -15,6 +15,7 @@ import { Label } from "@/components/ui/label"
 import { Separator } from "@/components/ui/separator"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar"
+import { LeadAnswer } from "@/components/leads/lead-answer"
 import { leadsApi } from "@/lib/api/leads"
 import { LEAD_STATUS_LABEL, type Lead, type LeadCampaign } from "@/lib/types"
 import { cn } from "@/lib/utils"
@@ -47,7 +48,7 @@ export function LeadDetailSheet({
   lead, open, onClose, onUpdated, campaign = null, onEditCampaign,
 }: LeadDetailSheetProps) {
   const [message, setMessage] = useState("")
-  const [busy, setBusy] = useState<null | "approve" | "skip" | "redraft">(null)
+  const [busy, setBusy] = useState<null | "approve" | "skip" | "redraft" | "answer">(null)
 
   // Reset the editor whenever a different lead is opened
   useEffect(() => {
@@ -74,12 +75,17 @@ export function LeadDetailSheet({
 
   const handleApprove = async () => {
     const updated = await run("approve", () => leadsApi.approve(lead._id, message))
-    if (updated) { toast.success("Approved, not sent yet. Press Send messages on the leads page to send it."); onClose() }
+    if (updated) { toast.success("Approved, not sent yet. You send it yourself, under Send by hand."); onClose() }
   }
 
   const handleSkip = async () => {
     const updated = await run("skip", () => leadsApi.skip(lead._id))
     if (updated) { toast.success("Lead skipped"); onClose() }
+  }
+
+  const handleAnswer = async (saidNo: boolean) => {
+    const updated = await run("answer", () => leadsApi.answered(lead._id, saidNo))
+    if (updated) toast.success(saidNo ? "Saved. Nobody writes to them again." : "Saved. No follow-up will be written.")
   }
 
   const handleRedraft = async () => {
@@ -196,18 +202,15 @@ export function LeadDetailSheet({
 
             <Separator />
 
-            {/* ── Reply, if any ─────────────────────────────────────────── */}
-            {lead.replyPreview && (
-              <div className={cn(
-                "space-y-1 rounded-md border p-3",
+            {/* ── Answer, if any ────────────────────────────────────────── */}
+            {["replied", "opted_out"].includes(lead.status) && (
+              <p className={cn(
+                "flex items-center gap-1.5 rounded-md border p-3 text-sm",
                 lead.status === "opted_out" ? "border-destructive/40 bg-destructive/5" : "border-emerald-500/40 bg-emerald-500/5"
               )}>
-                <Label className="flex items-center gap-1.5 text-xs">
-                  {lead.status === "opted_out" && <AlertTriangle className="size-3 text-destructive" />}
-                  {lead.status === "opted_out" ? "They asked not to be contacted" : "They replied"}
-                </Label>
-                <p className="text-sm">{lead.replyPreview}</p>
-              </div>
+                {lead.status === "opted_out" && <AlertTriangle className="size-3.5 shrink-0 text-destructive" />}
+                {lead.status === "opted_out" ? "They asked not to be contacted" : "They replied. Go on in the chat on Instagram."}
+              </p>
             )}
 
             {/* ── Message editor ────────────────────────────────────────── */}
@@ -276,11 +279,15 @@ export function LeadDetailSheet({
             {lead.skipReason && (
               <p className="text-xs text-muted-foreground">Skipped: {lead.skipReason}</p>
             )}
-            {lead.sendError && (
-              <p className="text-xs text-destructive">Last error: {lead.sendError}</p>
-            )}
           </div>
         </ScrollArea>
+
+        {/* ── What came back. Also while a follow-up waits ─────────────── */}
+        {(["messaged", "replied"].includes(lead.status) || (!isClosed && Boolean(lead.touches))) && (
+          <div className="flex flex-wrap items-center gap-2 border-t border-border p-4">
+            <LeadAnswer username={lead.username} hasReplied={lead.status === "replied"} isOff={busy !== null} onAnswer={handleAnswer} />
+          </div>
+        )}
 
         {/* ── Actions ─────────────────────────────────────────────────── */}
         {!isClosed && (
@@ -301,8 +308,8 @@ export function LeadDetailSheet({
             </div>
             <p className="pt-2 text-[11px] text-muted-foreground">
               {campaign?.messageSettings?.commentFirst === false
-                ? "Approving does not send it yet. Press Send messages on the leads page, and your approved messages go out one by one from your own Chrome."
-                : "Approving does not send it yet. Leave a comment first, under Comment first on the leads page. From the next day on, press Send messages there."}
+                ? "Approving sends nothing. Your message then waits for you under Send by hand on the leads page."
+                : "Approving sends nothing. Leave a comment first, under Comment first on the leads page. From the next day on, your message waits for you under Send by hand."}
             </p>
           </div>
         )}

@@ -20,6 +20,7 @@ import { CommentFirst } from "@/components/leads/comment-first"
 import { LeadDetailSheet } from "@/components/leads/lead-detail-sheet"
 import { LeadRobot } from "@/components/leads/lead-robot"
 import { LeadRow } from "@/components/leads/lead-row"
+import { SendByHand } from "@/components/leads/send-by-hand"
 import { CampaignList } from "@/components/leads/campaign-list"
 import { leadsApi, type ListLeadsParams } from "@/lib/api/leads"
 import type { Lead, LeadCampaign, LeadStats, LeadStatus } from "@/lib/types"
@@ -31,7 +32,7 @@ const STATUS_TABS: { value: string; label: string; statuses?: LeadStatus[] }[] =
   // "enriched" until the drafting job runs, and showing only "drafted" made
   // freshly found leads invisible in the default tab.
   { value: "review",   label: "To review", statuses: ["drafted", "qualified", "enriched"] },
-  { value: "approved", label: "Approved",  statuses: ["approved", "queued"] },
+  { value: "approved", label: "Approved",  statuses: ["approved"] },
   { value: "sent",     label: "Sent",      statuses: ["messaged"] },
   { value: "replied",  label: "Replied",   statuses: ["replied"] },
   { value: "all",      label: "All" },
@@ -111,11 +112,11 @@ export default function LeadsPage() {
   }, [loadLeads, view])
   useEffect(() => { setSelected(new Set()) }, [tab, activeCampaign])
 
-  // The two cards at the top load by themselves. This tells them that leads changed
+  // The cards at the top load by themselves. This tells them that leads changed
   const [version, setVersion] = useState(0)
   const handleLeadsChanged = useCallback(() => setVersion((v) => v + 1), [])
 
-  const handleRobotProgress = useCallback(() => {
+  const loadEverything = useCallback(() => {
     loadCampaigns()
     loadLeads()
     handleLeadsChanged()
@@ -206,7 +207,7 @@ export default function LeadsPage() {
           <h1 className="mt-4 text-lg font-semibold">Find your first leads</h1>
           <p className="mt-2 text-sm text-muted-foreground">
             Search Instagram for businesses in a niche and location, filter to the ones with no
-            website, and let AI draft a DM for each. You approve before anything sends.
+            website, and let AI draft a DM for each. You read them and send them yourself.
           </p>
           <Button className="mt-5" onClick={() => setDialogOpen(true)}>
             <Plus className="size-4" /> New campaign
@@ -229,7 +230,7 @@ export default function LeadsPage() {
         <div className="min-w-0 flex-1">
           <h1 className="text-lg font-semibold">Lead Generator</h1>
           <p className="text-sm text-muted-foreground">
-            Businesses that match your niche, with AI-drafted DMs waiting for your approval.
+            Businesses that match your niche, with AI-drafted DMs for you to send.
           </p>
         </div>
         <Button variant="outline" size="sm" onClick={() => setDialogOpen(true)}>
@@ -261,11 +262,6 @@ export default function LeadsPage() {
             {campaign && (
               <>
                 <Badge variant="outline" className="capitalize">{campaign.status}</Badge>
-                {campaign.sendState && (
-                  <Badge variant="ghost" className="text-muted-foreground">
-                    {campaign.sendState.sentToday}/{campaign.sendState.capToday} sent today
-                  </Badge>
-                )}
 
                 <div className="ml-auto flex flex-wrap gap-1.5">
                   <Button variant="outline" size="sm" onClick={handleTogglePause} disabled={busy}>
@@ -287,21 +283,22 @@ export default function LeadsPage() {
           key={campaign._id}
           campaignId={campaign._id}
           isPaused={campaign.status === "paused"}
-          version={version}
-          onProgress={handleRobotProgress}
+          onProgress={loadEverything}
         />
       )}
       {campaign && (
         <CommentFirst key={`comments ${campaign._id}`} campaignId={campaign._id} version={version} onChange={handleLeadsChanged} />
       )}
-
-      {/* ── Why nothing is sending ─────────────────────────────────────── */}
-      {campaign?.sendState && !campaign.sendState.allowed && campaign.sendState.reason && (
-        <div className="flex items-start gap-2 rounded-md border border-border bg-muted/40 p-3 text-xs text-muted-foreground">
-          <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
-          <span>Not sending right now: {campaign.sendState.reason}</span>
-        </div>
+      {campaign && (
+        <SendByHand
+          key={`messages ${campaign._id}`}
+          campaignId={campaign._id}
+          isPaused={campaign.status === "paused"}
+          version={version}
+          onChange={loadEverything}
+        />
       )}
+
       {campaign?.lastError && (
         <div className="flex items-start gap-2 rounded-md border border-destructive/40 bg-destructive/5 p-3 text-xs text-destructive">
           <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />

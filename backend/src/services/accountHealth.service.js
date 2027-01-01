@@ -49,13 +49,6 @@ const BUDGET = {
     checkpoint:   7 * 24 * 60 * 60 * 1000, // effectively "stop until a human fixes it"
     breakerTrip:  6 * 60 * 60 * 1000,
   },
-
-  /**
-   * An account with no DM history sending a cold DM is the single strongest
-   * spam signal. Require some inbox history, or an explicit override once the
-   * user has warmed the account by hand.
-   */
-  requireInboxHistoryBeforeDm: true,
 }
 
 // ─── Rolling window helpers ───────────────────────────────────────────────────
@@ -121,7 +114,7 @@ const combinedCounter = (accounts, counterField, windowField) => {
  *
  * @param {object} account - a PlatformAccount document
  * @param {object} opts
- * @param {string} opts.kind - 'discovery' | 'dm' | 'check'
+ * @param {string} opts.kind - 'discovery' | 'check'
  * @param {object[]} [opts.siblings] - all rows sharing this platform+username
  * @param {boolean} [opts.isOwnBrowser] - the customer's own Chrome. It needs no
  *   cookie and opens no new session, so those two checks say nothing about it
@@ -272,6 +265,15 @@ const recordDm = async (account, now = Date.now()) => {
   await account.save()
 }
 
+/** The customer copied a message and did not send it after all. */
+const takeBackDm = async (account, sentAt) => {
+  if (account.dmDay !== dayOf(sentAt) || !account.dmsToday) return
+  account.dmsToday -= 1
+  // A day without a message is no practice
+  if (!account.dmsToday) account.dmDay = null
+  await account.save()
+}
+
 /** Call after each profile enrichment, whichever path was used. */
 const recordProfileFetches = async (account, count = 1) => {
   rollWindow(account, 'profileFetchesThisHour', 'profileWindowAt')
@@ -384,6 +386,7 @@ module.exports = {
   profileRoom,
   dmAllowance,
   recordDm,
+  takeBackDm,
   recordSuccess,
   recordFailure,
   clearHealth,

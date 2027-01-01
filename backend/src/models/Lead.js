@@ -183,12 +183,6 @@ const leadSchema = new mongoose.Schema(
     approvedMessage: { type: String, default: '' },   // what actually gets sent
     messagedAt:      { type: Date, default: null },
     repliedAt:       { type: Date, default: null },
-    replyPreview:    { type: String, default: '' },
-    threadUrl:       { type: String, default: '' },
-    /** When we last looked for an answer in their conversation */
-    chatReadAt:      { type: Date, default: null },
-    sendAttempts:    { type: Number, default: 0 },
-    sendError:       { type: String, default: null },
     skipReason:      { type: String, default: '' },
   },
   { timestamps: true }

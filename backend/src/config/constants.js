@@ -71,9 +71,8 @@ const AUTOMATION = {
 }
 
 /**
- * Instagram leads run in the customer's own browser, through the extension. The
- * old way, a browser on our server with their cookie, is only here for testing.
- * Both at once would write to the same people from two places.
+ * Instagram leads are found in the customer's own browser, through the extension.
+ * The old way, a browser on our server with their cookie, is only here for testing.
  */
 const leadsOnServer = () => process.env.LEADS_ON_SERVER === 'true'
 
@@ -92,33 +91,14 @@ const OUTREACH = {
     dailyCapMax:     20,
 
     /**
-     * Sends allowed on day N of a campaign's sending life (index 0 = day 1).
-     * After the array runs out, the campaign's own dailyCap applies.
-     * A brand-new account blasting 20 DMs on day one gets flagged immediately.
+     * Messages on the Nth day the account really sends some (index 0 = first day).
+     * After the array runs out, the campaign's own dailyCap applies. They are sent
+     * by hand, but a new account writing to 20 strangers stands out all the same.
      */
     warmupSchedule: [5, 8, 12, 16],
 
-    /** Random gap between two DMs. Never send back-to-back. */
-    minGapMs: 90 * 1000,
-    maxGapMs: 7 * 60 * 1000,
-    /** After somebody we did not write to, before looking at the next one */
-    skipGapMs: 20 * 1000,
-
     /** After our comment, before the message. Commented in the afternoon is fine from the next morning */
     afterCommentMs: 18 * 60 * 60 * 1000,
-
-    /** Give up on a lead after this many failed send attempts */
-    maxSendAttempts: 2,
-
-    /**
-     * If a reply contains any of these, the lead is marked opted_out and is
-     * never messaged again by any campaign. Checked case-insensitively.
-     */
-    optOutKeywords: [
-      'stop', 'unsubscribe', 'not interested', 'no thanks', 'no thank you',
-      'leave me alone', 'remove me', 'do not contact', "don't contact",
-      'fuck off', 'spam', 'reported', 'stop messaging',
-    ],
   },
 
   discovery: {

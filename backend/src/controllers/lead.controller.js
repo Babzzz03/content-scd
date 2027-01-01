@@ -3,10 +3,11 @@ const PlatformAccount = require('../models/PlatformAccount')
 const accountHealth   = require('../services/accountHealth.service')
 const LeadCampaign = require('../models/LeadCampaign')
 const { getAgenda } = require('../jobs/agenda')
-const { sendLeadDm, draftForLead, canSendNow, resolveDailyCap } = require('../services/leadGen.service')
+const { draftForLead } = require('../services/leadGen.service')
 const { OUTREACH, leadsOnServer } = require('../config/constants')
 const robot = require('../services/leadRobot.service')
 const firstComment = require('../services/leadFirstComment.service')
+const messages = require('../services/leadMessages.service')
 const { ok, created, notFound, badRequest } = require('../utils/apiResponse')
 const logger = require('../utils/logger')
 
@@ -29,37 +30,14 @@ const listCampaigns = async (req, res) => {
     .sort({ createdAt: -1 })
     .lean()
 
-  // Attach live send-capacity so the UI can explain why nothing is going out
-  const enriched = campaigns.map((c) => {
-    const gate = canSendNow(c)
-    return {
-      ...c,
-      sendState: {
-        allowed:  gate.allowed,
-        reason:   gate.reason,
-        capToday: gate.capToday,
-        sentToday: c.sentToday || 0,
-      },
-      // Lets the UI show a live countdown to the next batch instead of a
-      // static "in 3 minutes" that never changes
-      continuesAt: c.continuesAt || null,
-    }
-  })
-
-  ok(res, { campaigns: enriched })
+  ok(res, { campaigns })
 }
 
 const getCampaign = async (req, res) => {
   const campaign = await LeadCampaign.findOne({ _id: req.params.id, user: req.user._id }).lean()
   if (!campaign) return notFound(res, 'Campaign not found')
 
-  const gate = canSendNow(campaign)
-  ok(res, {
-    campaign: {
-      ...campaign,
-      sendState: { ...gate, sentToday: campaign.sentToday || 0 },
-    },
-  })
+  ok(res, { campaign })
 }
 
 const createCampaign = async (req, res) => {
@@ -197,21 +175,12 @@ const setCampaignStatus = (status) => async (req, res) => {
   ok(res, { campaign }, status === 'paused' ? 'Campaign paused' : 'Campaign resumed')
 }
 
-const syncCampaignReplies = async (req, res) => {
-  const campaign = await LeadCampaign.findOne({ _id: req.params.id, user: req.user._id })
-  if (!campaign) return notFound(res, 'Campaign not found')
-  if (!leadsOnServer()) return badRequest(res, USE_EXTENSION)
-
-  await getAgenda().now('check-lead-replies', {})
-  ok(res, {}, 'Checking your inbox for replies')
-}
-
 // ─── The robot in the customer's own browser ──────────────────────────────────
 
 const robotStatus = async (req, res) => ok(res, await robot.status(req.user._id, req.params.id))
 
 const robotStart = async (req, res) => {
-  const { run, code } = await robot.start(req.user, req.params.id, req.body.kind)
+  const { run, code } = await robot.start(req.user, req.params.id)
   created(res, { id: run._id, code })
 }
 
@@ -247,6 +216,13 @@ const undoFirstComment = async (req, res) => {
   await firstComment.undo(req.user._id, req.params.id)
   ok(res, {})
 }
+
+// ─── Messages, sent by hand ───────────────────────────────────────────────────
+
+const messagesToday = async (req, res) => ok(res, await messages.today(req.user._id, req.params.id))
+const messageCopied = async (req, res) => ok(res, await messages.copied(req.user._id, req.params.id, req.body.text), 'Copied')
+const undoMessage = async (req, res) => ok(res, await messages.undo(req.user._id, req.params.id), 'Taken back')
+const leadAnswered = async (req, res) => ok(res, await messages.answered(req.user._id, req.params.id, { saidNo: req.body.saidNo === true }), 'Saved')
 
 // ─── Leads ────────────────────────────────────────────────────────────────────
 
@@ -330,6 +306,8 @@ const updateLead = async (req, res) => {
     if (lead.status === 'opted_out' && req.body.status !== 'opted_out') {
       return badRequest(res, 'This lead asked not to be contacted and cannot be reactivated')
     }
+    // Setting it back would let the same person be written to twice
+    if (!lead.isMessageable()) return badRequest(res, 'This lead has already been contacted')
     lead.status = req.body.status
   }
   if (req.body.skipReason !== undefined) lead.skipReason = req.body.skipReason
@@ -338,7 +316,7 @@ const updateLead = async (req, res) => {
   ok(res, { lead }, 'Lead updated')
 }
 
-/** Approve a drafted lead so the dispatcher can send it. */
+/** Approve a drafted lead. It then waits for the customer under "Send by hand". */
 const approveLead = async (req, res) => {
   const lead = await Lead.findOne({ _id: req.params.id, user: req.user._id })
   if (!lead) return notFound(res, 'Lead not found')
@@ -353,14 +331,13 @@ const approveLead = async (req, res) => {
   await lead.save()
 
   await LeadCampaign.updateOne({ _id: lead.campaign }, { $inc: { 'stats.approved': 1 } })
-  ok(res, { lead }, leadsOnServer()
-    ? 'Approved. It will send inside your campaign window.'
-    : 'Approved, not sent yet. Press Send messages to send it from your own browser.')
+  ok(res, { lead }, 'Approved, not sent yet. You send it yourself, under Send by hand.')
 }
 
 const skipLead = async (req, res) => {
   const lead = await Lead.findOne({ _id: req.params.id, user: req.user._id })
   if (!lead) return notFound(res, 'Lead not found')
+  if (!lead.isMessageable()) return badRequest(res, 'This lead has already been contacted')
 
   lead.status = 'skipped'
   lead.skipReason = req.body.reason || 'Skipped manually'
@@ -377,46 +354,6 @@ const redraftLead = async (req, res) => {
   const result = await draftForLead(lead._id)
   const fresh = await Lead.findById(lead._id).lean()
   ok(res, { lead: fresh, result }, result.skipped ? 'Lead was skipped by qualification' : 'New draft ready')
-}
-
-/**
- * Send one DM immediately, bypassing the drip window.
- * The daily cap still applies unless force is set, because the cap is what
- * keeps the account alive.
- */
-const sendLeadNow = async (req, res) => {
-  const lead = await Lead.findOne({ _id: req.params.id, user: req.user._id })
-  if (!lead) return notFound(res, 'Lead not found')
-
-  // Refuse before persisting anything. Writing an approved message onto a lead
-  // that can never be contacted leaves a misleading record behind.
-  if (lead.status === 'opted_out') return badRequest(res, 'This lead asked not to be contacted')
-  if (!lead.isMessageable())      return badRequest(res, 'This lead has already been contacted')
-
-  const message = (req.body.message || lead.approvedMessage || lead.draftMessage || '').trim()
-  if (!message) return badRequest(res, 'There is no message to send')
-
-  if (req.body.message) {
-    lead.approvedMessage = message
-    await lead.save()
-  }
-
-  if (!leadsOnServer()) {
-    lead.approvedMessage = message
-    lead.status = 'approved'
-    await lead.save()
-    const reason = 'Approved. Press Send messages to send it from your own browser.'
-    return ok(res, { lead, result: { sent: false, reason } }, reason)
-  }
-
-  try {
-    const result = await sendLeadDm(lead._id, { force: Boolean(req.body.force) })
-    const fresh = await Lead.findById(lead._id).lean()
-    if (!result.sent) return ok(res, { lead: fresh, result }, result.reason)
-    ok(res, { lead: fresh, result }, 'Message sent')
-  } catch (err) {
-    return badRequest(res, `Send failed: ${err.message}`)
-  }
 }
 
 /** Approve or skip many leads at once — the main review-queue action. */
@@ -534,12 +471,13 @@ const exportLeads = async (req, res) => {
 
 module.exports = {
   listCampaigns, getCampaign, createCampaign, updateCampaign, deleteCampaign,
-  startDiscovery, syncCampaignReplies,
+  startDiscovery,
   pauseCampaign:  setCampaignStatus('paused'),
   resumeCampaign: setCampaignStatus('ready'),
   listLeads, getLeadStats, getLead, updateLead,
-  approveLead, skipLead, redraftLead, sendLeadNow, bulkAction, exportLeads,
+  approveLead, skipLead, redraftLead, bulkAction, exportLeads,
   generateScript, recordOutcome,
   robotStatus, robotStart, robotStop, robotConfirmed, robotStep,
   firstComments, writeFirstComment, firstCommentDone, skipFirstComment, undoFirstComment,
+  messagesToday, messageCopied, undoMessage, leadAnswered,
 }

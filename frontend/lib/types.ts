@@ -660,10 +660,8 @@ export interface Lead {
   approvedMessage: string
   messagedAt: string | null
   repliedAt: string | null
-  replyPreview: string
-  threadUrl: string
-  sendAttempts: number
-  sendError: string | null
+  /** Messages this person got from the user */
+  touches?: number
   skipReason: string
   createdAt: string
 }
@@ -687,13 +685,6 @@ export interface LeadOffer {
   painPoint: string
   proof: string
   callToAction: string
-}
-
-export interface CampaignSendState {
-  allowed: boolean
-  reason: string
-  capToday: number
-  sentToday: number
 }
 
 export interface CampaignProgress {
@@ -723,10 +714,7 @@ export interface LeadCampaign {
   offer: LeadOffer
   icp: string
   messageSettings: {
-    autoSend: boolean
     dailyCap: number
-    sendWindow: { start: number; end: number }
-    timezone: string
     useWarmup: boolean
     /** Missing on campaigns from before, where it counts as on */
     commentFirst?: boolean
@@ -742,12 +730,9 @@ export interface LeadCampaign {
     skipped: number
     failed: number
   }
-  sentToday: number
-  firstSentAt: string | null
   lastDiscoveryAt: string | null
   lastError: string | null
   progress?: CampaignProgress
-  sendState?: CampaignSendState
   /** When the next continuation batch is scheduled, if any */
   continuesAt?: string | null
   emptyRuns?: number

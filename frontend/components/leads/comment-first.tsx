@@ -9,6 +9,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Spinner } from "@/components/ui/spinner"
 import { Textarea } from "@/components/ui/textarea"
 import { leadsApi, type CommentPerson, type FirstComments, type WaitingPerson } from "@/lib/api/leads"
+import { copyAndOpen } from "@/lib/copy-and-open"
 
 const messageOf = (err: unknown) => (err instanceof Error ? err.message : "Something went wrong. Please try again.")
 
@@ -79,21 +80,7 @@ export function CommentFirst({ campaignId, version, onChange }: CommentFirstProp
   }
 
   const handleCopy = (person: CommentPerson, text: string) => act(person._id, async () => {
-    // Copied before the tab opens: the new tab takes the focus, and Chrome only copies with it
-    const isCopied = await navigator.clipboard.writeText(text).then(() => true, () => false)
-    if (!isCopied) throw new Error("Your browser did not let us copy the comment. Please try again.")
-    // Opened before the server is asked, or the browser blocks the new tab
-    const tab = window.open("about:blank", "_blank")
-    try {
-      await leadsApi.firstCommentDone(person._id, text)
-    } catch (err) {
-      tab?.close()
-      throw err
-    }
-    if (tab) {
-      tab.opener = null
-      tab.location.href = person.postUrl ?? person.profileUrl
-    }
+    await copyAndOpen(text, person.postUrl ?? person.profileUrl, () => leadsApi.firstCommentDone(person._id, text))
     toast.success("Copied", { description: "Paste it under the post. Following them as well helps." })
   })
 
@@ -104,8 +91,8 @@ export function CommentFirst({ campaignId, version, onChange }: CommentFirstProp
       <CardHeader>
         <CardTitle>Comment first</CardTitle>
         <CardDescription>
-          Messages from strangers often land in a hidden folder. Leave a real comment today, and PostFlow can send your
-          message from the next day on. {data.left} more comments today.
+          Messages from strangers often land in a hidden folder. Leave a real comment today, and send your message
+          from the next day on. {data.left} more comments today.
         </CardDescription>
       </CardHeader>
       <CardContent className="flex flex-col gap-4">

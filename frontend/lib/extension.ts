@@ -67,14 +67,14 @@ const ping = async () => {
 export const isExtensionInstalled = async () => Boolean((await ping()).ok)
 
 /** False for an extension from before it could schedule, and on phones */
-const extensionCan = async (feature: "SCHEDULE" | "PUBLISH" | "LEADS_CHAT" | "READ_POSTS" | "READ_POST") =>
+const extensionCan = async (feature: "SCHEDULE" | "PUBLISH" | "LEADS_FIND" | "READ_POSTS" | "READ_POST") =>
   (await ping()).can?.includes(feature) ?? false
 
 export const canExtensionSchedule = () => extensionCan("SCHEDULE")
 /** Posting at once, and threads. Both came with the same version */
 export const canExtensionPublish = () => extensionCan("PUBLISH")
-/** Older ones look for the messages at an address Instagram has closed */
-export const canExtensionFindLeads = () => extensionCan("LEADS_CHAT")
+/** Older ones could also write messages. Nobody should keep one of those */
+export const canExtensionFindLeads = () => extensionCan("LEADS_FIND")
 export const canExtensionReadPosts = () => extensionCan("READ_POSTS")
 
 export type ExtensionState = "ready" | "outdated" | "missing"

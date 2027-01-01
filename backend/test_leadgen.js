@@ -10,18 +10,16 @@
  *   2. api       Do Instagram's JSON endpoints still return the shapes we read?
  *   3. discover  Full discovery run. Finds and scores leads. Sends nothing.
  *   4. draft     AI qualification + DM drafting for the best discovered lead.
- *   5. dm-dry    Opens a real DM thread with your target and STOPS before sending.
- *   6. dm-send   Actually sends one DM. Use a second account you own.
- *   7. replies   Reads the inbox and reports replies / opt-outs.
+ *   5. maps      Google Maps search. No login, no account risk.
+ *
+ * Nothing here sends a message. Customers do that by hand.
  *
  * Usage:
  *   node test_leadgen.js cookie
  *   node test_leadgen.js api --username=nike
  *   node test_leadgen.js discover --niche=bakery --location=Lagos
  *   node test_leadgen.js draft
- *   node test_leadgen.js dm-dry  --target=your_other_account
- *   node test_leadgen.js dm-send --target=your_other_account
- *   node test_leadgen.js replies
+ *   node test_leadgen.js maps --niche=bakery --location="Ikeja Lagos"
  *
  * The session comes from the Instagram account connected in the app. To use a
  * raw cookie instead:  INSTAGRAM_COOKIE="sessionid=xxxx" node test_leadgen.js api
@@ -36,8 +34,6 @@ const BrowserManager = require('./automation/core/BrowserManager')
 const InstagramAutomation = require('./automation/platforms/instagram/InstagramAutomation')
 const igApi = require('./automation/platforms/instagram/igApi')
 const { discoverLeads } = require('./automation/platforms/instagram/workflows/discoverLeads')
-const { sendDm } = require('./automation/platforms/instagram/workflows/sendDm')
-const { checkDmReplies } = require('./automation/platforms/instagram/workflows/checkDmReplies')
 const { scoreLead, passesHardFilters } = require('./src/services/leadScoring.service')
 const { qualifyLead, draftLeadDm } = require('./src/services/deepseek.service')
 const { decryptObject } = require('./src/services/encryption.service')
@@ -300,53 +296,7 @@ const stages = {
     return true
   },
 
-  /** 5. Open a real DM thread and stop before sending. The safe rehearsal. */
-  async 'dm-dry'() {
-    if (!flags.target) { bad('pass --target=username (use a second account you own)'); return false }
-    const s = await openSession()
-    try {
-      if (!(await s.ig.isLoggedIn())) { bad('not logged in, fix stage 1 first'); return false }
-
-      info(`opening a thread with @${flags.target} (DRY RUN, nothing will send)`)
-      const result = await sendDm(s.page, s.human, {
-        username: flags.target,
-        message: 'This message is never sent during a dry run.',
-        dryRun: true,
-      })
-      await shot(s.page, 'dm_dry')
-
-      if (result.threadUrl) {
-        ok('DM thread opened, composer found', result.threadUrl)
-        info('reason given: ' + result.reason)
-        return true
-      }
-      bad('could not open a DM thread', result.reason)
-      info('check /tmp/leadgen_dm_dry.png — the Message button selector may have changed')
-      return false
-    } finally { await s.close() }
-  },
-
-  /** 6. Send one real DM. */
-  async 'dm-send'() {
-    if (!flags.target) { bad('pass --target=username (use a second account you own)'); return false }
-    const s = await openSession()
-    try {
-      if (!(await s.ig.isLoggedIn())) { bad('not logged in, fix stage 1 first'); return false }
-
-      const message = flags.message || `PostFlow automation test, please ignore. [${Date.now()}]`
-      info(`sending to @${flags.target}`)
-      console.log(`  message: ${message}\n`)
-
-      const result = await sendDm(s.page, s.human, { username: flags.target, message })
-      await shot(s.page, 'dm_send')
-
-      if (result.sent) { ok('DM sent, check the recipient inbox', result.threadUrl); return true }
-      bad('not sent', result.reason)
-      return false
-    } finally { await s.close() }
-  },
-
-  /** 8. Google Maps scrape. No login, no account risk. */
+  /** 5. Google Maps scrape. No login, no account risk. */
   async maps() {
     const AutomationHub = require('./automation')
     const niches = String(flags.niche || 'bakery').split(',')
@@ -384,34 +334,6 @@ const stages = {
     info('saved to /tmp/leadgen_places.json')
     return true
   },
-
-  /** 7. Read the inbox. Run after dm-send and after the recipient replies. */
-  async replies() {
-    const s = await openSession()
-    try {
-      if (!(await s.ig.isLoggedIn())) { bad('not logged in, fix stage 1 first'); return false }
-
-      const watch = flags.target ? [flags.target] : []
-      info(watch.length ? `watching @${watch[0]}` : 'scanning the whole inbox')
-
-      const result = await checkDmReplies(s.page, { usernames: watch })
-      await shot(s.page, 'replies')
-
-      info(`scanned ${result.scanned} thread(s)`)
-      if (!result.replies.length) {
-        info('no replies found from the watched accounts')
-        if (result.scanned === 0) bad('inbox read returned zero threads — the inbox endpoint may have changed')
-        return result.scanned > 0
-      }
-
-      ok(`${result.replies.length} repl(y/ies)`)
-      for (const r of result.replies) {
-        console.log(`  @${r.username}${r.optOut ? '  [OPT OUT]' : ''}`)
-        console.log(`    ${r.text.slice(0, 120)}`)
-      }
-      return true
-    } finally { await s.close() }
-  },
 }
 
 // ─── Run ──────────────────────────────────────────────────────────────────────
@@ -424,10 +346,7 @@ const stages = {
     console.log('  api        do Instagram JSON endpoints still work        [--username= --tag= --query=]')
     console.log('  discover   full discovery run, sends nothing             [--niche= --location= --count=]')
     console.log('  draft      AI qualify + draft, uses the discover stash   [--offer= --pain= --cta=]')
-    console.log('  dm-dry     open a real thread, stop before sending       [--target= REQUIRED]')
-    console.log('  dm-send    send one real DM                              [--target= REQUIRED --message=]')
-    console.log('  replies    read the inbox for replies and opt-outs       [--target=]')
-  console.log('  maps       scrape Google Maps, no login needed           [--niche= --location= --count=]')
+    console.log('  maps       scrape Google Maps, no login needed           [--niche= --location= --count=]')
     console.log('\nTip: set BROWSER_HEADLESS=false in .env to watch it run.\n')
     process.exit(1)
   }

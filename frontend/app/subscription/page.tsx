@@ -77,7 +77,6 @@ function SubscriptionContent() {
     aiGenerations: "AI generations",
     platforms: "Connected platforms",
     scheduling: "Scheduling and publishing",
-    automation: "Automatic comments",
     brandVoice: "Brand voice AI",
   }
 

@@ -1,7 +1,6 @@
 const BasePlatform = require('../../core/BasePlatform')
 const sel = require('./selectors')
 const { createPost } = require('./workflows/createPost')
-const { engageWithPosts } = require('./workflows/createComment')
 const { discoverLeads } = require('./workflows/discoverLeads')
 const { sendDm } = require('./workflows/sendDm')
 const { checkDmReplies } = require('./workflows/checkDmReplies')
@@ -70,9 +69,6 @@ class InstagramAutomation extends BasePlatform {
       case 'check-replies':  return checkDmReplies(this.page, payload)
     }
 
-    if (payload.postType === 'engage') {
-      return engageWithPosts(this.page, payload)
-    }
     return createPost(this.page, this.human, payload)
   }
 }

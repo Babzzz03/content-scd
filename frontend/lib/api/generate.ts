@@ -60,21 +60,6 @@ export const generateApi = {
     styleNotes?: string
   }) => post<{ data: { brandVoice: unknown } }>('/generate/brand-voice', params),
 
-  /** Generate full 90-day marketing strategy */
-  strategy: (params: {
-    businessName?: string
-    industry?: string
-    currentSituation?: string
-    goals?: string
-    budget?: string
-    teamSize?: string
-    platforms?: string[]
-    useBrandVoice?: boolean
-    timeline?: string
-    businessStage?: string
-    additionalContext?: string
-  }) => post<{ data: { strategy: unknown } }>('/generate/strategy', params),
-
   /** Generate reply options for a given post */
   reply: (params: {
     originalPost: string

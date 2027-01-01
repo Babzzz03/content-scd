@@ -502,7 +502,7 @@ const exportLeads = async (req, res) => {
   ].join(',')
 
   const rows = leads.map((l) => [
-    l.username, l.fullName, l.category, l.followers, l.hasWebsite ? 'yes' : 'no',
+    l.username, l.fullName, l.category, l.followers ?? 'unknown', l.hasWebsite ? 'yes' : l.enrichedVia === 'post' ? 'unknown' : 'no',
     l.contact?.email, l.contact?.phone, l.location, l.score, l.aiFit, l.status,
     l.profileUrl, (l.bio || '').replace(/\n/g, ' '),
   ].map(esc).join(','))

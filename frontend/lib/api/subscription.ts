@@ -9,7 +9,6 @@ export interface Plan {
     aiGenerations: string | number
     platforms: number
     scheduling: boolean
-    automation: boolean
     brandVoice: boolean
   }
   paystackPlanCode: string | null

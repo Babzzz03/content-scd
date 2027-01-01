@@ -128,7 +128,8 @@ const fetchPlaceDetails = async (page, place) => {
     await page.goto(place.mapsUri, { waitUntil: 'domcontentloaded', timeout: 40000 })
     if (!(await dismissConsent(page))) return place
 
-    await page.waitForSelector(sel.placeTitle, { timeout: 20000 }).catch(() => {})
+    // A page that did not load has no website button either. That is not "no website"
+    await page.waitForSelector(sel.placeTitle, { timeout: 20000 })
     await sleep(randInt(1500, 3000))
 
     const detail = await page.evaluate(({ websiteSel, phoneSel, addressSel }) => {
@@ -352,7 +353,7 @@ const searchPlaces = async (page, payload) => {
       current: qualified.length,
       total: targetQualified,
       detail: `${qualified.length}/${targetQualified} found — checked ${checked} `
-            + `(${detailed.name}: ${detailed.hasWebsite === false ? 'no website' : 'has a website'})`,
+            + `(${detailed.name}: ${!detailed.detailsFetched ? 'could not be read' : detailed.hasWebsite ? 'has a website' : 'no website'})`,
     })
 
     await sleep(randInt(2500, 6000))

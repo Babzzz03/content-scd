@@ -17,7 +17,7 @@ const User         = require('../models/User')
 const AutomationHub = require('../../automation')
 const { draftCallScript, qualifyLead } = require('./deepseek.service')
 const { linkDuplicates } = require('./leadIdentity.service')
-const { PLANS } = require('../config/constants')
+const { leadsLeft } = require('../utils/planLimits')
 const logger = require('../utils/logger')
 
 // ─── Scoring ──────────────────────────────────────────────────────────────────
@@ -74,11 +74,7 @@ const runGoogleDiscovery = async (campaignId) => {
   if (!user) throw new Error('Campaign owner not found')
   await user.resetUsageIfNeeded()
 
-  const plan = PLANS[user.plan] || {}
-  const leadLimit = plan.leadsPerMonth ?? 0
-  if (leadLimit !== -1 && user.usage.leadsThisMonth >= leadLimit) {
-    throw new Error(`Monthly lead limit reached (${leadLimit}). Upgrade for more.`)
-  }
+  const remaining = leadsLeft(user)
 
   campaign.status = 'discovering'
   campaign.lastError = null
@@ -94,10 +90,6 @@ const runGoogleDiscovery = async (campaignId) => {
 
     const known = await Lead.find({ user: campaign.user, source: 'google_maps' })
       .select('externalId').lean()
-
-    const remaining = leadLimit === -1
-      ? Number.MAX_SAFE_INTEGER
-      : leadLimit - user.usage.leadsThisMonth
 
     // How many QUALIFYING businesses are still wanted. The scraper keeps
     // looking until it has this many, however many it has to check.

@@ -16,7 +16,6 @@ router.post('/post-ideas',    w(ctrl.generatePostIdeas))
 router.post('/slide',         w(ctrl.generateSlide))
 router.post('/brand-voice',   w(ctrl.generateBrandVoice))
 router.post('/brand-voice/website', w(ctrl.generateBrandVoiceFromWebsite))
-router.post('/strategy',      w(ctrl.generateStrategy))
 router.post('/reply',         w(ctrl.generateReply))
 router.post('/engagements',   w(ctrl.generateEngagements))
 

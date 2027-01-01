@@ -32,7 +32,7 @@ require.cache[agendaPath] = { id: agendaPath, filename: agendaPath, loaded: true
 const { initAgenda } = require('../agenda')
 
 const NEEDS_BROWSER = [
-  'publish-post', 'engage', 'discover-leads',
+  'publish-post', 'discover-leads',
   'send-lead-dm', 'dispatch-dm-queue', 'check-lead-replies',
 ]
 
@@ -111,4 +111,10 @@ test('a short outage while the queue connects is waited out', async (t) => {
   FakeAgenda.outage = null
   assert.equal(agenda.connects, 2)
   assert.ok(agenda.repeating.includes('check-scheduled-posts'))
+})
+
+test('our server never comments by itself, not even what was still waiting', async () => {
+  const agenda = await boot('true')
+  assert.ok(!agenda.defined.includes('engage'))
+  assert.ok(agenda.cancelled.includes('engage'))
 })

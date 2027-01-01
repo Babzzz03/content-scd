@@ -41,3 +41,46 @@ test('an identity check stops that browser too, a missing cookie does not', () =
   assert.equal(check({ health: 'disabled' }), true)
   assert.equal(check({ sessionsThisHour: 99, lastUsedAt: new Date() }), true)
 })
+
+// ─── Finding leads on public pages ───
+
+const { topicsOf, leadFromPosts, postedAt } = require('../leadRobot.service')
+const { passesHardFilters, scoreLead, extractContact, detectHasWebsite } = require('../leadScoring.service')
+
+test('topics are written the way Instagram names its pages', () => {
+  assert.deepEqual(topicsOf({ niches: ['Web design', 'Café'], locations: ['Lagos'], generatedQueries: ['#webdesign', '!!'] }),
+    ['web-design', 'cafe', 'webdesign', 'web-design-lagos', 'cafe-lagos'])
+})
+
+test('a post code tells when it was posted', () => {
+  // Instagram says 1778939058 for this one. The code is given out when the upload starts
+  assert.ok(Math.abs(postedAt('DYZs_xXIi3n') - 1_778_939_058_000) < 10 * 60_000)
+})
+
+const posts = [
+  { code: 'DYZs_xXIi3n', username: 'Good_One', name: '𝐆𝐨𝐨𝐝 𝐎𝐧𝐞', isVerified: false, caption: 'We design in Lagos. Mail hi@good.com. Ask @other.studio' },
+  { code: 'DhmumDfiIwP', username: 'good_one', name: '', isVerified: false, caption: 'Newest. Call +234 803 123 4567' },
+  { code: 'DhKvwwlE3P2', username: 'somebody_else', name: 'No', isVerified: true, caption: 'www.not-theirs.com' },
+]
+const lead = leadFromPosts(posts, { username: 'good_one', topic: 'web-design' }, { niches: ['web design'], locations: ['Lagos', 'Abuja'] })
+
+test('a lead holds only what their own posts say', () => {
+  assert.equal(lead.fullName, 'Good One')
+  assert.ok(lead.recentPosts.startsWith('- Newest.') && !lead.recentPosts.includes('not-theirs'))
+  assert.equal(lead.lastPostAt.toISOString().slice(0, 10), '2026-12-31')
+  assert.deepEqual([lead.location, lead.isVerified, lead.followers], ['Lagos', false, null])
+  const { email, phone } = extractContact(lead)
+  assert.deepEqual([email, phone], ['hi@good.com', '+234 803 123 4567'])
+  assert.equal(leadFromPosts(posts, { username: 'gone', topic: 'x' }, { niches: [], locations: [] }), null)
+})
+
+test('what we do not know never counts against a lead, nor for it', () => {
+  const strict = { requireNoWebsite: true, requireBusinessAccount: true, requireContactInfo: true, minFollowers: 500, minPosts: 10, bioKeywords: ['cake'] }
+  assert.equal(passesHardFilters(lead, strict).pass, true)
+  assert.ok(scoreLead(lead).reasons.every((r) => !/No website|small following|Empty bio/i.test(r)))
+  // An email address or a handle is not a website. A real address is
+  assert.equal(detectHasWebsite(lead), false)
+  assert.equal(passesHardFilters({ ...lead, recentPosts: 'See www.good.com' }, strict).pass, false)
+  // Known to be dormant is known
+  assert.equal(passesHardFilters({ ...lead, lastPostAt: new Date('2020-01-01') }, { activeWithinDays: 60 }).pass, false)
+})

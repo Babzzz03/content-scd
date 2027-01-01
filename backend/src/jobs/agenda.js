@@ -85,56 +85,6 @@ const initAgenda = async () => {
     }
   })
 
-  // ── Engagement automation (reply to top tweets) ───────────────────────────
-  defineBrowserJob('engage', { concurrency: 2 }, async (job) => {
-    const AutomationHub = require('../../automation')
-    const { attempt = 0, ...payload } = job.attrs.data
-    const health = require('../services/accountHealth.service')
-    const isInstagram = payload.platform === 'instagram'
-    let account
-    let hasStarted = false
-    try {
-      const PlatformAccount = require('../models/PlatformAccount')
-      const { decryptObject } = require('../services/encryption.service')
-      account = await PlatformAccount.findOne({ _id: payload.platformAccountId, isActive: true })
-        .select('+encryptedCredentials')
-      if (!account) throw new Error('No active platform account found for this engagement')
-
-      if (isInstagram) {
-        await health.assertUsable(account._id, { kind: 'comment', siblings: await health.findSiblings(account.platform, account.username) })
-        await health.recordSessionStart(account)
-        hasStarted = true
-        payload.guard = require('../services/outreachComments.service').guardFor(account)
-      }
-
-      // Read here, not when queued, so a comment always uses the latest brand voice
-      const BrandVoice = require('../models/BrandVoice')
-      const brandVoice = await BrandVoice.findOne({ user: account.user }).lean()
-
-      const sessionsDir = path.resolve(process.env.SESSIONS_DIR || './automation/sessions')
-      await AutomationHub.publish({
-        ...payload,
-        brandVoice,
-        cookie: decryptObject(account.encryptedCredentials),
-        username: account.username,
-        sessionFile: account.sessionFile ? path.resolve(sessionsDir, account.sessionFile) : null,
-      })
-      if (hasStarted) await health.recordSuccess(account)
-    } catch (err) {
-      if (hasStarted) await health.recordFailure(account, err)
-      // Instagram is never tried again by itself. After a warning that makes things
-      // worse, and the user can simply start another run
-      if (isInstagram) throw err
-      const retryDisabled = process.env.DISABLE_AUTO_RETRY === 'true'
-      if (!retryDisabled && attempt < 2) {
-        const delayMs = (attempt + 1) * 3 * 60 * 1000  // 3 min, 6 min
-        await agenda.schedule(new Date(Date.now() + delayMs), 'engage', { ...payload, attempt: attempt + 1 })
-        logger.info('engage: retry scheduled', { platform: payload.platform, attempt: attempt + 1 })
-      }
-      throw err
-    }
-  })
-
   // ── Publish through an official connection. No browser involved ───────────
   agenda.define('publish-direct', { concurrency: 2 }, async (job) => {
     const { publishDirect } = require('../services/social.service')
@@ -506,6 +456,9 @@ const initAgenda = async () => {
     } else {
       logger.info('Browser jobs disabled on this instance (ENABLE_BROWSER_JOBS=false)')
     }
+    // Comments posted by our server got accounts banned, so that is gone for good.
+    // One that was still waiting must not run on an older instance either
+    await agenda.cancel({ name: { $in: ['engage'] } })
     await agenda.every('1 minute', 'check-scheduled-posts', {}, { skipImmediate: true })
     await agenda.every('1 minute', 'check-direct-posts', {}, { skipImmediate: true })
     await agenda.every('1 minute', 'queue-posts', {}, { skipImmediate: true })

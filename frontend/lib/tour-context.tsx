@@ -104,7 +104,7 @@ const TOUR_STEPS: TourStep[] = [
     route: "/marketing-strategy",
     title: "Marketing Strategy",
     description:
-      "Generate a full AI-powered marketing plan in minutes — content pillars, growth tactics, KPIs, tool recommendations and a phased roadmap, all tailored to your goals.",
+      "Get a marketing strategy for your brand with real dates and targets, then a day by day plan you can tick off. Every planned post opens ready to write.",
     placement: "bottom",
   },
   {

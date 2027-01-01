@@ -24,7 +24,8 @@ const { expandLeadQueries, qualifyLead, draftLeadDm } = require('./deepseek.serv
 const { linkDuplicates } = require('./leadIdentity.service')
 const AutomationHub = require('../../automation')
 const accountHealth = require('./accountHealth.service')
-const { OUTREACH, PLANS } = require('../config/constants')
+const { OUTREACH } = require('../config/constants')
+const { leadsLeft } = require('../utils/planLimits')
 const logger = require('../utils/logger')
 
 // ─── Session plumbing ─────────────────────────────────────────────────────────
@@ -226,12 +227,8 @@ const makeProgressWriter = (campaignId, { minGapMs = 2500 } = {}) => {
 // ─── Shared by the server's robot and the browser extension ───────────────────
 
 /** Leads this user may still add, by campaign target and by plan. */
-const leadsWanted = (campaign, user) => {
-  const limit = PLANS[user.plan]?.leadsPerMonth ?? 0
-  const left = limit === -1 ? Infinity : limit - user.usage.leadsThisMonth
-  if (left <= 0) throw new Error(`Monthly lead limit reached (${limit}). Upgrade for more.`)
-  return Math.min(Math.max(campaign.targetLeadCount - campaign.stats.qualified, 0), left)
-}
+const leadsWanted = (campaign, user) =>
+  Math.min(leadsLeft(user), Math.max(campaign.targetLeadCount - campaign.stats.qualified, 0))
 
 /** AI hashtags are asked for once and kept on the campaign, so repeat runs cost nothing. */
 const ensureQueries = async (campaign) => {

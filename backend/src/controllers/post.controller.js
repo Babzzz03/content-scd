@@ -1,5 +1,3 @@
-const { canRun, findSiblings } = require('../services/accountHealth.service')
-const { DAILY_LIMIT, leftToday } = require('../services/outreachComments.service')
 const Post = require('../models/Post')
 const { publishPost } = require('../services/posting.service')
 const { takeBack } = require('../services/social.service')
@@ -238,55 +236,6 @@ const startHandover = async (req, res) => ok(res, await handover.startHandover(r
 const setHandover = async (req, res) =>
   ok(res, { post: await handover.setHandover(req.user._id, req.params.id, req.body) })
 
-// ── Engage (reply to top posts on a topic via Playwright) ─────────────────────
-
-const engageNow = async (req, res) => {
-  const { platform, platformAccountId, topic, replyText, repeatCount = 1, tone, delayBetween, targetType } = req.body
-  if (!platform || !topic || !replyText) return badRequest(res, 'platform, topic and replyText are required')
-  if (handover.isOwnBrowserOnly(platform)) return badRequest(res, "This no longer works on X. Use “Comment on other people's posts” instead: PostFlow writes, and you press Reply.")
-
-  const account = await PlatformAccount.findOne({ _id: platformAccountId, user: req.user._id }).select('+encryptedCredentials')
-  if (!account) return notFound(res, 'Platform account not found')
-
-  const { decryptObject } = require('../services/encryption.service')
-  let cookie
-  try {
-    cookie = decryptObject(account.encryptedCredentials)
-  } catch {
-    return badRequest(res, "Commenting on other people's posts needs your session cookie. Add it in Settings, then try again")
-  }
-  if (!cookie) return badRequest(res, "Commenting on other people's posts needs your session cookie. Add it in Settings, then try again")
-
-  // Said now rather than left to fail in the queue, where nobody would see why
-  if (platform === 'instagram') {
-    const verdict = canRun(account, { kind: 'comment', siblings: await findSiblings(platform, account.username) })
-    if (!verdict.ok) return badRequest(res, verdict.reason)
-    if (!(await leftToday(account._id))) return badRequest(res, `You have reached today's limit of ${DAILY_LIMIT} comments. It protects your account.`)
-  }
-
-  const BrandVoice = require('../models/BrandVoice')
-  const brandVoiceDoc = await BrandVoice.findOne({ user: req.user._id }).lean()
-  const niche = brandVoiceDoc?.industry || brandVoiceDoc?.targetAudience || topic
-
-  const { getAgenda } = require('../jobs/agenda')
-  await getAgenda().now('engage', {
-    platform,
-    // Only the id. The queue lives in MongoDB, so a cookie here would sit there
-    // in plain text until an instance with a browser runs the job.
-    platformAccountId: String(account._id),
-    postType: 'engage',
-    targetType: targetType || 'topic',
-    topic,
-    niche,
-    content: replyText,
-    tone,
-    repeatCount: Math.min(Number(repeatCount), 10),
-    delayBetween: delayBetween ? Number(delayBetween) : 5000,
-  })
-
-  ok(res, { message: 'Engagement queued', repeatCount })
-}
-
 // ── Dashboard stats ───────────────────────────────────────────────────────────
 
 const getStats = async (req, res) => {
@@ -300,4 +249,4 @@ const getStats = async (req, res) => {
   ok(res, { scheduled, drafts, published, failed, total: scheduled + drafts + published + failed })
 }
 
-module.exports = { listPosts, createPost, getPost, updatePost, deletePost, publishNow, listHandovers, startHandover, setHandover, engageNow, getStats }
+module.exports = { listPosts, createPost, getPost, updatePost, deletePost, publishNow, listHandovers, startHandover, setHandover, getStats }

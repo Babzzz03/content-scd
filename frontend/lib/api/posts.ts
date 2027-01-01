@@ -49,15 +49,4 @@ export const postsApi = {
 
   setHandover: (id: string, answer: { state: 'held' | 'posted' | 'unclear' | 'none'; url?: string | null; problem?: string }) =>
     patch<{ data: { post: ApiPost } }>(`/posts/${id}/handover`, answer),
-
-  engage: (params: {
-    platform: string
-    platformAccountId: string
-    topic: string
-    replyText: string
-    repeatCount: number
-    tone?: string
-    delayBetween?: number
-    targetType?: string
-  }) => post<{ data: { engaged: number } }>('/posts/engage', params),
 }

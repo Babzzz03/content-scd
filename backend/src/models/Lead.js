@@ -64,9 +64,13 @@ const leadSchema = new mongoose.Schema(
 
     /**
      * Which path produced this record: 'api' has exact counts, business flag,
-     * and post dates; 'dom' is the rate-limit fallback and knows less.
+     * and post dates; 'dom' is the rate-limit fallback and knows less. 'post'
+     * comes from public posts: followers, bio and website are not known then.
      */
-    enrichedVia: { type: String, enum: ['api', 'dom'], default: 'api' },
+    enrichedVia: { type: String, enum: ['api', 'dom', 'post'], default: 'api' },
+
+    /** What they wrote under their latest posts, newest first */
+    recentPosts: { type: String, default: '', maxlength: 2000 },
 
     /** Most recent post date, used to filter out dormant accounts */
     lastPostAt:  { type: Date, default: null },

@@ -819,59 +819,6 @@ Return one JSON object:
   return normalizeBrandProfile(cleanTextFields(parsed))
 }
 
-// ─── Marketing strategy ───────────────────────────────────────────────────────
-
-const generateMarketingStrategy = async ({ businessName, industry, currentSituation, goals, budget, teamSize, platforms, timeline, businessStage, additionalContext, brandVoice }) => {
-  const voiceCtx = buildVoiceContext(brandVoice)
-  const systemPrompt = `
-You are a senior social media marketing strategist with a track record of scaling brands from 0 to 100K followers.
-You create practical, data-informed strategies with clear actions — not vague advice.
-Your strategies are opinionated: you tell clients exactly what to do, when to do it, and why.
-NEVER use em dashes (—) or double hyphens (--) in any text fields. Use commas or short sentences instead.
-${voiceCtx}
-Return ONLY valid JSON.
-`.trim()
-
-  const timelineLabel = timeline === '1-month' ? '30 days' : timeline === '3-months' ? '90 days' : timeline === '6-months' ? '6 months' : timeline === '1-year' ? '1 year' : '90 days'
-
-  const userPrompt = `
-Create a ${timelineLabel} social media marketing strategy.
-
-Business: ${businessName || 'the business'} | Industry: ${industry || 'unspecified'} | Stage: ${businessStage || 'growing'}
-Goals: ${goals || 'grow audience and drive engagement'} | Budget: ${budget || 'bootstrap'} | Platforms: ${(platforms || ['x', 'instagram']).join(', ')}${additionalContext ? `\nContext: ${additionalContext}` : ''}
-
-Return JSON:
-{
-  "overview": "2-3 sentence actionable summary tailored to the business context",
-  "contentPillars": [
-    { "name": "...", "description": "...", "exampleFormats": ["...","...","..."], "postingFrequency": "X per week" }
-  ],
-  "growthTactics": [
-    { "title": "...", "description": "...", "effort": "low|medium|high", "impact": "low|medium|high", "steps": ["..."], "expectedOutcome": "..." }
-  ],
-  "toolRecommendations": [
-    { "name": "...", "category": "...", "description": "...", "pricing": "free|paid|freemium" }
-  ],
-  "kpis": [
-    { "metric": "...", "target": "...", "timeframe": "...", "howToMeasure": "..." }
-  ],
-  "phases": [
-    { "phase": "Phase 1 – Foundation", "timeframe": "...", "focus": "...", "actions": ["...","...","..."] },
-    { "phase": "Phase 2 – Growth", "timeframe": "...", "focus": "...", "actions": ["...","...","..."] },
-    { "phase": "Phase 3 – Scale", "timeframe": "...", "focus": "...", "actions": ["...","...","..."] }
-  ],
-  "quickWins": ["...", "...", "...", "...", "..."]
-}
-
-Return 4-5 content pillars, 4-5 growth tactics, 3-4 tools, 4-5 KPIs. Be specific and actionable.
-`.trim()
-
-  const raw = await chat(systemPrompt, userPrompt, { temperature: 0.75, maxTokens: 3000, timeoutMs: 90000 })
-  const parsed = extractJson(raw)
-  if (!parsed || typeof parsed !== 'object') throw new Error('Unexpected format for marketing strategy')
-  return cleanTextFields(parsed)
-}
-
 // ─── Engagement copy ──────────────────────────────────────────────────────────
 
 const OWN_POST_TYPES = {
@@ -1249,7 +1196,7 @@ CRITICAL RULES:
 - "strong" means the offer solves a problem this business visibly has right now
 - "unqualified" means do not contact: personal account, dormant, wrong industry, or a reseller
 - The angle must reference something CONCRETE from their profile, never a generic compliment
-- Never invent facts about the business that are not in the data given
+- Never invent facts about the business that are not in the data given, nor about how fast or how well the offer works
 - An empty bio means our scraper could not read it, NOT that the business is
   inactive or unqualified. Never cite a missing bio, missing contact details or
   a missing business-account flag as a reason to reject. Judge only on what is
@@ -1267,10 +1214,15 @@ PROSPECT PROFILE:
 - Username: @${lead.username}
 - Name: ${lead.fullName || 'unknown'}
 - Instagram category: ${lead.category || 'none listed'}
-- Bio: ${lead.bio || '(empty bio)'}
+${lead.enrichedVia === 'post'
+    ? `- Bio, followers and business account: not known to us
+- Website: ${lead.hasWebsite ? 'yes' : 'not known, never state that they have none'}
+- Their latest posts, newest first:
+${lead.recentPosts}`
+    : `- Bio: ${lead.bio || '(empty bio)'}
 - Followers: ${lead.followers} | Following: ${lead.following} | Posts: ${lead.postsCount}
 - Website in bio: ${lead.hasWebsite ? 'yes' : 'NO WEBSITE'}
-- Business account: ${lead.isBusinessAccount ? 'yes' : 'no'}
+- Business account: ${lead.isBusinessAccount ? 'yes' : 'no'}`}
 - Public contact: ${[lead.contact?.email, lead.contact?.phone].filter(Boolean).join(', ') || 'none'}
 - Last posted: ${lead.lastPostAt ? new Date(lead.lastPostAt).toDateString() : 'unknown'}
 - Found via: ${lead.discoveredVia?.query || 'search'}
@@ -1319,7 +1271,7 @@ CRITICAL RULES:
 - No emojis unless the brand voice explicitly uses them
 - No links in a first message. Instagram suppresses DMs with links from strangers.
 - End with ONE low-friction question. Never "let me know if interested"
-- Do not claim results, clients, or numbers that were not given to you
+- Do not claim results, clients, numbers, or how fast it works unless that was given to you
 - Never use the words "reach out", "circle back", "synergy", "leverage", or "game changer"
 - NEVER use em dashes (—) or double hyphens (--) anywhere in the output text. Use commas or short sentences.
 - Always return ONLY valid JSON, no markdown fences, no explanations
@@ -1335,9 +1287,14 @@ WHO I AM MESSAGING:
 - Handle: @${lead.username}
 - Business name: ${lead.fullName || lead.username}
 - Category: ${lead.category || 'unknown'}
-- Bio: ${lead.bio || '(empty bio)'}
+${lead.enrichedVia === 'post'
+    ? `- Followers and bio: not known to us
+- Has a website: ${lead.hasWebsite ? 'yes' : 'not known, so say nothing about it'}
+- Their latest posts, newest first. Open with something concrete from these:
+${lead.recentPosts}`
+    : `- Bio: ${lead.bio || '(empty bio)'}
 - Followers: ${lead.followers}
-- Has a website: ${lead.hasWebsite ? 'yes' : 'NO, no website anywhere in their bio'}
+- Has a website: ${lead.hasWebsite ? 'yes' : 'NO, no website anywhere in their bio'}`}
 - Location context: ${lead.location || 'unknown'}
 ${angle ? `- Angle to lead with: ${angle}` : ''}
 
@@ -1502,6 +1459,9 @@ Write touch ${touchNumber}${isFinal ? ', the final message' : ''}.
 }
 
 module.exports = {
+  chat,
+  cleanTextFields,
+  HONESTY_RULES,
   generateXPosts,
   generateLinkedInPost,
   generateInstagramCaption,
@@ -1514,7 +1474,6 @@ module.exports = {
   generateSlide,
   generateBrandVoiceProfile,
   generateBrandFromWebsite,
-  generateMarketingStrategy,
   generateEngagements,
   generateReply,
   generateContextualReply,

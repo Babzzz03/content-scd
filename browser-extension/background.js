@@ -4,7 +4,7 @@
 //   READ_POSTS and READ_POST  the posts of one search, or one post, see reading.js
 //   LEADS_START and LEADS_STOP  the lead robot on Instagram, see leads.js
 //   SCHEDULE  fills in the platform's own scheduler, see scheduling.js
-importScripts("config.js", "platforms.js", "scheduling.js", "leads.js", "reading.js")
+importScripts("config.js", "platforms.js", "scheduling.js", "leads.js", "reading.js", "readers/instagram-name.js")
 
 const isPostFlow = (sender) => {
   try {
@@ -23,7 +23,9 @@ const NAME_FINDERS = {
     const res = await ask("https://www.instagram.com/api/v1/accounts/edit/web_form_data/", {
       "X-IG-App-ID": "936619743392459", "X-Requested-With": "XMLHttpRequest",
     })
-    return (await res.json())?.form_data?.username
+    const name = (await res.json().catch(() => null))?.form_data?.username
+    // Some accounts get that answer without a name in it
+    return name || viewerIn(await (await ask("https://www.instagram.com/")).text())?.username
   },
   // X writes the signed in user into its own start page
   x: async () => {

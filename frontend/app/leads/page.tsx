@@ -423,6 +423,13 @@ export default function LeadsPage() {
         open={Boolean(detailLead)}
         onClose={() => setDetailLead(null)}
         onUpdated={handleLeadUpdated}
+        campaign={campaign}
+        onEditCampaign={() => {
+          if (!campaign) return
+          setDetailLead(null)
+          setEditingCampaign(campaign)
+          setDialogOpen(true)
+        }}
       />
     </div>
   )

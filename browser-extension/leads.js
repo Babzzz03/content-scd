@@ -6,7 +6,7 @@
 // sleep between two steps.
 
 const ROBOT_START_URL = "https://www.instagram.com/"
-const ROBOT_FILES = ["schedulers/page.js", "leads/instagram.js"]
+const ROBOT_FILES = ["schedulers/page.js", "readers/instagram-name.js", "readers/instagram-public.js", "leads/instagram.js"]
 
 const getRobot = async () => (await chrome.storage.session.get("robot")).robot ?? null
 const saveRobot = (robot) => chrome.storage.session.set({ robot })

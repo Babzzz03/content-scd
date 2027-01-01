@@ -7,7 +7,7 @@ const { checkAiQuota, requireFeature } = require('../middleware/plan.middleware'
 const suggestLimiter = rateLimit({ windowMs: 60 * 1000, max: 30, message: { success: false, error: 'Too many requests. Please wait a minute.' } })
 const w = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next)
 
-// Whoever can publish can also answer. "automation" is for comments nobody reads first.
+// Whoever can publish can also answer. Nothing is ever posted that nobody read first.
 router.use(authenticate, requireFeature('scheduling'))
 
 router.get('/',         w(ctrl.listComments))

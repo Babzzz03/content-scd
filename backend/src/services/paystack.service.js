@@ -38,7 +38,6 @@ const getPlans = () =>
         aiGenerations: p.aiGenerationsPerMonth === -1 ? 'Unlimited' : p.aiGenerationsPerMonth,
         platforms: p.platforms,
         scheduling: p.scheduling,
-        automation: p.automation,
         brandVoice: p.brandVoice,
       },
       paystackPlanCode: p.paystackPlanCode || null,

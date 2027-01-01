@@ -11,7 +11,6 @@ const PLANS = {
     aiGenerationsPerMonth: 20,
     platforms: 1,
     scheduling: false,
-    automation: false,
     brandVoice: false,
     contentIdeas: 5,
     leads: false,
@@ -24,7 +23,6 @@ const PLANS = {
     aiGenerationsPerMonth: 150,
     platforms: 3,
     scheduling: true,
-    automation: false,
     brandVoice: true,
     contentIdeas: 30,
     leads: false,
@@ -38,7 +36,6 @@ const PLANS = {
     aiGenerationsPerMonth: -1,
     platforms: 5,
     scheduling: true,
-    automation: true,
     brandVoice: true,
     contentIdeas: -1,
     leads: true,
@@ -52,7 +49,6 @@ const PLANS = {
     aiGenerationsPerMonth: -1,
     platforms: 10,
     scheduling: true,
-    automation: true,
     brandVoice: true,
     contentIdeas: -1,
     leads: true,
@@ -93,14 +89,14 @@ const OUTREACH = {
   dm: {
     /** Per-campaign default and the hard ceiling a user can set in the UI */
     dailyCapDefault: 20,
-    dailyCapMax:     40,
+    dailyCapMax:     20,
 
     /**
      * Sends allowed on day N of a campaign's sending life (index 0 = day 1).
      * After the array runs out, the campaign's own dailyCap applies.
-     * A brand-new account blasting 40 DMs on day one gets flagged immediately.
+     * A brand-new account blasting 20 DMs on day one gets flagged immediately.
      */
-    warmupSchedule: [5, 8, 12, 16, 20, 25, 30],
+    warmupSchedule: [5, 8, 12, 16],
 
     /** Random gap between two DMs. Never send back-to-back. */
     minGapMs: 90 * 1000,
@@ -140,6 +136,10 @@ const OUTREACH = {
      */
     profileGapMinMs: 6000,
     profileGapMaxMs: 15000,
+
+    /** Gap between public pages. No account is involved there, only their connection */
+    pageGapMinMs: 4000,
+    pageGapMaxMs: 9000,
 
     /**
      * Hard cap on DOM-fallback enrichments per run.

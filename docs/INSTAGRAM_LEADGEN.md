@@ -87,7 +87,7 @@ Leads page ── start ──► server makes a LeadRun and a code
   customer's computer.
 - **No page fallback.** Three empty answers or one 429 end the run. See 3.2.
 - **The slow start belongs to the account** (`dmAllowance` in
-  `accountHealth.service.js`): 5, 8, 12, 16, 20, 25, 30 a day, counted over all
+  `accountHealth.service.js`): 5, 8, 12, 16, then 20 a day, counted over all
   campaigns and users, and only days with a message count as practice.
 - **The signed in account must be the campaign's account**, or the limits of one
   account could be spent on another.
@@ -123,6 +123,24 @@ They depend only on a Playwright `page` and a couple of sleep/random helpers.
 ## 3. Data acquisition: what works and what does not
 
 ### 3.1 Prefer the web JSON API, but expect it to throttle
+
+> **Closed on 1 January 2027.** Every address in the table below answers 404, the
+> same as an address that never existed, signed in and signed out. Nothing may
+> depend on them. What we use now:
+>
+> - **Finding leads and posts to comment on:** the public pages `/popular/<topic>/`
+>   (12 posts) and `/p/<code>/` (one post, and the 12 latest of the same account).
+>   The posts are JSON inside `<script type="application/json">`. They are fetched
+>   with `credentials: "omit"`, so no account is involved and none can be flagged.
+>   See `browser-extension/readers/instagram-public.js`.
+> - **Not in there:** followers, bio, website, business flag. Such leads have
+>   `enrichedVia: 'post'` and those filters are skipped, never failed.
+> - **Dates:** the code of a post holds its time (`postedAt`).
+> - **Topics with a town** ("bakery lagos") are mostly empty. Google Maps is for that.
+> - **Reading and sending messages:** not replaced yet. The robot stops before
+>   sending, because it cannot read the inbox first.
+>
+> `backend/test_leadgen.js` stages 1 to 6 still use the closed addresses.
 
 Instagram's own web app calls these endpoints. Calling them from inside a
 logged-in page sends the session cookie automatically and returns exact numbers
@@ -277,7 +295,7 @@ Any one is survivable. Together they are unmistakable.
 | DOM fallbacks per run | 10 | stops the page-load storm described in §3.2 |
 | Consecutive failures | 3 | trips a 6h circuit breaker |
 
-DM caps live separately in `OUTREACH.dm`: warmup `[5, 8, 12, 16, 20, 25, 30]`
+DM caps live separately in `OUTREACH.dm`: warmup `[5, 8, 12, 16]`
 over the first days, hard ceiling 40/day, 90s-7min random gaps, send window.
 
 ### 5.2 Account health states

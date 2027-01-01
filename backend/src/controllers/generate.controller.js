@@ -166,32 +166,6 @@ const generateBrandVoiceFromWebsite = async (req, res) => {
   }
 }
 
-// ─── Generate marketing strategy ─────────────────────────────────────────────
-
-const generateStrategy = async (req, res) => {
-  const {
-    businessName, industry, currentSituation, goals, budget, teamSize, platforms,
-    useBrandVoice = true, timeline, businessStage, additionalContext,
-  } = req.body
-
-  const brandVoice = useBrandVoice ? await getBrandVoice(req.user._id) : null
-
-  const strategy = await deepseek.generateMarketingStrategy({
-    businessName: businessName || brandVoice?.brandName,
-    industry: industry || brandVoice?.industry,
-    currentSituation,
-    goals,
-    budget,
-    teamSize,
-    platforms,
-    timeline,
-    businessStage,
-    additionalContext,
-    brandVoice,
-  })
-  ok(res, { strategy })
-}
-
 // ─── Generate reply ───────────────────────────────────────────────────────────
 
 const generateReply = async (req, res) => {
@@ -212,4 +186,4 @@ const generateEngagements = async (req, res) => {
   ok(res, { engagements })
 }
 
-module.exports = { generatePost, adaptPost, generateIdeas, generatePostIdeas, generateSlide, generateBrandVoice, generateBrandVoiceFromWebsite, generateStrategy, generateReply, generateEngagements }
+module.exports = { generatePost, adaptPost, generateIdeas, generatePostIdeas, generateSlide, generateBrandVoice, generateBrandVoiceFromWebsite, generateReply, generateEngagements }

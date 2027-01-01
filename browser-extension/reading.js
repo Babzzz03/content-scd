@@ -2,14 +2,14 @@
 // reuse. One page, no clicks, no typing. The tab closes again by itself.
 
 const READERS = {
-  x: { file: "readers/x.js", url: ([search]) => `https://x.com/search?q=${encodeURIComponent(search)}&f=live` },
-  instagram: { file: "readers/instagram.js", url: () => "https://www.instagram.com/" },
+  x: { files: ["readers/x.js"], url: ([search]) => `https://x.com/search?q=${encodeURIComponent(search)}&f=live` },
+  instagram: { files: ["readers/instagram-public.js", "readers/instagram.js"], url: () => "https://www.instagram.com/" },
 }
 
 let isReading = false
 
-/** Opens one page, lets `file` read it, and closes it again. */
-const readPage = async ({ url, file, input }, postflowTab) => {
+/** Opens one page, lets `files` read it, and closes it again. */
+const readPage = async ({ url, files, input }, postflowTab) => {
   if (isReading) return { ok: false, reason: "busy" }
   isReading = true
   let tab
@@ -19,7 +19,7 @@ const readPage = async ({ url, file, input }, postflowTab) => {
     if (!(await isLoaded(tab.id, url))) result = { ok: false, reason: "not_loaded" }
     else {
       const target = { tabId: tab.id }
-      await chrome.scripting.executeScript({ target, files: ["schedulers/page.js", file] })
+      await chrome.scripting.executeScript({ target, files: ["schedulers/page.js", ...files] })
       const [answer] = await chrome.scripting.executeScript({ target, func: (value) => globalThis.postflowRead(value), args: [input] })
       result = answer.result
     }
@@ -41,12 +41,12 @@ const readPosts = async ({ platform, searches }, postflowTab) => {
   const isValid = Object.hasOwn(READERS, platform) && Array.isArray(searches) && searches.length > 0 &&
     searches.length <= 3 && searches.every((s) => typeof s === "string" && s.length > 0 && s.length <= 100)
   if (!isValid) return { ok: false, reason: "bad_request" }
-  const { file, url } = READERS[platform]
-  return readPage({ url: url(searches), file, input: searches }, postflowTab)
+  const { files, url } = READERS[platform]
+  return readPage({ url: url(searches), files, input: searches }, postflowTab)
 }
 
 /** One post on X with its pictures, which X shows only to people who are signed in. */
 const readPost = async ({ postId }, postflowTab) => {
   if (!/^\d{1,20}$/.test(postId)) return { ok: false, reason: "bad_request" }
-  return readPage({ url: `https://x.com/i/status/${postId}`, file: "readers/x-post.js", input: postId }, postflowTab)
+  return readPage({ url: `https://x.com/i/status/${postId}`, files: ["readers/x-post.js"], input: postId }, postflowTab)
 }

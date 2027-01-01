@@ -1,15 +1,9 @@
 // The hands of the lead robot, inside instagram.com. Does the one step it is
-// given and reports back, until it hears "done". Loaded after schedulers/page.js.
+// given and reports back, until it hears "done". Loaded after schedulers/page.js
+// and the other two readers/instagram-*.js.
 //
-// It can only read the few addresses below and never sends anything about people
+// It can only read the few pages below and never sends anything about people
 // PostFlow did not ask for. Private messages of others stay on this computer.
-
-const READABLE = [
-  "/api/v1/users/web_profile_info/?",
-  "/api/v1/tags/web_info/?",
-  "/api/v1/web/search/topsearch/?",
-  "/api/v1/locations/web_info/?",
-]
 
 const readData = async (path) => {
   try {
@@ -18,9 +12,11 @@ const readData = async (path) => {
       credentials: "include",
       signal: AbortSignal.timeout(30_000),
     })
+    // Signed out, Instagram answers with its login page and calls that a success
+    if (new URL(res.url).pathname.startsWith("/accounts/login")) return { status: res.status, json: null, note: "login_required" }
     // A refusal is often a web page instead of data
     const json = await res.json().catch(() => null)
-    return { status: res.status, json: res.ok ? json : null, note: res.ok ? "" : String(json?.message ?? "") }
+    return { status: res.status, json: res.ok ? json : null, note: res.ok ? (json ? "" : "no data") : String(json?.message ?? "") }
   } catch (err) {
     return { status: 0, json: null, note: err.message }
   }
@@ -32,7 +28,8 @@ const findWarning = () => {
   const dialogs = all('[role="dialog"]').map((d) => d.innerText).join(" ")
   if (/^\/(challenge|accounts\/suspended)/.test(location.pathname) || /confirm that it'?s you|we need to confirm|help us confirm/i.test(`${document.title} ${dialogs}`)) return "checkpoint"
   if (/try again later|we (restrict|limit) (certain|how often)|action (was )?blocked|temporarily blocked/i.test(dialogs)) return "blocked"
-  if (/^\/accounts\/login/.test(location.pathname) || first('input[name="password"]')) return "signed_out"
+  // By its type: Instagram has renamed this box before
+  if (/^\/accounts\/login/.test(location.pathname) || first('input[type="password"]')) return "signed_out"
   return null
 }
 
@@ -109,16 +106,41 @@ const sendMessage = async ({ username, text }) => {
   }
 }
 
+// ─── Whose account is this ────────────────────────────────────────────────────
+
+const namesOf = (value) => (value ? Object.keys(value).slice(0, 12).join(" ") || "empty" : "nothing")
+
+/**
+ * Instagram does not tell every account in the same place, so there are three.
+ * The answers also hold an email and a phone number. Only the name leaves this
+ * page or, when there is none, what the fields are called.
+ */
+const findAccount = async () => {
+  const viewer = viewerIn([...document.scripts].map((s) => s.textContent).join("\n"))
+  if (viewer?.username) return { status: 200, note: "", username: viewer.username }
+
+  const id = document.cookie.match(/(?:^|; )ds_user_id=(\d+)/)?.[1]
+  const seen = [`page: ${viewer === null ? "nobody" : namesOf(viewer)}`, `id: ${id ? "yes" : "no"}`]
+  const places = { form: "/api/v1/accounts/edit/web_form_data/", ...(id && { user: `/api/v1/users/${id}/info/` }) }
+  let rest = {}
+  for (const [place, path] of Object.entries(places)) {
+    const { json, ...answer } = await readData(path)
+    rest = answer
+    const about = json?.form_data ?? json?.user
+    if (about?.username) return { ...rest, username: about.username }
+    seen.push(`${place}: ${rest.status} ${namesOf(about ?? json)}`)
+    // A refusal is for the server to judge. Asking on would only make it worse
+    if (!json && rest.note !== "no data") break
+  }
+  return { ...rest, username: null, seen: seen.join(", ") }
+}
+
 // ─── The steps ────────────────────────────────────────────────────────────────
 
 const DO = {
-  who: async () => {
-    const { json, ...rest } = await readData("/api/v1/accounts/edit/web_form_data/")
-    // That answer also holds their email and phone number. Only the name leaves this page
-    return { ...rest, username: json?.form_data?.username ?? null }
-  },
+  who: findAccount,
 
-  get: async ({ path }) => (READABLE.some((start) => path.startsWith(start)) ? readData(path) : { status: 0, json: null, note: "not allowed" }),
+  get: ({ path }) => readPublic(path),
 
   inbox: async ({ watch }) => {
     const { json, ...rest } = await readData("/api/v1/direct_v2/inbox/?visual_message_return_type=unseen&thread_message_limit=5&persistentBadging=true&limit=50")

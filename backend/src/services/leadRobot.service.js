@@ -6,11 +6,12 @@
  * who may be messaged is made here, where it cannot be skipped.
  *
  * No session cookie is involved: the customer is simply signed in, on their own
- * computer and connection.
+ * computer and connection. Finding leads does not even need that. It reads the
+ * pages that Instagram shows to everybody.
  *
  * Steps it can be given:
  *   who                 which account is signed in
- *   get {path}          read one of Instagram's own data addresses
+ *   get {path}          read the posts on a public page, without the account
  *   inbox {watch}       the last messages from these people, and nobody else
  *   open {url}          go to a page
  *   like                like the open post
@@ -28,8 +29,6 @@ const User = require('../models/User')
 const health = require('./accountHealth.service')
 const leadGen = require('./leadGen.service')
 const { passesHardFilters } = require('./leadScoring.service')
-const ig = require('../../automation/platforms/instagram/igApi')
-const { buildQueryPlan } = require('../../automation/platforms/instagram/workflows/discoverLeads')
 const { isOptOut } = require('../../automation/platforms/instagram/workflows/checkDmReplies')
 const { OUTREACH } = require('../config/constants')
 const logger = require('../utils/logger')
@@ -43,6 +42,8 @@ const ALIVE_MS = 3 * 60_000
 /** A person does not look at new shops all day. After this many it is enough for now */
 const MAX_PROFILES_PER_RUN = 75
 const MAX_MISSES = 3
+// Searches in a row that show nobody, before anybody was seen at all
+const MAX_EMPTY = 8
 /** Asking Instagram the same thing twice in a row finds nobody new */
 const SEARCH_AGAIN_MS = 60 * 60_000
 const PLAN_KEEPS_MS = 3 * 24 * 60 * 60_000
@@ -179,83 +180,105 @@ const confirmedIdentity = async (userId, campaignId) => {
 // ─── Reading what came back ───────────────────────────────────────────────────
 
 /** Words that recordFailure knows. A warning ends the run, whatever we were doing. */
-const problemIn = ({ warning, status, note = '' }) => {
+const problemIn = ({ warning, status, note = '' }, username) => {
   if (warning === 'checkpoint' || /challenge_required|checkpoint/i.test(note)) return 'Instagram checkpoint: confirm that it is you in the Instagram window. Nothing runs until you have.'
   if (warning === 'blocked' || status === 429 || /wait a few minutes/i.test(note)) return 'Instagram rate limit: it asked us to slow down, so we stopped.'
-  if (warning === 'signed_out' || /login_required/i.test(note)) return 'You are not signed in to Instagram in this browser. Sign in, then start again.'
+  if (warning === 'signed_out' || /login_required/i.test(note)) return `You are not signed in to Instagram in this browser. Sign in as @${username} in the Instagram window, then start again.`
   return null
 }
 
 // ─── Finding leads ────────────────────────────────────────────────────────────
 
-const addCandidates = (plan, list, type, query) => {
-  const seen = new Set(plan.candidates.map((c) => c.username))
-  for (const { username, postedAt = null } of list) {
-    if (seen.has(username) || plan.candidates.length >= discovery.maxCandidatesPerRun) continue
-    seen.add(username)
-    plan.candidates.push({ username, postedAt, type, query })
-  }
-}
-
-const searchKey = ({ niches, locations, extraHashtags }) => JSON.stringify([niches, locations, extraHashtags])
+const searchKey = ({ niches, locations, extraHashtags }) => JSON.stringify(['public', niches, locations, extraHashtags])
 
 /** Where the last search of this campaign stopped, as long as it asked for the same. */
 const lastPlan = async (campaign) => {
   const last = await LeadRun.findOne({ campaign: campaign._id, kind: 'find', 'plan.key': searchKey(campaign.search) }).sort({ createdAt: -1 })
   if (!last || Date.now() - last.createdAt > PLAN_KEEPS_MS) return null
-  const { queries, candidates, isSorted } = last.plan
-  return { plan: last.plan, at: last.updatedAt, isUsedUp: isSorted && !candidates.length, hasMore: queries.length + candidates.length > 0 }
+  const { topics, candidates, seen } = last.plan
+  // It showed nobody, so there is nothing to go on with
+  if (!seen) return null
+  return { plan: last.plan, at: last.updatedAt, isUsedUp: !topics.length && !candidates.length }
 }
 
-/** What was asked for, with where to look for the answer. Cheap lists first, then one profile at a time. */
+/** "Web design" becomes web-design, which is how Instagram names the page about it */
+const slugOf = (words) => String(words).toLowerCase().normalize('NFKD').replace(/\p{M}/gu, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 80)
+
+/**
+ * The topics to look at. The plain niche first, with and without spaces: those
+ * are two different pages. Few topics exist for a single town.
+ */
+const topicsOf = ({ niches = [], locations = [], extraHashtags = [], generatedQueries = [] }) => [...new Set([
+  ...niches,
+  ...niches.map((niche) => slugOf(niche).replace(/-/g, '')),
+  ...niches.flatMap((niche) => locations.map((place) => `${niche} ${place}`)),
+  ...extraHashtags,
+  ...generatedQueries,
+].map(slugOf).filter(Boolean))]
+
 const makePlan = async (campaign) => {
   // People already found but not looked at yet cost nothing to come back to
   const last = await lastPlan(campaign)
-  if (last?.hasMore && !last.isUsedUp) return last.plan
+  if (last && !last.isUsedUp) return last.plan
 
   await leadGen.ensureQueries(campaign)
-  const { hashtags, searches } = buildQueryPlan(campaign.search)
-  if (!hashtags.length && !searches.length) throw fail('This campaign has no niche or location to search for.')
+  const topics = topicsOf(campaign.search)
+  if (!topics.length) throw fail('This campaign has no niche or location to search for.')
+  return { key: searchKey(campaign.search), topics, candidates: [], seen: 0, empty: 0 }
+}
+
+const CODE_LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_'
+const INSTAGRAM_EPOCH = 1314220021721n
+
+/** The code of a post holds its number, and that holds the moment it was made. */
+const postedAt = (code) => {
+  const number = [...code.slice(0, 11)].reduce((sum, letter) => sum * 64n + BigInt(CODE_LETTERS.indexOf(letter)), 0n)
+  return new Date(Number((number >> 23n) + INSTAGRAM_EPOCH))
+}
+
+/** One lead out of one of their posts and the latest others that are shown with it. */
+const leadFromPosts = (posts, candidate, search) => {
+  const own = posts.filter((p) => String(p.username).toLowerCase() === candidate.username && /^[\w-]{5,40}$/.test(p.code))
+  if (!own.length) return null
+  const newest = own.sort((a, b) => postedAt(b.code) - postedAt(a.code))
+  const captions = newest.map((p) => String(p.caption || '').trim()).filter(Boolean)
+  const everything = captions.join('\n').toLowerCase()
   return {
-    key: searchKey(campaign.search),
-    queries: [
-      ...searches.map((q) => ({ type: 'search', q, path: `/api/v1/web/search/topsearch/?context=blended&query=${encodeURIComponent(q)}` })),
-      ...hashtags.map((tag) => ({ type: 'hashtag', q: `#${tag}`, path: `/api/v1/tags/web_info/?tag_name=${encodeURIComponent(tag)}` })),
-    ],
-    candidates: [],
-    isSorted: false,
+    username: candidate.username,
+    // Many write their name in fancy letters, which nobody can search for
+    fullName: String(own.find((p) => p.name)?.name || '').normalize('NFKC').slice(0, 120),
+    isVerified: own.some((p) => p.isVerified),
+    recentPosts: captions.slice(0, 5).map((text) => `- ${text.replace(/\s+/g, ' ').slice(0, 380)}`).join('\n'),
+    lastPostAt: postedAt(newest[0].code),
+    enrichedVia: 'post',
+    followers: null, following: null, postsCount: null,
+    profileUrl: profileUrl(candidate.username),
+    niche: pick(search.niches),
+    // Only when they say so themselves
+    location: search.locations.find((place) => everything.includes(place.toLowerCase())) || '',
+    discoveredVia: { type: 'search', query: candidate.topic.replace(/-/g, ' ') },
   }
 }
 
-const READERS = {
-  search: (json, plan, { q }) => {
-    addCandidates(plan, ig.extractUsernamesFromSearch(json).map((username) => ({ username })), 'search', q)
-    // Businesses that tag their place are the most local ones
-    for (const place of ig.extractPlacesFromSearch(json).slice(0, 2)) {
-      plan.queries.unshift({ type: 'location', q: place.name || q, path: `/api/v1/locations/web_info/?location_id=${encodeURIComponent(place.id)}&show_nearby=false` })
-    }
-  },
-  hashtag: (json, plan, { q }) => addCandidates(plan, ig.extractUsernamesFromMediaResponse(json), 'hashtag', q),
-  location: (json, plan, { q }) => addCandidates(plan, ig.extractUsernamesFromMediaResponse(json), 'location', q),
+const readTopic = (run, posts, topic) => {
+  const { plan } = run
+  const known = new Set(plan.candidates.map((c) => c.username))
+  for (const { username, code } of posts ?? []) {
+    const name = String(username).toLowerCase()
+    if (known.has(name) || !/^[\w.]{1,30}$/.test(name) || !/^[\w-]{5,40}$/.test(code)) continue
+    known.add(name)
+    plan.seen += 1
+    plan.candidates.push({ username: name, code, topic })
+  }
+  plan.empty = posts?.length ? 0 : plan.empty + 1
 }
 
-const checkProfile = async (run, campaign, json, candidate) => {
+const checkCandidate = async (run, campaign, posts, candidate) => {
   run.checked += 1
   campaign.stats.enriched += 1
-  const profile = ig.normaliseProfile(json)
-  if (!profile) return
-  const full = {
-    ...profile,
-    enrichedVia: 'api',
-    // The post that led us here proves they were active on that day
-    lastPostAt: profile.lastPostAt || (candidate.postedAt && new Date(candidate.postedAt)) || null,
-    profileUrl: profileUrl(profile.username),
-    niche: pick(campaign.search.niches),
-    location: pick(campaign.search.locations),
-    discoveredVia: { type: candidate.type, query: candidate.query },
-  }
-  const verdict = passesHardFilters(full, campaign.filters.toObject?.() ?? campaign.filters)
-  const lead = verdict.pass && await leadGen.saveLead(campaign, full)
+  const profile = leadFromPosts(posts ?? [], candidate, campaign.search)
+  const verdict = profile && passesHardFilters(profile, campaign.filters.toObject?.() ?? campaign.filters)
+  const lead = verdict?.pass && await leadGen.saveLead(campaign, profile)
   if (!lead) {
     campaign.stats.skipped += 1
     return
@@ -268,24 +291,27 @@ const checkProfile = async (run, campaign, json, candidate) => {
     .catch((err) => logger.warn('Could not queue the draft', { leadId: lead._id, err: err.message }))
 }
 
-const nextFind = async (run, campaign, account, answer) => {
-  if (!run.plan.queries) run.plan = await makePlan(campaign)
+const NOBODY_SEEN = 'Instagram has no public posts about these niches, so we stopped. Try more common words, for example "web design agency" or "bakery".'
+
+const nextFind = async (run, campaign, _account, answer) => {
+  if (!run.plan.topics) run.plan = await makePlan(campaign)
   const { plan } = run
   const { note } = run.pending || {}
 
   if (run.pending?.do === 'get' && note) {
-    // A profile or a tag that no longer exists is an answer too
-    run.misses = answer.json || answer.status === 404 ? 0 : run.misses + 1
-    if (note.query) READERS[note.query.type](answer.json, plan, note.query)
+    // A page that no longer exists is an answer too
+    const isAnswer = Array.isArray(answer.posts) || answer.status === 404
+    run.misses = isAnswer ? 0 : run.misses + 1
+    if (!isAnswer) logger.warn('Instagram page could not be read', { runId: run._id, status: answer.status, note: answer.note })
+    if (note.topic) readTopic(run, answer.posts, note.topic)
     if (note.candidate) {
-      await health.recordProfileFetches(account, 1)
-      await checkProfile(run, campaign, answer.json, note.candidate)
+      await checkCandidate(run, campaign, answer.posts, note.candidate)
       await campaign.save()
     }
     run.markModified('plan')
-    if (run.misses >= MAX_MISSES) return end(run, 'Instagram stopped answering, so we stopped too. Try again in an hour.', { isProblem: true })
-    const [min, max] = note.candidate ? [discovery.profileGapMinMs, discovery.profileGapMaxMs] : [1800, 4200]
-    return { do: 'wait', ms: between(min, max) }
+    if (run.misses >= MAX_MISSES) return end(run, 'Instagram stopped showing us its public pages, so we stopped too. Try again in an hour.', { isProblem: true })
+    if (!plan.seen && plan.empty >= MAX_EMPTY) return end(run, NOBODY_SEEN, { isProblem: true })
+    return { do: 'wait', ms: between(discovery.pageGapMinMs, discovery.pageGapMaxMs) }
   }
 
   const user = await User.findById(run.user)
@@ -295,41 +321,34 @@ const nextFind = async (run, campaign, account, answer) => {
     return end(run, `${run.found} new leads. You have reached the number of leads in your plan for this month.`)
   }
 
-  // ── First the lists ──
-  if (plan.queries.length && plan.candidates.length < discovery.maxCandidatesPerRun) {
-    const query = plan.queries.shift()
-    run.markModified('plan')
-    run.message = `Searching ${query.q}. ${plan.candidates.length} accounts seen`
-    return { do: 'get', path: query.path, note: { query } }
-  }
-  if (!plan.isSorted) {
-    const known = new Set(await Lead.distinct('externalId', { user: run.user, source: 'instagram' }))
-    campaign.stats.discovered += plan.candidates.length
-    campaign.lastDiscoveryAt = new Date()
-    await campaign.save()
-    plan.candidates = plan.candidates.filter((c) => !known.has(c.username)).sort(() => Math.random() - 0.5)
-    plan.isSorted = true
-    run.markModified('plan')
-  }
-
-  // ── Then one profile at a time ──
   const summary = `${run.checked} profiles checked, ${run.found} new leads`
-  if (!plan.candidates.length) return end(run, `Done. ${summary}. For more, add a niche or a location.`)
-  if (run.checked >= MAX_PROFILES_PER_RUN) return end(run, `Enough for now, to keep your account safe. ${summary}. Go on later today.`)
+  if (run.checked >= MAX_PROFILES_PER_RUN) return end(run, `Enough for now. ${summary}. Go on later today.`)
 
-  const siblings = await health.findSiblings('instagram', account.username)
-  const gate = health.profileRoom(siblings)
-  if (!gate.left) {
-    run.message = `Resting until ${gate.freeAt.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: campaign.messageSettings?.timezone })} to keep your account safe. ${summary}`
-    return { do: 'wait', ms: MAX_WAIT_MS }
-  }
-  const candidate = plan.candidates.shift()
+  // ── People first. Another topic only when there is nobody left to look at ──
+  const known = plan.candidates.length && new Set(await Lead.distinct('externalId', { user: run.user, source: 'instagram', externalId: { $in: plan.candidates.map((c) => c.username) } }))
+  if (known) plan.candidates = plan.candidates.filter((c) => !known.has(c.username))
   run.markModified('plan')
-  run.message = `Looking at @${candidate.username}. ${summary}`
-  return { do: 'get', path: `/api/v1/users/web_profile_info/?username=${encodeURIComponent(candidate.username)}`, note: { candidate } }
+
+  const candidate = plan.candidates.shift()
+  if (candidate) {
+    run.message = `Looking at @${candidate.username}. ${summary}`
+    return { do: 'get', path: `/p/${candidate.code}/`, note: { candidate } }
+  }
+  const topic = plan.topics.shift()
+  if (topic) {
+    run.message = `Searching "${topic.replace(/-/g, ' ')}". ${summary}`
+    return { do: 'get', path: `/popular/${topic}/`, note: { topic } }
+  }
+  if (!plan.seen) return end(run, NOBODY_SEEN, { isProblem: true })
+  campaign.lastDiscoveryAt = new Date()
+  await campaign.save()
+  return end(run, `Done. ${summary}. For more, add another niche.`)
 }
 
 // ─── Replies ──────────────────────────────────────────────────────────────────
+
+/** Instagram closed the address of the inbox on 1 January 2027. Without it nothing is sent: see beginLead */
+const INBOX_CLOSED = 'Instagram has changed how messages are read, so PostFlow cannot send or read them for now. Nothing was sent. You can copy a message and send it yourself.'
 
 const askInbox = async (userId, also = []) => {
   const known = await Lead.distinct('username', { user: userId, source: 'instagram', touches: { $gt: 0 } })
@@ -352,7 +371,7 @@ const nextReplies = async (run, _campaign, _account, answer) => {
     run.message = 'Reading the answers of your leads'
     return askInbox(run.user)
   }
-  if (!Array.isArray(answer.threads)) return end(run, 'We could not read your messages. Try again later.', { isProblem: true })
+  if (!Array.isArray(answer.threads)) return end(run, answer.status === 404 ? INBOX_CLOSED : 'We could not read your messages. Try again later.', { isProblem: true })
   const { replies, optOuts } = await readInbox(run, answer.threads)
   return end(run, replies || optOuts
     ? `${replies} new ${replies === 1 ? 'reply' : 'replies'}${optOuts ? `, and ${optOuts} asked not to be contacted` : ''}.`
@@ -396,7 +415,7 @@ const closeLead = async (lead, campaign, reason) => {
 const SEND_STEPS = {
   inbox: async (run, campaign, account, lead, answer) => {
     // Without the inbox we cannot know if they were written to by hand
-    if (!Array.isArray(answer.threads)) return end(run, 'We could not read your messages, so nothing was sent. Try again later.', { isProblem: true })
+    if (!Array.isArray(answer.threads)) return end(run, answer.status === 404 ? INBOX_CLOSED : 'We could not read your messages, so nothing was sent. Try again later.', { isProblem: true })
     await readInbox(run, answer.threads)
     const fresh = await Lead.findById(lead._id)
     const reason = await leadGen.whyNotSend(fresh)
@@ -499,11 +518,14 @@ const decide = async (run, answer) => {
   }
 
   // Seen before anything else. Going on after a warning is what costs an account
-  const problem = problemIn(answer)
+  // Finding leads uses public pages only. Being signed out does not matter there,
+  // and a refusal there says nothing about the account
+  const isPublic = run.kind === 'find'
+  const problem = problemIn(isPublic && answer.warning === 'signed_out' ? { ...answer, warning: null } : answer, account.username)
   if (problem) {
     if (run.pending?.do === 'message') await markUnclear(run.lead)
     // Being signed out in this browser says nothing about the account
-    if (!problem.startsWith('You are not')) await health.recordFailure(account, new Error(problem))
+    if (!problem.startsWith('You are not') && !(isPublic && !answer.warning)) await health.recordFailure(account, new Error(problem))
     return end(run, problem, { isProblem: true })
   }
   if (campaign.status === 'paused' && run.kind !== 'replies' && run.pending?.do !== 'message') return end(run, 'You paused this campaign.')
@@ -517,17 +539,20 @@ const decide = async (run, answer) => {
     return run.pending
   }
 
-  if (!run.pending) return { do: 'who' }
-  if (run.pending.do === 'who') {
+  if (!run.pending && !isPublic) return { do: 'who' }
+  if (run.pending?.do === 'who') {
     // The limits belong to one account. Working from another would go around them
-    if (!answer.username) return end(run, 'Instagram did not say which account is signed in. Reload Instagram, then start again.', { isProblem: true })
+    if (!answer.username) {
+      logger.warn('Instagram gave no account name', { runId: run._id, status: answer.status, note: answer.note, seen: String(answer.seen).slice(0, 500) })
+      return end(run, 'Instagram did not say which account is signed in. Reload Instagram, then start again.', { isProblem: true })
+    }
     if (answer.username.toLowerCase() !== account.username.toLowerCase()) {
       return end(run, `This browser is signed in to Instagram as @${answer.username}, and this campaign uses @${account.username}. Switch accounts, then start again.`, { isProblem: true })
     }
     run.pending = null
   }
   const next = await NEXT[run.kind](run, campaign, account, answer)
-  if (next.do === 'done' && !next.isProblem) await health.recordSuccess(account)
+  if (next.do === 'done' && !next.isProblem && !isPublic) await health.recordSuccess(account)
   return next
 }
 
@@ -570,4 +595,6 @@ const step = async (code, { step: number, ...answer }) => {
   return { ...task, step: run.step }
 }
 
-module.exports = { start, stop, status, step, confirmedIdentity, ALIVE_MS, MAX_PROFILES_PER_RUN }
+module.exports = {
+  start, stop, status, step, confirmedIdentity, topicsOf, leadFromPosts, postedAt, ALIVE_MS, MAX_PROFILES_PER_RUN,
+}

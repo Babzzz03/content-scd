@@ -39,6 +39,11 @@ because of the first one. It is not.
 Every prompt demands JSON only and bans em dashes; `extractJson` tolerates
 markdown fences.
 
+**A marketing strategy** has two halves. `services/strategyCalendar.js` counts
+everything exact: dates, posts a week, hours, targets. The AI only writes the
+thinking around it (`services/strategy.service.js`), and figures nobody gave it are
+sent back once, then cut. Do not let the AI write a date, a pace or a target number.
+
 **Automation** is cookie-based, never a login flow. `BasePlatform` injects the
 stored cookie, verifies the session, then runs a platform workflow. Cookies are
 AES-encrypted at rest and decrypted only in the service layer.
@@ -102,6 +107,16 @@ also be clearable, or a recovered account stays stranded forever.
 it counts as sent until a person says otherwise. The lead robot and the handover
 of scheduled posts both save "it is going out" before they act, so a crash,
 a closed window or a lost answer can never send twice.
+
+**Instagram's data addresses are gone.** On 1 January 2027 every `/api/v1/...` address
+we used answered 404. Leads and posts to comment on now come from Instagram's public
+pages, read without cookies, so without any account. Our copy of Instagram kept giving
+the old answers and every test passed: check the real site before trusting a stand-in.
+
+**Comments are never posted by a program.** PostFlow finds the posts and writes, the
+customer presses the button, on every platform. The old automatic comments ran from our
+server with the customer's cookie, and on LinkedIn they came out as a post on the
+customer's own page, because that robot could only publish.
 
 **X is only used from the customer's own browser.** X replaced its post window at
 the end of 2026, and every `data-testid` went with it. `browser-extension/schedulers/x.js`

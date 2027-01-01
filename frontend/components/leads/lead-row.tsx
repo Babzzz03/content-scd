@@ -1,5 +1,6 @@
 "use client"
 
+import { formatDistanceToNow } from "date-fns"
 import { Globe, Mail, Phone, MessageSquare } from "lucide-react"
 import { Badge } from "@/components/ui/badge"
 import { Checkbox } from "@/components/ui/checkbox"
@@ -64,14 +65,15 @@ export function LeadRow({ lead, selected, onSelect, onOpen }: LeadRowProps) {
             <span className="truncate text-xs text-muted-foreground">@{lead.username}</span>
           </div>
 
-          {lead.bio && (
-            <p className="line-clamp-1 text-xs text-muted-foreground">{lead.bio}</p>
+          {(lead.bio || lead.recentPosts) && (
+            <p className="line-clamp-1 text-xs text-muted-foreground">{lead.bio || lead.recentPosts?.replace(/^- /, "")}</p>
           )}
 
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-muted-foreground">
-            <span>{formatCount(lead.followers)} followers</span>
+            {lead.followers !== null && <span>{formatCount(lead.followers)} followers</span>}
+            {lead.followers === null && lead.lastPostAt && <span>Posted {formatDistanceToNow(new Date(lead.lastPostAt), { addSuffix: true })}</span>}
             {lead.category && <span>{lead.category}</span>}
-            {!lead.hasWebsite && (
+            {!lead.hasWebsite && lead.enrichedVia !== "post" && (
               <span className="flex items-center gap-1 text-emerald-600 dark:text-emerald-400">
                 <Globe className="size-3" /> No website
               </span>

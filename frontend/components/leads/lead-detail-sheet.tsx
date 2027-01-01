@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react"
 import {
   ExternalLink, Loader2, RefreshCw, Check, X, Send, Mail, Phone,
-  Globe, MapPin, Users, Calendar, AlertTriangle,
+  Globe, MapPin, Users, Calendar, AlertTriangle, Sparkles,
 } from "lucide-react"
 import {
   Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle,
@@ -16,7 +16,7 @@ import { Separator } from "@/components/ui/separator"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar"
 import { leadsApi } from "@/lib/api/leads"
-import { LEAD_STATUS_LABEL, type Lead } from "@/lib/types"
+import { LEAD_STATUS_LABEL, type Lead, type LeadCampaign } from "@/lib/types"
 import { cn } from "@/lib/utils"
 import { toast } from "sonner"
 
@@ -27,8 +27,9 @@ const FIT_STYLE: Record<string, string> = {
   unqualified: "bg-destructive/10 text-destructive",
 }
 
-const formatCount = (n: number) =>
-  n >= 1_000_000 ? `${(n / 1_000_000).toFixed(1)}M`
+const formatCount = (n: number | null) =>
+  n === null ? "Not known"
+  : n >= 1_000_000 ? `${(n / 1_000_000).toFixed(1)}M`
   : n >= 1_000   ? `${(n / 1_000).toFixed(1)}K`
   : String(n)
 
@@ -37,9 +38,14 @@ interface LeadDetailSheetProps {
   open: boolean
   onClose: () => void
   onUpdated: (lead: Lead) => void
+  /** Used to warn when the campaign has no offer for the AI to pitch */
+  campaign?: LeadCampaign | null
+  onEditCampaign?: () => void
 }
 
-export function LeadDetailSheet({ lead, open, onClose, onUpdated }: LeadDetailSheetProps) {
+export function LeadDetailSheet({
+  lead, open, onClose, onUpdated, campaign = null, onEditCampaign,
+}: LeadDetailSheetProps) {
   const [message, setMessage] = useState("")
   const [busy, setBusy] = useState<null | "approve" | "skip" | "redraft" | "send">(null)
 
@@ -126,7 +132,7 @@ export function LeadDetailSheet({ lead, open, onClose, onUpdated }: LeadDetailSh
                 {lead.aiFit} fit
               </Badge>
             )}
-            {!lead.hasWebsite && (
+            {!lead.hasWebsite && lead.enrichedVia !== "post" && (
               <Badge variant="ghost" className="bg-emerald-500/10 text-emerald-600 dark:text-emerald-400">
                 No website
               </Badge>
@@ -144,7 +150,7 @@ export function LeadDetailSheet({ lead, open, onClose, onUpdated }: LeadDetailSh
                 {
                   icon: Globe,
                   label: "Website",
-                  value: lead.hasWebsite ? "Yes" : "None",
+                  value: lead.hasWebsite ? "Yes" : lead.enrichedVia === "post" ? "Not known" : "None",
                 },
               ].map((stat) => (
                 <div key={stat.label} className="rounded-md border border-border p-2">
@@ -154,6 +160,13 @@ export function LeadDetailSheet({ lead, open, onClose, onUpdated }: LeadDetailSh
                 </div>
               ))}
             </div>
+
+            {lead.recentPosts && (
+              <div className="space-y-1">
+                <Label className="text-xs text-muted-foreground">Latest posts</Label>
+                <p className="line-clamp-6 whitespace-pre-wrap text-sm">{lead.recentPosts}</p>
+              </div>
+            )}
 
             {lead.bio && (
               <div className="space-y-1">
@@ -228,8 +241,43 @@ export function LeadDetailSheet({ lead, open, onClose, onUpdated }: LeadDetailSh
                 value={message}
                 onChange={(e) => setMessage(e.target.value)}
                 disabled={isClosed}
-                placeholder="No draft yet. Use Regenerate to write one."
+                placeholder={isClosed ? "" : "Write a message, or let AI draft one below."}
               />
+
+              {/* The regenerate control used to be an unlabelled icon at the
+                  bottom of the sheet, so there was no obvious way to draft. */}
+              {!message.trim() && !isClosed && (
+                <Button
+                  variant="outline"
+                  className="w-full"
+                  onClick={handleRedraft}
+                  disabled={busy !== null}
+                >
+                  {busy === "redraft"
+                    ? <Loader2 className="size-3.5 animate-spin" />
+                    : <Sparkles className="size-3.5" />}
+                  Write this message with AI
+                </Button>
+              )}
+
+              {/* An empty offer makes the AI write a vague curiosity question
+                  instead of a pitch, and that is not obvious from the output. */}
+              {campaign && !campaign.offer?.what?.trim() && (
+                <div className="flex items-start gap-2 rounded-md border border-amber-500/30 bg-amber-500/10 p-2.5">
+                  <AlertTriangle className="mt-0.5 size-3.5 shrink-0 text-amber-600 dark:text-amber-500" />
+                  <div className="space-y-1 text-xs">
+                    <p className="text-muted-foreground">
+                      This campaign has no offer set, so the AI has nothing to pitch and will
+                      write a generic question instead of a sales message.
+                    </p>
+                    {onEditCampaign && (
+                      <Button variant="link" size="xs" className="h-auto p-0" onClick={onEditCampaign}>
+                        Add your offer to this campaign
+                      </Button>
+                    )}
+                  </div>
+                </div>
+              )}
               {message.length > 400 && !isClosed && (
                 <p className="text-xs text-amber-600 dark:text-amber-500">
                   Over 400 characters. Short DMs get read, long ones get deleted.
@@ -259,7 +307,7 @@ export function LeadDetailSheet({ lead, open, onClose, onUpdated }: LeadDetailSh
                 Send now
               </Button>
               <Button variant="outline" size="icon" onClick={handleRedraft} disabled={busy !== null}
-                aria-label="Regenerate draft">
+                title="Rewrite this message with AI" aria-label="Rewrite this message with AI">
                 {busy === "redraft" ? <Loader2 className="size-3.5 animate-spin" /> : <RefreshCw className="size-3.5" />}
               </Button>
               <Button variant="ghost" size="icon" onClick={handleSkip} disabled={busy !== null}

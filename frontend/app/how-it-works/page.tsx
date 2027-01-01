@@ -490,49 +490,39 @@ export default function HowItWorksPage() {
 
         <Separator />
 
-        {/* ── Reply & Engage Automation ── */}
+        {/* ── Replies and comments ── */}
         <Section
           id="automation"
           icon={MessageSquareReply}
           iconClass="bg-orange-500/10 text-orange-500"
-          title="Reply & Engage Automation"
-          subtitle="Simulate AI-driven interactions on your posts"
+          title="Replies and Comments"
+          subtitle="PostFlow finds the posts and writes, you press the button"
         >
           <div className="space-y-4">
             <p className="text-sm text-muted-foreground leading-relaxed">
-              The Reply Composer and Engage Composer let you configure automated interaction
-              campaigns. Set a target (post URL, hashtag, or audience), define behaviour rules,
-              and hit Start — PostFlow will simulate the automation and show you a live activity
-              log.
+              Good comments on other people&apos;s posts bring new people to you. PostFlow never posts them by
+              itself, because platforms ban accounts that do.
             </p>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div className="rounded-xl border bg-card p-4 space-y-2">
                 <div className="flex items-center gap-2">
                   <MessageSquareReply className="size-4 text-orange-500" />
-                  <h3 className="text-sm font-semibold">Reply Composer</h3>
+                  <h3 className="text-sm font-semibold">Find posts, on X and Instagram</h3>
                 </div>
                 <p className="text-xs text-muted-foreground leading-relaxed">
-                  Automatically reply to comments or mentions on your posts. Useful for community
-                  management — set tone, reply style, and which keywords to trigger on.
+                  Say what the posts should be about. You get recent ones with a comment for each, up to 15 a day.
+                  This needs the PostFlow browser extension.
                 </p>
               </div>
               <div className="rounded-xl border bg-card p-4 space-y-2">
                 <div className="flex items-center gap-2">
                   <Zap className="size-4 text-orange-500" />
-                  <h3 className="text-sm font-semibold">Engage Composer</h3>
+                  <h3 className="text-sm font-semibold">Paste a post, everywhere</h3>
                 </div>
                 <p className="text-xs text-muted-foreground leading-relaxed">
-                  Proactively engage with posts from target accounts or around specific topics.
-                  Like, comment, or follow to grow your reach organically.
+                  Paste any post and get replies in your brand&apos;s voice. On LinkedIn, this is the way to do it.
                 </p>
               </div>
-            </div>
-            <div className="flex items-start gap-2 rounded-lg bg-orange-500/10 border border-orange-500/20 px-3 py-2">
-              <Info className="size-3.5 text-orange-500 shrink-0 mt-0.5" />
-              <p className="text-xs text-orange-600 dark:text-orange-400 leading-relaxed">
-                Automation uses your saved session cookie to authenticate. Make sure your account
-                is connected in Settings before starting a campaign.
-              </p>
             </div>
           </div>
         </Section>
@@ -549,19 +539,18 @@ export default function HowItWorksPage() {
         >
           <div className="space-y-4">
             <p className="text-sm text-muted-foreground leading-relaxed">
-              The Marketing Strategy page combines your brand voice with custom inputs — business
-              stage, goals, budget, and timeline — to generate a full growth strategy. Each
-              strategy includes a positioning statement, content pillars, platform-specific
-              tactics, recommended tools, and a phased action plan.
+              Tell PostFlow what you want to reach, how many hours you have each week and when you
+              start. You get a strategy with real dates, and a day by day plan that is written a few
+              weeks at a time, so what you learn goes into the next part. Everything is saved.
             </p>
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               {[
-                { label: "Positioning Statement", desc: "One-sentence brand differentiator." },
-                { label: "Content Pillars", desc: "3–5 core themes to post about consistently." },
-                { label: "Platform Tactics", desc: "Platform-specific tips for X, LinkedIn, Instagram." },
-                { label: "Tool Recommendations", desc: "Specific apps and services to support growth." },
-                { label: "Phased Action Plan", desc: "Week-by-week or month-by-month milestones." },
-                { label: "KPIs", desc: "Metrics to track your progress." },
+                { label: "Day by day plan", desc: "What to post and do on which day, with boxes to tick." },
+                { label: "Content pillars", desc: "What to post about, with subjects ready to write." },
+                { label: "Growth tactics", desc: "Ways to grow beyond posting, step by step." },
+                { label: "Roadmap", desc: "Three phases with dates and milestones." },
+                { label: "Targets", desc: "What to measure, where to find it, and what to do when behind." },
+                { label: "Tools", desc: "The few other apps that help, and what for." },
               ].map(({ label, desc }) => (
                 <div key={label} className="rounded-lg border bg-card p-3 space-y-0.5">
                   <p className="text-sm font-medium">{label}</p>

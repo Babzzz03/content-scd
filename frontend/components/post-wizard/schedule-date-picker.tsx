@@ -36,14 +36,24 @@ function formatDateTime(date: Date): string {
 
 interface ScheduleDatePickerProps {
   open: boolean
+  /** Filled in to start with, as long as it is not over yet */
+  suggested?: Date
   onClose: () => void
   onConfirm: (date: Date) => void
 }
 
-export function ScheduleDatePicker({ open, onClose, onConfirm }: ScheduleDatePickerProps) {
-  const [selectedDay, setSelectedDay] = useState<Date | undefined>(undefined)
-  const [selectedHour, setSelectedHour] = useState(9)
-  const [selectedMinute, setSelectedMinute] = useState(0)
+export function ScheduleDatePicker({ open, suggested, onClose, onConfirm }: ScheduleDatePickerProps) {
+  // Decided once, or the choice would vanish when the moment passes with this open
+  const [start] = useState(() => (suggested && suggested > new Date() ? suggested : undefined))
+  const [selectedDay, setSelectedDay] = useState<Date | undefined>(start)
+  const [selectedHour, setSelectedHour] = useState(start?.getHours() ?? 9)
+  const [selectedMinute, setSelectedMinute] = useState(start?.getMinutes() ?? 0)
+
+  const reset = () => {
+    setSelectedDay(start)
+    setSelectedHour(start?.getHours() ?? 9)
+    setSelectedMinute(start?.getMinutes() ?? 0)
+  }
 
   const today = new Date()
   today.setHours(0, 0, 0, 0)
@@ -70,16 +80,11 @@ export function ScheduleDatePicker({ open, onClose, onConfirm }: ScheduleDatePic
   const handleConfirm = () => {
     if (!scheduledDate) return
     onConfirm(scheduledDate)
-    // reset
-    setSelectedDay(undefined)
-    setSelectedHour(9)
-    setSelectedMinute(0)
+    reset()
   }
 
   const handleClose = () => {
-    setSelectedDay(undefined)
-    setSelectedHour(9)
-    setSelectedMinute(0)
+    reset()
     onClose()
   }
 
@@ -100,6 +105,7 @@ export function ScheduleDatePicker({ open, onClose, onConfirm }: ScheduleDatePic
           {/* Calendar */}
           <Calendar
             mode="single"
+            defaultMonth={start}
             selected={selectedDay}
             onSelect={setSelectedDay}
             disabled={{ before: today }}

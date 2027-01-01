@@ -3,7 +3,7 @@ const { forbidden } = require('../utils/apiResponse')
 
 /**
  * Factory: returns middleware that enforces a plan feature flag.
- * Usage: requireFeature('automation')
+ * Usage: requireFeature('scheduling')
  */
 const requireFeature = (feature) => (req, res, next) => {
   if (process.env.DISABLE_PLAN_CHECKS === 'true') return next()

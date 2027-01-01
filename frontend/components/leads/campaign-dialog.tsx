@@ -28,7 +28,7 @@ const NICHE_SUGGESTIONS = [
 ]
 
 /** Sending caps above this are rejected by the backend, so the UI stops here too. */
-const DAILY_CAP_MAX = 40
+const DAILY_CAP_MAX = 20
 
 interface CampaignDialogProps {
   open: boolean
@@ -98,7 +98,7 @@ export function CampaignDialog({ open, onClose, onCreated, editing = null }: Cam
     setOfferCta(editing.offer?.callToAction || "")
     setIcp(editing.icp || "")
     setAutoSend(Boolean(editing.messageSettings?.autoSend))
-    setDailyCap(editing.messageSettings?.dailyCap ?? 20)
+    setDailyCap(Math.min(editing.messageSettings?.dailyCap ?? 20, DAILY_CAP_MAX))
     setWindowStart(editing.messageSettings?.sendWindow?.start ?? 9)
     setWindowEnd(editing.messageSettings?.sendWindow?.end ?? 18)
     setUseWarmup(editing.messageSettings?.useWarmup !== false)
@@ -255,6 +255,11 @@ export function CampaignDialog({ open, onClose, onCreated, editing = null }: Cam
 
               <Separator />
 
+              <p className="text-xs text-muted-foreground">
+                Instagram does not always show us followers, the bio or a website. Then we keep the lead and mark it
+                &quot;Not known&quot;, so have a quick look at the profile before you approve it.
+              </p>
+
               <div className="grid grid-cols-2 gap-3">
                 <div className="space-y-2">
                   <Label htmlFor="min-followers">Min followers</Label>
@@ -349,7 +354,7 @@ export function CampaignDialog({ open, onClose, onCreated, editing = null }: Cam
                 <div className="space-y-0.5">
                   <Label htmlFor="warmup" className="text-sm">Warm up gradually</Label>
                   <p className="text-xs text-muted-foreground">
-                    Starts at 5 DMs a day and ramps to your cap over a week.
+                    Starts at 5 DMs a day and goes up every day you use it, until your limit.
                   </p>
                 </div>
                 <Switch id="warmup" checked={useWarmup} onCheckedChange={setUseWarmup} />

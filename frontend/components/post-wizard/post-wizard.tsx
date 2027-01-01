@@ -124,10 +124,15 @@ export interface PostWizardPrefill {
   platform: Platform
   postType: PostType
   topic: string
-  tone: ContentTone
+  /** Empty leaves it to the brand voice */
+  tone?: ContentTone
   caption: string
   hashtags: string[]
   imagePrompt?: string
+  /** One of POST_KINDS, or empty for a mix */
+  kind?: string
+  /** The day and time a plan has for it. It can still be changed */
+  scheduleFor?: Date
   postNow?: boolean  // if true, skip to preview immediately after generation
 }
 
@@ -176,11 +181,13 @@ interface PostWizardProps {
   platform: Platform
   open: boolean
   onClose: () => void
+  /** After it was scheduled, published or saved as a draft */
+  onSent?: () => void
   prefill?: PostWizardPrefill
   imported?: ImportedPost
 }
 
-export function PostWizard({ platform, open, onClose, prefill, imported }: PostWizardProps) {
+export function PostWizard({ platform, open, onClose, onSent, prefill, imported }: PostWizardProps) {
   const { brandVoice, hasBrandVoice } = useBrandVoice()
   // Writing a post takes seconds, and on a slow connection the brand can arrive
   // in that time. The pick has to use the brand as it is then, not at the click.
@@ -211,8 +218,9 @@ export function PostWizard({ platform, open, onClose, prefill, imported }: PostW
       postType: prefill.postType,
       aiInput: {
         topic: prefill.topic,
-        tone: prefill.tone,
-        tonePicked: true,
+        tone: prefill.tone ?? INITIAL_STATE(platform).aiInput.tone,
+        tonePicked: Boolean(prefill.tone),
+        strategyId: prefill.kind,
         useBrandVoice: true,
         additionalContext: prefill.caption, // idea caption becomes additional context
       },
@@ -620,7 +628,10 @@ export function PostWizard({ platform, open, onClose, prefill, imported }: PostW
 
     if (done.length && state.selectedFlyer) rememberStyle(state.selectedFlyer)
     if (failures) setFinished((prev) => [...prev, ...done])
-    else handleClose()
+    else {
+      onSent?.()
+      handleClose()
+    }
   }
 
   // Checked before the date picker opens, so nobody picks a date only to be refused
@@ -1062,6 +1073,7 @@ export function PostWizard({ platform, open, onClose, prefill, imported }: PostW
 
     <ScheduleDatePicker
       open={showDatePicker}
+      suggested={prefill?.scheduleFor}
       onClose={() => setShowDatePicker(false)}
       onConfirm={(date) => send("schedule", date)}
     />

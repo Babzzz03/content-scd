@@ -355,88 +355,134 @@ export type BudgetRange = "bootstrap" | "low" | "medium" | "enterprise"
 
 export type StrategyTimeline = "1-month" | "3-months" | "6-months" | "1-year"
 
+/** How much time there is for it each week: 2, 5 or 10 hours */
+export type Workload = "light" | "steady" | "full"
+
+/** Days are "2027-01-04" strings everywhere, so no time zone can move them */
 export interface MarketingStrategyInput {
   goals: MarketingGoal[]
   platforms: Platform[]
   timeline: StrategyTimeline
+  startDate: string
+  launchDate?: string | null
+  workload: Workload
   budget: BudgetRange
   businessStage: BusinessStage
+  followers: Partial<Record<Platform, number>>
   useBrandVoice: boolean
-  additionalContext: string
+  /** What they want, in their own words */
+  request: string
 }
 
-export interface StrategyTactic {
+export interface PostTopic {
   title: string
-  description: string
-  platform?: Platform
-  effort: "low" | "medium" | "high"
-  impact: "low" | "medium" | "high"
-}
-
-export interface ToolRecommendation {
-  name: string
-  category: string
-  description: string
-  pricing: string
-  url?: string
+  platform: Platform
+  postType: PostType
+  /** One of POST_KINDS */
+  kind: string
+  /** What to have ready, or empty */
+  needs: string
 }
 
 export interface ContentPillar {
   name: string
   description: string
-  exampleFormats: string[]
-  postingFrequency: string
+  why: string
+  share: number
+  topics: PostTopic[]
 }
 
-export interface StrategyKPI {
+export interface StrategyTactic {
+  title: string
+  why: string
+  steps: string[]
+  doneWhen: string
+  platform: Platform | null
+  week: number
+  effort: "low" | "medium" | "high"
+  impact: "low" | "medium" | "high"
+}
+
+export interface StrategyTarget {
   metric: string
   target: string
-  timeframe: string
   howToMeasure: string
+  ifBehind: string
+  /** Work they control, unlike followers or visits */
+  isInYourHands?: boolean
 }
 
-export interface RoadmapPhase {
-  phase: string
-  timeframe: string
-  focus: string
-  actions: string[]
+export interface PlannedTask {
+  id: string
+  date: string
+  task: string
+  minutes: number
+  doneWhen: string
+}
+
+export interface PlannedPost extends PostTopic {
+  slot: number
+  week: number
+  date: string
+  time: string
+  pillar: number
+  hook: string
+  points: string[]
+  closing: string
+  isLaunch?: boolean
+}
+
+export interface PlanBlock {
+  fromWeek: number
+  toWeek: number
+  note: string
+  weeks: { week: number; startDate: string; theme: string; tasks: PlannedTask[] }[]
+  posts: PlannedPost[]
 }
 
 export interface MarketingStrategy {
-  id: string
-  overview: string
-  contentPillars: ContentPillar[]
-  growthTactics: StrategyTactic[]
-  toolRecommendations: ToolRecommendation[]
-  kpis: StrategyKPI[]
-  roadmap: RoadmapPhase[]
-  generatedAt: Date
-  saved?: boolean
-  savedAt?: Date
-  label?: string // user-assigned name for the saved strategy
-  inputSnapshot?: MarketingStrategyInput // what was used to generate it
+  _id: string
+  brandName?: string
+  input: MarketingStrategyInput
+  /** Counted by the server, never written by the AI */
+  calendar: {
+    startDate: string
+    endDate: string
+    weeks: number
+    postsPerWeek: number
+    totalPosts: number
+    postsByPlatform: Partial<Record<Platform, number>>
+    hoursPerWeek: number
+    routine: { task: string; detail: string; minutes: number }[]
+    phases: { name: string; fromWeek: number; toWeek: number; startDate: string; endDate: string }[]
+    checkpoints: { week: number; date: string }[]
+    targets: StrategyTarget[]
+    launchWeek: number | null
+  }
+  advice: {
+    answer: string
+    overview: string
+    knownFor: string
+    assumptions: string[]
+    firstWeek: { day: number; task: string; minutes: number; doneWhen: string }[]
+    contentPillars: ContentPillar[]
+    growthTactics: StrategyTactic[]
+    phases: { focus: string; doneWhen: string; milestones: { week: number; action: string; doneWhen: string }[] }[]
+    tools: { name: string; category: string; pricing: string; use: string }[]
+  }
+  plan: PlanBlock[]
+  done: string[]
+  createdAt: string
 }
 
-// ─── Automation ───────────────────────────────────────────────────────────────
-export type AutomationStatus = 'idle' | 'running' | 'paused' | 'completed' | 'error'
-
-export interface AutomationLogEntry {
-  id: string
-  timestamp: Date
-  status: 'running' | 'success' | 'error' | 'info' | 'warning'
-  message: string
-  detail?: string
-}
-
-export interface AutomationConfig {
-  platform: Platform
-  type: 'reply' | 'engage'
-  targetUrl?: string
-  targetHashtag?: string
-  tone: ContentTone
-  useBrandVoice: boolean
-  actionsPerRun: number        // how many replies/comments to post
-  delayBetweenMs: number       // delay between each action in ms
+/** What the list of saved strategies shows */
+export interface StrategySummary {
+  _id: string
+  brandName?: string
+  input: Pick<MarketingStrategyInput, "goals" | "platforms" | "timeline">
+  calendar: Pick<MarketingStrategy["calendar"], "startDate" | "endDate" | "totalPosts">
+  advice: Pick<MarketingStrategy["advice"], "overview">
+  createdAt: string
 }
 
 // ─── Post Ideas ───────────────────────────────────────────────────────────────
@@ -588,9 +634,13 @@ export interface Lead {
   bio: string
   category: string
   externalLink: string
-  followers: number
-  following: number
-  postsCount: number
+  /** Null when Instagram did not show it to us */
+  followers: number | null
+  following: number | null
+  postsCount: number | null
+  /** "post" means found through public posts: bio, followers and website are not known */
+  enrichedVia?: "api" | "dom" | "post"
+  recentPosts?: string
   isBusinessAccount: boolean
   isVerified: boolean
   isPrivate: boolean

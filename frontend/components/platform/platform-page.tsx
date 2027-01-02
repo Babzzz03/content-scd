@@ -28,6 +28,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import { FailedPosts } from "@/components/dashboard/failed-posts"
+import { CommentDmCard } from "@/components/platform/comment-dm-card"
 import { OutreachHelper } from "@/components/platform/outreach-helper"
 import { PostComments } from "@/components/platform/post-comments"
 import { PostWizard } from "@/components/post-wizard/post-wizard"
@@ -437,6 +438,7 @@ export function PlatformDashboardPage({ platform }: { platform: Platform }) {
               </div>
             </div>
 
+            {platform === "instagram" && <CommentDmCard />}
             <PostComments key={platform} platform={platform} />
             {platform !== "linkedin" && <OutreachHelper key={`outreach-${platform}`} platform={platform} />}
 

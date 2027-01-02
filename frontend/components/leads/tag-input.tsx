@@ -7,6 +7,8 @@ import { Badge } from "@/components/ui/badge"
 import { cn } from "@/lib/utils"
 
 interface TagInputProps {
+  /** For the label of the field */
+  id?: string
   value: string[]
   onChange: (next: string[]) => void
   placeholder?: string
@@ -21,7 +23,7 @@ interface TagInputProps {
  * one, which is the behaviour people expect from every tag field they have
  * used before.
  */
-export function TagInput({ value, onChange, placeholder, suggestions = [], className, max = 12 }: TagInputProps) {
+export function TagInput({ id, value, onChange, placeholder, suggestions = [], className, max = 12 }: TagInputProps) {
   const [draft, setDraft] = useState("")
 
   const commit = (raw: string) => {
@@ -63,6 +65,7 @@ export function TagInput({ value, onChange, placeholder, suggestions = [], class
           </Badge>
         ))}
         <Input
+          id={id}
           value={draft}
           onChange={(e) => setDraft(e.target.value)}
           onKeyDown={handleKeyDown}

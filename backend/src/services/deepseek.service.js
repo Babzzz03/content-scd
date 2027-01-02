@@ -1108,6 +1108,76 @@ Write 2 different answers. The first is the shortest one that does the job.
   return best
 }
 
+// ─── Comment to DM ────────────────────────────────────────────────────────────
+
+const numbersIn = (text) => String(text).replace(/(\d)[,\s](?=\d{3}\b)/g, '$1').match(/\d+(?:\.\d+)?/g) || []
+
+/**
+ * The message for somebody who wrote a keyword under the business's own post. It goes
+ * out by itself to everybody who asks, so a wrong price would be wrong many times:
+ * a number that nobody gave is sent back once, and then nothing is returned.
+ */
+const generateCommentDm = async ({ offer, postText = '', link = '', brandVoice }) => {
+  const facts = [
+    buildVoiceContext(brandVoice),
+    `WHAT PEOPLE SHOULD GET: ${offer}`,
+    postText && `THE POST THEY COMMENT UNDER:\n"${postText.slice(0, 2500)}"`,
+    link ? 'What they asked for is behind a button under the message, so say to tap it. Never write a link or "link in bio". Nothing is missing then.' : 'There is no link, so never mention one.',
+  ].filter(Boolean).join('\n\n')
+
+  const system = `
+You write the Instagram message a small business sends to somebody who just commented a keyword to ask for something.
+
+THE MESSAGE:
+- This message IS the DM, and nothing comes after it by itself. Never say that something is on its way, will follow or is in their DMs.
+- They asked for it, so give it in the first sentence. No "thanks for your interest", no introduction of the business.
+- 1 to 4 short sentences, under 450 characters, the way the owner types on a phone.
+- If the thing itself is not in the facts below, such as a price list without the prices, do not act as if it is there. Ask the one question the owner needs to help them, without an excuse for not having it, and say in "missing" what to add.
+- End with one easy question, or nothing. Never pressure, never "limited time".
+- It goes to many people, so no names and no placeholders like [name] or {{name}}.
+
+THE PUBLIC ANSWERS go under their comment after the message was sent, in turns:
+- 3 different ones, 2 to 8 words, such as "Just sent it to you". Casual, and never the same start twice. They only say that the message is there.
+
+THE KEYWORDS: 1 to 3 single words, the most obvious first, that somebody only types when they want this, such as "price", "guide" or "order". Never what the business sells or the post is about ("cake", "birthday") and never everyday words ("yes", "nice"), because people write those in normal comments and would all get the message.
+
+THE BUTTON: 1 to 3 words, under 20 characters.
+
+${HONESTY_RULES}
+- At most one emoji, usually none. No hashtags. NEVER use em dashes or double hyphens.
+- Write in the language of the post or the offer.
+
+Return ONLY valid JSON.
+`.trim()
+
+  let notes = ''
+  for (let round = 0; round < 2; round++) {
+    const raw = await chat(system, `${facts}
+
+{ "missing": "what the owner should add because the facts do not have it, or empty", "keywords": ["..."], "message": "...", "publicReplies": ["...", "...", "..."], "button": "..." }${notes}`, { temperature: 0.8, maxTokens: 600, timeoutMs: 40000 })
+    const parsed = cleanTextFields(extractJson(raw) || {})
+    const texts = (value, max) => [value].flat().map((t) => String(t ?? '').trim()).filter((t) => t && t.length <= max)
+    const message = String(parsed.message || '').trim()
+    const replies = [...new Set(texts(parsed.publicReplies, 120))].slice(0, 3)
+    const keywords = [...new Set(texts(parsed.keywords, 40).map((w) => w.toLowerCase()).filter((w) => !/\s/.test(w)))].slice(0, 3)
+    const known = numbersIn(facts)
+    const made = numbersIn([message, ...replies].join(' ')).filter((n) => !known.includes(n))
+    const isPromise = /on (its|the) way|(check|in|to) your (dms?|inbox)/i.test(message)
+    const missing = link ? '' : String(parsed.missing || '').trim().slice(0, 200)
+    const isPretending = Boolean(missing) && /\bhere(['’]?s| is| are)\b/i.test(message)
+    if (message && message.length <= 640 && !made.length && !isPromise && !isPretending && !/\{\{|\[[^\]]*name/i.test(message)) {
+      const button = String(parsed.button || '').trim()
+      return {
+        keywords, message, replies,
+        linkTitle: link ? (button && button.length <= 20 ? button : 'Open link') : '',
+        missing,
+      }
+    }
+    notes = `\n\nYour last message was turned down: ${made.length ? `nobody gave you the number ${made.join(', ')}` : isPromise ? 'it promised that something else will come, but this message is all they get' : isPretending ? `it said "here it is", but this is missing: ${missing}. Ask the one question that helps them instead` : 'it was empty, too long or had a placeholder'}. Write it again without that.`
+  }
+  throw new Error('No good message was found')
+}
+
 // ─── Reply copy ───────────────────────────────────────────────────────────────
 
 const generateReply = async ({ originalPost, replyIntent, platform, brandVoice, topComments = [] }) => {
@@ -1526,6 +1596,7 @@ Write touch ${touchNumber}${isFinal ? ', the final message' : ''}.
 
 module.exports = {
   chat,
+  generateCommentDm,
   cleanTextFields,
   HONESTY_RULES,
   generateXPosts,

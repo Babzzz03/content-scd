@@ -523,6 +523,17 @@ export default function HowItWorksPage() {
                   Paste any post and get replies in your brand&apos;s voice. On LinkedIn, this is the way to do it.
                 </p>
               </div>
+              <div className="rounded-xl border bg-card p-4 space-y-2 sm:col-span-2">
+                <div className="flex items-center gap-2">
+                  <MessageSquareReply className="size-4 text-orange-500" />
+                  <h3 className="text-sm font-semibold">Comment to DM, on Instagram</h3>
+                </div>
+                <p className="text-xs text-muted-foreground leading-relaxed">
+                  Somebody comments a word such as PRICE under your post and gets your message at once. This one does
+                  run by itself, because they asked for it and Instagram offers it. Connect Instagram by signing in
+                  there, then set it up on the Instagram page.
+                </p>
+              </div>
             </div>
           </div>
         </Section>

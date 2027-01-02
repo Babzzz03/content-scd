@@ -42,10 +42,61 @@ const toComment = (c) => ({
   replies: (c.replies || []).map(toComment),
 })
 
+// ─── Comment to DM, in their shape ────────────────────────────────────────────
+
+const toTrigger = ({ profileId, accountId, platformPostId, postId, postText, keywords }) => ({
+  type: 'comment.keyword',
+  profileId,
+  accountId,
+  // Without a post it answers under every post of the account
+  ...(platformPostId ? { platformPostId } : postId && { postId }),
+  ...(postText && { postTitle: postText.slice(0, 80) }),
+  filter: { left: { var: 'comment.text' }, op: 'matches_text', right: { keywords, mode: 'word' } },
+  entry: ['dm'],
+})
+
+/** The answer under the comment waits for the message, so it never announces one that failed. */
+const toGraph = ({ message, link, linkTitle, replies }) => ({
+  nodes: [
+    ...(replies.length ? [{
+      id: 'reply',
+      type: 'comments.reply',
+      config: { text: replies[0], ...(replies.length > 1 && { variations: replies.slice(1) }), publicReplyPolicy: 'after_dm', secondsAfterTrigger: 0 },
+    }] : []),
+    {
+      id: 'dm',
+      type: 'messages.send',
+      config: { via: 'trigger', text: message, ...(link && { buttons: [{ type: 'url', title: linkTitle, url: link }] }) },
+    },
+  ],
+  edges: replies.length ? [{ source: 'dm', target: 'reply', sourceHandle: 'sent' }] : [],
+})
+
+const toRule = (a) => {
+  const step = (id) => a.graph?.nodes?.find((n) => n.id === id)?.config || {}
+  const button = step('dm').buttons?.[0]
+  return {
+    id: a.id,
+    version: a.version,
+    isOn: a.status === 'active',
+    ownerId: a.trigger?.profileId,
+    accountId: a.trigger?.accountId,
+    platformPostId: a.trigger?.platformPostId || null,
+    postId: a.trigger?.postId || null,
+    keywords: a.trigger?.filter?.right?.keywords || [],
+    message: step('dm').text || '',
+    link: button?.url || '',
+    linkTitle: button?.title || '',
+    replies: [step('reply').text, ...(step('reply').variations || [])].filter(Boolean),
+    stats: { sent: a.stats?.dmsSent ?? 0, failed: a.stats?.dmsFailed ?? 0, clicks: a.stats?.uniqueClicks ?? 0 },
+    createdAt: a.createdAt,
+  }
+}
+
 const withKey = (apiKey) => {
   // ─── Requests ─────────────────────────────────────────────────────────────────
 
-  const call = async (method, path, { body, params, key } = {}) => {
+  const call = async (method, path, { body, params, key, version } = {}) => {
     try {
       const { data } = await axios({
         method,
@@ -56,6 +107,7 @@ const withKey = (apiKey) => {
         headers: {
           Authorization: `Bearer ${apiKey}`,
           ...(key && { 'Idempotency-Key': key }),
+          ...(version && { 'If-Match': version }),
         },
       })
       return data
@@ -202,6 +254,50 @@ const withKey = (apiKey) => {
   const replyToComment = async ({ key, commentId, text }) =>
     (await call('post', `/comments/${encodeURIComponent(commentId)}/replies`, { key, body: { text } })).id
 
+  // ─── Comment to DM ────────────────────────────────────────────────────────────
+  //
+  // They watch the comments and send the message, on Instagram's official route.
+  // Nothing of ours has to be running for it.
+
+  const ruleUrl = (id) => `/automations/${encodeURIComponent(id)}`
+
+  const listRules = async ({ profileId, accountId }) =>
+    (await listAll('/automations', { kind: 'comment', profileId, accountId, include: 'graph' })).map(toRule)
+
+  const getRule = async (id) => toRule(await call('get', ruleUrl(id)))
+
+  /** The same key again returns the first rule instead of making another. */
+  const createRule = async ({ key, name, ...rule }) => toRule(await call('post', '/automations', {
+    key,
+    body: { name, trigger: toTrigger(rule), graph: toGraph(rule), limits: { repeat: { mode: 'once' } } },
+  }))
+
+  /** Refused when the rule was saved by somebody else since this version. */
+  const updateRule = async (id, { version, name, ...rule }) => toRule(await call('patch', ruleUrl(id), {
+    version, body: { name, trigger: toTrigger(rule), graph: toGraph(rule) },
+  }))
+
+  const switchRule = (id, isOn) => call('post', `${ruleUrl(id)}/${isOn ? 'activate' : 'pause'}`, { body: {} })
+
+  const removeRule = async (id) => {
+    try {
+      await call('delete', ruleUrl(id), { key: crypto.randomUUID() })
+    } catch (err) {
+      if (err.httpStatus !== 404) throw err
+    }
+  }
+
+  /** The latest people it reacted to. */
+  const listRuleRuns = async (id) =>
+    (await call('get', `${ruleUrl(id)}/runs`, { params: { limit: 30 } })).data.map((run) => ({
+      id: run.id,
+      who: run.subject?.handle || run.subject?.name || 'Someone',
+      comment: run.comment?.commentText || '',
+      outcome: run.comment?.outcome || 'pending',
+      hasClicked: Boolean(run.comment?.clickedAt),
+      at: run.startedAt,
+    }))
+
   // ─── The key itself ───────────────────────────────────────────────────────────
 
   /**
@@ -218,6 +314,7 @@ const withKey = (apiKey) => {
   return {
     ensureProfile, startConnection, listAccounts, getAccount, removeAccount,
     createPost, getPost, deletePost, listComments, replyToComment, describe,
+    listRules, getRule, createRule, updateRule, switchRule, removeRule, listRuleRuns,
   }
 }
 

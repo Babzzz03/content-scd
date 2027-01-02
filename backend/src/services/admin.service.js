@@ -16,6 +16,7 @@ const PlatformAccount = require('../models/PlatformAccount')
 const { PLANS } = require('../config/constants')
 const keys = require('./socialKeys.service')
 const social = require('./social.service')
+const commentDm = require('./commentDm.service')
 const authService = require('./auth.service')
 const email = require('./email.service')
 const leadRobot = require('./leadRobot.service')
@@ -212,8 +213,9 @@ const suspend = async (admin, id, reason) => {
       logger.warn('A post of a suspended customer could not be stopped', { postId: post._id, err: err.message })
     }
   }
-  await note(admin, 'Suspended', { user, detail: [reason, unstopped && `${unstopped} post(s) could not be stopped`].filter(Boolean).join('. ') })
-  return { unstopped }
+  const isQuiet = await commentDm.pauseAll(user._id)
+  await note(admin, 'Suspended', { user, detail: [reason, unstopped && `${unstopped} post(s) could not be stopped`, !isQuiet && 'Comment to DM is not stopped yet, tried again every hour'].filter(Boolean).join('. ') })
+  return { unstopped, isQuiet }
 }
 
 const reactivate = async (admin, id) => {

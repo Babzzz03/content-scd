@@ -3,10 +3,10 @@
  * and posts go out through a provider. No cookie, no browser, no account risk.
  *
  * One PlatformAccount can hold both this connection (externalAccountId) and a
- * session cookie. Publishing prefers this one. Comments and lead messages have
- * no official route, so they still need the cookie.
+ * session cookie. Publishing prefers this one.
  */
 const crypto = require('crypto')
+const commentDm = require('./commentDm.service')
 const keys = require('./socialKeys.service')
 const Post = require('../models/Post')
 const PlatformAccount = require('../models/PlatformAccount')
@@ -156,6 +156,7 @@ const disconnect = async (account) => {
         : err
     })
   }
+  await commentDm.removeAll(account, provider)
   await provider.removeAccount(account.externalAccountId)
 }
 
@@ -211,6 +212,8 @@ const sweepKeys = async () => {
       await releaseKey(user._id).catch((err) => logger.warn('Key not taken back yet', { userId: user._id, err: err.message }))
     }
   }
+  // One that could not be reached when its customer was suspended
+  for (const userId of await suspendedUsers()) await commentDm.pauseAll(userId)
   return keys.assignWaiting()
 }
 

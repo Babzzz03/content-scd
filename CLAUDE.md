@@ -122,10 +122,16 @@ we used answered 404. Leads and posts to comment on now come from Instagram's pu
 pages, read without cookies, so without any account. Our copy of Instagram kept giving
 the old answers and every test passed: check the real site before trusting a stand-in.
 
-**Messages are never sent or read by a program.** PostFlow writes, the customer copies,
+**Messages to leads are never sent or read by a program.** PostFlow writes, the customer copies,
 pastes and presses Send (`services/leadMessages.service.js`). A robot did it until
 1 January 2027, when Instagram suspended the account it had just sent one message from.
 The customer also says who replied and who said no.
+
+**Comment to DM is the one message that goes out by itself.** Somebody writes a keyword
+under the customer's own post and gets one message, over Instagram's official route at
+Zernio (`services/commentDm.service.js`). The rules live at Zernio and are read from there,
+there is no copy in our database. A suspended customer's rules are paused, and
+disconnecting deletes them. Never use this route to write to somebody who did not ask.
 
 **A first message waits for a comment.** The customer comments the day before, or the
 message lands in the spam folder of a stranger. Use `readyFilter` of

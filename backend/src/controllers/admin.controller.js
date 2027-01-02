@@ -70,10 +70,12 @@ const sendPasswordReset = async (req, res) => {
   ok(res, {}, 'A link to choose a new password is on its way')
 }
 const suspend = async (req, res) => {
-  const { unstopped } = await admin.suspend(req.user, req.params.id, req.body.reason)
-  ok(res, { unstopped }, unstopped
-    ? `Suspended. ${unstopped} post(s) were already on their way or in the platform's own scheduler, so they may still appear.`
-    : 'Suspended. They are signed out and nothing goes out for them.')
+  const { unstopped, isQuiet } = await admin.suspend(req.user, req.params.id, req.body.reason)
+  const running = [
+    unstopped && `${unstopped} post(s) were already on their way or in the platform's own scheduler, so they may still appear.`,
+    !isQuiet && 'Zernio did not answer, so their comment to DM may still run. PostFlow tries again every hour.',
+  ].filter(Boolean)
+  ok(res, { unstopped }, ['Suspended.', ...(running.length ? running : ['They are signed out and nothing goes out for them.'])].join(' '))
 }
 const reactivate = async (req, res) => {
   const { missed } = await admin.reactivate(req.user, req.params.id)
